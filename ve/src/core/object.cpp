@@ -61,7 +61,7 @@ struct Token
     }
 
     bool dead() const { return block && !block->alive.load(std::memory_order_acquire); }
-    void kill() { if (block) block->alive.store(false, std::memory_order_release); }
+    bool kill() { return block && block->alive.exchange(false, std::memory_order_acq_rel); }
 
     template<typename T>
     T* as() const { return block ? static_cast<T*>(block->owner) : nullptr; }
@@ -295,12 +295,16 @@ void Object::trigger(SignalT signal, const Var& data /*= {}*/)
 
     auto sender = _p->token;
     Object* sender_obj = sender.as<Object>();
-    bool has_dead = false;
+    bool needs_sweep = false;
 
     for (auto& d : callbacks) {
-        if (d.target.dead() || d.shot.dead()) {
-            has_dead = true;
+        if (d.target.dead()) {
+            needs_sweep = true;
             continue;
+        }
+        if (d.shot) {
+            if (!d.shot.kill()) continue;
+            needs_sweep = true;
         }
         if (d.loop) {
             // Queued delivery rechecks sender and receiver liveness when the
@@ -316,13 +320,10 @@ void Object::trigger(SignalT signal, const Var& data /*= {}*/)
             SenderScope scope(sender_obj);
             d.action(data);
         }
-        if (d.shot) {
-            d.shot.kill();
-            has_dead = true;
-        }
+        if (sender.dead()) return;
     }
 
-    if (has_dead) {
+    if (needs_sweep) {
         LockT lk(_p->mtx);
         auto it = _p->connections.find(signal);
         if (it != _p->connections.end()) {

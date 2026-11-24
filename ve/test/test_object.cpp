@@ -54,6 +54,61 @@ VE_TEST(object_multiple_observers) {
     VE_ASSERT_EQ(c2, 1);
 }
 
+VE_TEST(object_once_reentrant_trigger) {
+    Object sender, observer;
+    int once = 0, persistent = 0;
+    sender.once<1>(&observer, [&] {
+        if (++once == 1) sender.trigger<1>();
+    });
+    sender.connect<1>(&observer, [&] { ++persistent; });
+    sender.trigger<1>();
+    VE_ASSERT_EQ(once, 1);
+    VE_ASSERT_EQ(persistent, 2);   // the nested trigger still reaches persistent slots
+}
+
+VE_TEST(object_once_concurrent_trigger) {
+    Object sender, observer;
+    std::atomic<int> ready{0}, calls{0};
+    sender.once<1>(&observer, [&] {
+        calls.fetch_add(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));   // catches a claim made after the slot
+    });
+    auto racer = [&] {
+        ready.fetch_add(1);
+        while (ready.load() < 2) std::this_thread::yield();
+        for (int i = 0; i < 1000; ++i) sender.trigger<1>();
+    };
+    std::thread a(racer), b(racer);
+    a.join();
+    b.join();
+    VE_ASSERT_EQ(calls.load(), 1);
+}
+
+VE_TEST(object_once_queued_delivery) {
+    AsioLoop loop("once.queue");
+    loop.start();
+
+    Object sender, observer;
+    std::atomic<int> calls{0};
+    sender.once<1>(&observer, [&] { calls.fetch_add(1); }, &loop);
+    sender.trigger<1>();
+    sender.trigger<1>();
+    VE_ASSERT(VE_WAIT([&] { return calls.load() >= 1; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    VE_ASSERT_EQ(calls.load(), 1);
+    loop.stop();
+}
+
+VE_TEST(object_slot_destroys_sender) {
+    Object observer;
+    auto sender = std::make_unique<Object>();
+    int after = 0;
+    sender->once<1>(&observer, [&] { sender.reset(); });
+    sender->connect<1>(&observer, [&] { ++after; });
+    sender.get()->trigger<1>();
+    VE_ASSERT_EQ(after, 0);
+}
+
 VE_TEST(object_disconnect_signal_observer) {
     Object src;
     Object obs;
