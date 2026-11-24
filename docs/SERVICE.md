@@ -383,6 +383,49 @@ RESPONSE: {"id":1,"code":0,"data":{"value":null}}
 NOTIFY: {"event":"node.changed","path":"ve/server/node/http/runtime/port","data":12000}
 ```
 
+### C++ client
+
+Link `VersatileEngine::ve` and include `<ve/service/bin_service.h>`.
+`ve::service::BinTcpClient` multiplexes requests over one connection. It has no
+loop of its own; replies and notifications arrive on the socket thread.
+
+The client forwards `get`, `set`, `export_`, `import_`, `meta`, `children`,
+`erase`, `trigger`, `commands` and `describe` (wire names `export` and `import`
+for the underscored ones). Supply individual fields, or the complete `params`
+as a dictionary literal, a `ve::Var`, or a `const ve::Node*` whose subtree
+supplies the data. `get("x")` and `get({{"path", "x"}})` send the same request.
+`get({})` sends an empty dictionary. `command(name, params)` sends a top-level
+`cmd` and accepts positional arguments as a `ve::Var::ListV` or a
+`std::initializer_list<ve::Var>`. `batch(items)` sends a top-level `batch`, and
+`call(request)` sends a raw envelope.
+
+Replies carry `code`, `message` and `data`. A local failure (not connected,
+timeout, disconnect) returns code `-1`. A request with `"async":true` completes
+with its final reply, not the acknowledgement.
+
+```cpp
+ve::service::BinTcpClient client;
+if (!client.connect("127.0.0.1", 11000)) return 1;
+
+// Synchronous: processes events of loop::current() while waiting.
+auto reply = client.get("/ve/server/bin/tcp/runtime/port");
+
+// Asynchronous: fn is posted to the loop, or emits a signal on a receiver.
+using Sink = ve::service::BinTcpClient::Sink;
+client.async({&loop, [](const ve::Var& reply) { /* ... */ }}, 3000).command("search", &params);
+client.async(Sink::emit<REPLIED>(&receiver)).get("/a");
+
+// Notifications deliver the event data. Subscribing the path again replaces the sink.
+client.subscribe("/a/b", Sink::emit<CHANGED>(&receiver), 0);
+client.unsubscribe("/a/b");
+```
+
+A sink with a null loop runs on the socket thread, as does `Sink::emit`. A
+synchronous call from the socket thread fails immediately, and the client must
+not be destroyed there. Receivers must outlive their requests and subscriptions.
+On disconnect, pending requests complete with an error and subscriptions are
+dropped; a new connection starts a new server session.
+
 ---
 
 ## TerminalReplServer

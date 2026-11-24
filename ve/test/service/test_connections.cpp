@@ -375,6 +375,218 @@ void checkTransport(const char* name, uint16_t port, Gate& gate)
     std::cout << "PASS " << name << std::endl;
 }
 
+
+struct Collector
+{
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<Var> values;
+    std::vector<Loop*> loops;
+
+    Object::ActionT fn()
+    {
+        return [this](const Var& value) {
+            std::lock_guard<std::mutex> lock(mutex);
+            values.push_back(value);
+            loops.push_back(loop::current());
+            changed.notify_all();
+        };
+    }
+
+    Var wait(std::size_t count = 1)
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        require(changed.wait_for(lock, 2s, [&] { return values.size() >= count; }), "reply was not delivered");
+        return values[count - 1];
+    }
+};
+
+enum : Object::SignalT { REPLIED = 1, CHANGED = 2 };
+using Sink = service::BinTcpClient::Sink;
+
+void checkBinClientEnvelopes()
+{
+    using Dict = Var::DictV;
+    auto expect = [](const Var& reply, Dict envelope) {
+        if (reply.toDict().has("id") || reply.toDict()["data"] != Var(envelope))
+            throw std::runtime_error("wrong client request: " + reply.toString());
+    };
+
+    std::promise<void> bothReceived;
+    auto received = bothReceived.get_future();
+    int held = 0;
+    Bytes buffer;
+    asio2::tcp_server echo;
+    echo.bind_recv([&](auto& peer, std::string_view chunk) {
+        buffer.insert(buffer.end(), chunk.begin(), chunk.end());
+        uint8_t flag;
+        Var request;
+        while (service::bin::tryPopFrame(buffer, flag, request)) {
+            if (flag != service::bin::FLAG_REQUEST) continue;
+            auto& fields = request.toDict();
+            if (fields.has("op") && fields["op"].toString() == "hold") {
+                if (++held == 2) bothReceived.set_value();
+                continue;
+            }
+            Dict reply{{"id", fields["id"]}, {"code", 0}};
+            fields.erase("id");
+            reply["data"] = std::move(request);
+            peer->async_send(service::bin::encodeFrame(service::bin::FLAG_RESPONSE, std::move(reply)));
+        }
+    });
+    require(echo.start("127.0.0.1", 0), "binary echo server failed to start");
+    AsioLoop replyLoop("test.bin.reply");
+    replyLoop.start();
+    Collector posted, triggered, direct;
+    Object receiver;
+    receiver.connect<REPLIED>(&receiver, triggered.fn());
+    service::BinTcpClient client;
+    require(client.connect("127.0.0.1", echo.listen_port()), "binary echo client failed to connect");
+
+    const Dict path{{"path", "x"}};
+    const Dict empty;
+    expect(client.get(), {{"op", "get"}, {"params", empty}});
+    expect(client.get({}), {{"op", "get"}, {"params", empty}});
+    expect(client.get("x"), {{"op", "get"}, {"params", path}});
+    expect(client.get({{"path", "x"}}), {{"op", "get"}, {"params", path}});
+    expect(client.get(Var("x")), {{"op", "get"}, {"params", "x"}});
+    const std::initializer_list<Dict::KV> fields{{"path", "x"}};
+    expect(client.command("echo", fields), {{"cmd", "echo"}, {"params", path}});
+    const std::initializer_list<Var> args{20, 22};
+    expect(client.command("add", args), {{"cmd", "add"}, {"params", Var::ListV{20, 22}}});
+    expect(client.set("x", 0), {{"op", "set"}, {"params", Dict{{"path", "x"}, {"value", 0}}}});
+    expect(client.set("x", Var{}), {{"op", "set"}, {"params", Dict{{"path", "x"}, {"value", Var{}}}}});
+    expect(client.meta("x"), {{"op", "meta"}, {"params", path}});
+    expect(client.children("x", 0, -1, false, true), {{"op", "children"}, {"params",
+           Dict{{"path", "x"}, {"offset", 0}, {"limit", -1}, {"value", false}, {"meta", true}}}});
+    expect(client.erase("x"), {{"op", "erase"}, {"params", path}});
+    expect(client.trigger("x"), {{"op", "trigger"}, {"params", path}});
+    expect(client.subscribe("x", {nullptr, direct.fn()}, 0, false, true), {{"op", "subscribe"}, {"params",
+           Dict{{"path", "x"}, {"depth", 0}, {"once", false}, {"immediate", true}}}});
+    expect(client.unsubscribe("x"), {{"op", "unsubscribe"}, {"params", path}});
+    expect(client.commands(), {{"op", "commands"}, {"params", empty}});
+    expect(client.describe("search"), {{"op", "describe"}, {"params", Dict{{"name", "search"}}}});
+    expect(client.export_("x", 0, "json"), {{"op", "export"}, {"params",
+           Dict{{"path", "x"}, {"depth", 0}, {"format", "json"}}}});
+
+    Node params;
+    params.set("path", "x");
+    params.set("indent", 0);
+    Var data = schema::VarS::fromNode(&params);
+    expect(client.export_(&params), {{"op", "export"}, {"params", data}});
+    expect(client.import_("x", &params, 0, false, true, false, true), {{"op", "import"}, {"params",
+           Dict{{"path", "x"}, {"tree", data}, {"flags", 0}, {"insert", false}, {"replace", true},
+                {"remove", false}, {"update", true}}}});
+    expect(client.set("x", &params), {{"op", "set"}, {"params", Dict{{"path", "x"}, {"value", data}}}});
+    expect(client.command("search", &params), {{"cmd", "search"}, {"params", data}});
+    expect(client.command("ping"), {{"cmd", "ping"}, {"params", empty}});
+    Var::ListV items{Dict{{"op", "get"}, {"params", path}}};
+    expect(client.batch(items), {{"batch", items}});
+
+    client.async({&replyLoop, posted.fn()}).get("x");
+    expect(posted.wait(), {{"op", "get"}, {"params", path}});
+    require(posted.loops[0] == &replyLoop, "loop reply ran outside its loop");
+    client.async(Sink::emit<REPLIED>(&receiver)).command("search", &params);
+    expect(triggered.wait(), {{"cmd", "search"}, {"params", data}});
+
+    client.callAsync(Dict{{"op", "get"}}, {nullptr, [&](const Var&) {
+        direct.fn()(client.get("x"));
+    }});
+    require(direct.wait().toDict()["message"].toString() == "synchronous call on the socket thread",
+            "synchronous call on the socket thread did not fail");
+
+    client.async({&replyLoop, posted.fn()}).op("hold");
+    client.async({&replyLoop, posted.fn()}).op("hold");
+    require(received.wait_for(2s) == std::future_status::ready, "peer did not receive both requests");
+    echo.stop();
+    const Var closed = Dict{{"code", int(Result::FAILED)}, {"message", "connection closed by peer"}};
+    posted.wait(3);
+    require(posted.values[1] == closed && posted.values[2] == closed, "peer close did not complete pending requests");
+    replyLoop.stop();
+}
+
+void checkBinTcpClient(uint16_t port, Gate& gate)
+{
+    checkBinClientEnvelopes();
+    AsioLoop callbackLoop("test.bin.notify");
+    callbackLoop.start();
+    Collector replies, notified, ordered, slots;
+    Object receiver;
+    receiver.connect<CHANGED>(&receiver, notified.fn());
+    service::BinTcpClient client;
+    const Var disconnected = Var::DictV{{"code", int(Result::FAILED)}, {"message", "not connected"}};
+    require(client.get("probe") == disconnected, "disconnected client did not return a local error");
+    require(client.connect("127.0.0.1", port), "BinTcpClient failed to connect");
+
+    require(client.get("probe").toDict()["data"].toDict()["value"].toInt() == 424242, "wrong get result");
+    {
+        Node params;
+        params.set("pattern", "item");
+        params.set("root", "read_probe");
+        params.set("top", 1);
+        client.async({&callbackLoop, replies.fn()}).command("search", &params);
+    }
+    require(replies.wait().toDict()["data"].toDict()["count"].toInt() == 1, "wrong search result");
+    command::reg("_test.bin.add", [](int a, int b) { return a + b; });
+    require(client.command("_test.bin.add", Var::ListV{20, 22}).toDict()["data"].toInt() == 42,
+            "wrong positional command result");
+    require(client.op("_test.bin.add").toDict()["code"].toInt() == service::ERR_NOT_FOUND,
+            "missing remote error reply");
+
+    // A loop sink can call back synchronously; a receiver sink replaces it for the same path.
+    require(client.subscribe("/probe", {&callbackLoop, [&](const Var& value) {
+        slots.fn()(Var::ListV{value, client.get("probe").toDict()["data"].toDict()["value"]});
+    }}, 0, false, true).toDict()["data"].toInt() == 424242, "missing immediate subscription result");
+    client.trigger("probe");
+    require(slots.wait() == Var(Var::ListV{424242, 424242}) && slots.loops[0] == &callbackLoop,
+            "notification failed to call get on its loop");
+    require(client.subscribe("probe", Sink::emit<CHANGED>(&receiver), 0).toDict()["code"].toInt() == 0, "resubscribe failed");
+    client.trigger("probe");
+    require(notified.wait() == Var(424242), "receiver sink missed the notification");
+    require(client.unsubscribe("probe").toDict()["code"].toInt() == 0, "unsubscribe failed");
+
+    client.set("bin_notify", 0);
+    client.subscribe("bin_notify", {nullptr, ordered.fn()}, 0);
+    for (int i = 1; i <= 3; ++i) client.set("bin_notify", i);
+    ordered.wait(3);
+    require(ordered.values == std::vector<Var>{1, 2, 3}, "notifications arrived out of order");
+    client.unsubscribe("bin_notify");
+
+    ReleaseGate release{gate};
+    const Var slowRequest = Var::DictV{{"cmd", "_test.service.bound"}, {"async", true}};
+    gate.reset();
+    client.callAsync(slowRequest, {&callbackLoop, replies.fn()}, 2000);
+    gate.waitStarted(1);
+    require(client.get("probe").toDict()["data"].toDict()["value"].toInt() == 424242,
+            "second request was blocked by the first");
+    require(replies.values.size() == 1, "acknowledgement completed the request");
+    gate.release();
+    require(replies.wait(2).toDict()["data"].toDict()["finished"].toBool(), "missing final result");
+
+    const auto error = [](const char* message) {
+        return Var(Var::DictV{{"code", int(Result::FAILED)}, {"message", message}});
+    };
+    gate.reset();
+    client.callAsync(slowRequest, {&callbackLoop, replies.fn()}, 50);
+    gate.waitStarted(1);
+    require(replies.wait(3) == error("request timed out"), "request did not time out");
+    gate.release();
+    gate.waitFinished(1);
+
+    gate.reset();
+    client.callAsync(slowRequest, {&callbackLoop, replies.fn()});
+    gate.waitStarted(1);
+    client.disconnect();
+    require(replies.wait(4) == error("client disconnected"), "disconnect stranded a pending request");
+    gate.release();
+    gate.waitFinished(1);
+    require(client.connect("127.0.0.1", port), "reconnect failed");
+    require(client.call(slowRequest, 2000).toDict()["data"].toDict()["finished"].toBool(),
+            "synchronous call returned the acknowledgement");
+    callbackLoop.stop();
+    std::cout << "PASS BinTcpClient envelopes, multiplexing, timeouts and sinks" << std::endl;
+}
+
 void checkStatic(uint16_t port, Gate& gate)
 {
     std::cout << "CHECK static proxy" << std::endl;
@@ -610,6 +822,7 @@ int main(int argc, char** argv)
         checkTransport<asio2::tcp_client>("TCP", ports[2], gate);
         checkTransport<asio2::udp_client>("UDP peers", ports[3], gate);
         checkTransport<asio2::tcp_client, Wire::Binary>("Bin TCP", ports[4], gate);
+        checkBinTcpClient(ports[4], gate);
         checkTransport<asio2::tcp_client, Wire::Repl>("REPL", ports[5], gate);
         checkHttpRoutes(ports[0], gate);
         checkStatic(static_port, gate);
