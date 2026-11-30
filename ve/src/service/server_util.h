@@ -237,15 +237,25 @@ private:
     std::unordered_map<std::size_t, std::shared_ptr<State>> _states;
 };
 
+template<typename Socket>
+void enableTcpNoDelay(Socket& socket)
+{
+    using SessionT = typename std::decay_t<Socket>::element_type;
+    if constexpr (!std::is_base_of_v<asio2::detail::udp_tag, SessionT>) {
+        asio::error_code ec;
+        socket->socket().lowest_layer().set_option(asio::ip::tcp::no_delay(true), ec);
+    }
+}
+
 template<typename State, typename Socket>
 void sendConnection(const std::weak_ptr<State>& weak_state,
                     const std::weak_ptr<Socket>& weak_socket, std::string message)
 {
     if (auto socket = weak_socket.lock()) {
-        socket->post([weak_state, socket, message = std::move(message)] {
+        socket->post([weak_state, socket, message = std::move(message)]() mutable {
             auto state = weak_state.lock();
             if (state && state->connected.load(std::memory_order_acquire)
-                && socket->is_started()) socket->async_send(message);
+                && socket->is_started()) socket->async_send(std::move(message));
         });
     }
 }

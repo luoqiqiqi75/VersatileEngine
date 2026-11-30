@@ -43,7 +43,8 @@ struct BinTcpServer::Private
                 reply(error);
                 continue;
             }
-            executeNodeRequest(std::move(pipe), state->session, reply);
+            const bool want_reply = pipe.contextNode()->get("reply").toBool(true);
+            executeNodeRequest(std::move(pipe), state->session, want_reply ? reply : NodeReply{});
         }
     }
 };
@@ -59,6 +60,7 @@ BinTcpServer::~BinTcpServer() { stop(); }
 bool BinTcpServer::start()
 {
     _p->server.bind_connect([this](auto& socket) {
+        enableTcpNoDelay(socket);
         socket->set_disconnect_timeout(std::chrono::seconds(2));
         auto state = std::make_shared<NodeConnection>();
         std::weak_ptr<NodeConnection> weak_state = state;

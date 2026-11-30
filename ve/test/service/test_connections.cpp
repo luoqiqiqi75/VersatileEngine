@@ -4,6 +4,7 @@
 #include <ve/core/pipeline.h>
 #include <ve/core/schema.h>
 #include <ve/service/bin_service.h>
+#include <ve/service/node_service.h>
 #include <asio2/asio2.hpp>
 
 #include "../../src/service/node_server_util.h"
@@ -634,6 +635,114 @@ uint16_t unusedPort()
     return socket.local_endpoint().port();
 }
 
+uint16_t unusedUdpPort()
+{
+    asio::io_context io;
+    asio::ip::udp::socket socket(io, {asio::ip::udp::v4(), 0});
+    return socket.local_endpoint().port();
+}
+
+void checkUdpAndTransportOptions(uint16_t tcp_port, uint16_t udp_port,
+                                 std::unique_ptr<service::NodeUdpServer>& oneway_holder)
+{
+    std::cout << "CHECK UDP large first datagram, reply suppression, TCP_NODELAY" << std::endl;
+
+    // 1. Fresh NodeUdpServer must accept >1024B payload on its very first datagram.
+    {
+        Peer<asio2::udp_client> udp_peer(udp_port);
+        const std::string big(1700, 'x');
+        udp_peer.send(R"({"op":"set","id":100,"reply":true,"params":{"path":"udp_large_first","value":")" + big + R"("}})");
+        auto deadline = std::chrono::steady_clock::now() + 2s;
+        std::string full_reply;
+        while (std::chrono::steady_clock::now() < deadline) {
+            full_reply = udp_peer.received();
+            if (full_reply.find("\"code\": 0") != std::string::npos) break;
+            std::this_thread::sleep_for(5ms);
+        }
+        require(full_reply.find("\"code\": 0") != std::string::npos,
+                "first large UDP datagram failed");
+        require(full_reply.find("\"reply\"") == std::string::npos,
+                "reply flag leaked into JSON response");
+        require(n("udp_large_first")->getString() == big,
+                "first large UDP datagram was truncated");
+    }
+
+    // 2. Per-request reply:false suppresses foreground and async replies on UDP and TCP.
+    auto checkPerRequestNoReply = [](auto& peer, const std::string& tag) {
+        const std::string fg_path = "noreply_fg_" + tag;
+        const std::string bg_path = "noreply_bg_" + tag;
+        peer.send(R"({"op":"set","id":101,"reply":false,"params":{"path":")" + fg_path + R"(","value":12345}})");
+        peer.send(R"({"op":"set","id":102,"reply":false,"async":true,"params":{"path":")" + bg_path + R"(","value":54321}})");
+        peer.send(R"({"op":"get","id":103,"params":{"path":")" + fg_path + R"("}})");
+        peer.expect("12345");
+        auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (n(bg_path)->getInt() != 54321 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(5ms);
+        require(n(bg_path)->getInt() == 54321, "async reply:false request did not execute");
+        std::this_thread::sleep_for(50ms);
+        const std::string extra = peer.received();
+        require(extra.find("101") == std::string::npos
+                && extra.find("102") == std::string::npos
+                && extra.find("accepted") == std::string::npos,
+                "unexpected reply received for reply:false request");
+    };
+    {
+        Peer<asio2::udp_client> udp_peer(udp_port);
+        checkPerRequestNoReply(udp_peer, "udp");
+        Peer<asio2::tcp_client> tcp_peer(tcp_port);
+        checkPerRequestNoReply(tcp_peer, "tcp");
+    }
+
+    // 3. Server-level NodeUdpServer config reply:false suppresses all replies (including errors).
+    {
+        const uint16_t oneway_port = unusedUdpPort();
+        Node cfg;
+        cfg.set("root", "/");
+        cfg.set("port", oneway_port);
+        cfg.set("reply", false);
+        oneway_holder = std::make_unique<service::NodeUdpServer>(&cfg);
+        require(oneway_holder->start(), "one-way NodeUdpServer failed to start");
+        {
+            Peer<asio2::udp_client> udp_peer(oneway_port);
+            udp_peer.send(R"({"op":"set","id":201,"reply":true,"params":{"path":"udp_oneway","value":999}})");
+            udp_peer.send(R"({"cmd":"_does_not_exist","id":202})");
+            udp_peer.send("{invalid json");
+            udp_peer.send(R"({"op":"set","id":203,"async":true,"params":{"path":"udp_oneway_async","value":888}})");
+            auto deadline = std::chrono::steady_clock::now() + 2s;
+            while ((n("udp_oneway")->getInt() != 999 || n("udp_oneway_async")->getInt() != 888)
+                   && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(5ms);
+            }
+            require(n("udp_oneway")->getInt() == 999, "one-way UDP foreground request did not execute");
+            require(n("udp_oneway_async")->getInt() == 888, "one-way UDP async request did not execute");
+            std::this_thread::sleep_for(100ms);
+            require(udp_peer.received().empty(), "one-way NodeUdpServer emitted an unexpected reply");
+        }
+        oneway_holder->stop(true);
+    }
+
+    // 4. enableTcpNoDelay sets TCP_NODELAY on accepted TCP sessions.
+    {
+        const uint16_t nodelay_port = unusedPort();
+        asio2::tcp_server srv(1);
+        std::promise<bool> checked;
+        auto future = checked.get_future();
+        srv.bind_connect([&checked](auto& socket) {
+            service::enableTcpNoDelay(socket);
+            checked.set_value(socket->is_no_delay());
+        });
+        require(srv.start("127.0.0.1", nodelay_port), "TCP_NODELAY probe server failed to start");
+        asio2::tcp_client cli;
+        require(cli.start("127.0.0.1", nodelay_port), "TCP_NODELAY probe client failed to connect");
+        require(future.wait_for(2s) == std::future_status::ready && future.get(),
+                "enableTcpNoDelay did not enable TCP_NODELAY");
+        cli.stop();
+        srv.stop();
+    }
+
+    std::cout << "PASS UDP large first datagram, reply suppression, TCP_NODELAY" << std::endl;
+}
+
 void checkEntryShutdown()
 {
     Gate execution;
@@ -813,10 +922,12 @@ int main(int argc, char** argv)
     bound->set("loop", Var::ptr(static_cast<Loop*>(&command_loop)));
 
     int result = 0;
+    std::unique_ptr<service::NodeUdpServer> oneway_udp;
     try {
         checkAsyncBatchShutdown(true);
         checkAsyncBatchShutdown(false);
         checkReplAsyncShutdown();
+        checkUdpAndTransportOptions(ports[2], ports[3], oneway_udp);
         checkTransport<asio2::http_client>("HTTP", ports[0], gate);
         checkTransport<asio2::ws_client>("WS", ports[1], gate);
         checkTransport<asio2::tcp_client>("TCP", ports[2], gate);
@@ -833,6 +944,7 @@ int main(int argc, char** argv)
     }
     gate.release();
     entry::deinit();
+    oneway_udp.reset();
     bound->remove("loop");
     command_loop.stop();
     std::filesystem::remove_all(static_root);

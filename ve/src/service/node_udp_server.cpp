@@ -7,9 +7,12 @@ namespace service {
 
 struct NodeUdpServer::Private
 {
+    static constexpr std::size_t RECV_BUF_SIZE = 65536;
+
     Node* root = nullptr;
     uint16_t port = 12300;
-    asio2::udp_server server{serverRuntime().pool()};
+    bool reply = true;
+    asio2::udp_server server{RECV_BUF_SIZE, RECV_BUF_SIZE, serverRuntime().pool()};
     ConnectionLoops<NodeConnection> connections{"node.udp"};
 };
 
@@ -17,6 +20,7 @@ NodeUdpServer::NodeUdpServer(const Node* config_n) : _p(std::make_unique<Private
 {
     _p->root = ve::n(config_n->get("root").toString("/"));
     _p->port = config_n->get("port").toInt(0);
+    _p->reply = config_n->get("reply").toBool(true);
 }
 
 NodeUdpServer::~NodeUdpServer() { stop(); }
@@ -24,16 +28,17 @@ NodeUdpServer::~NodeUdpServer() { stop(); }
 bool NodeUdpServer::start()
 {
     bindNodeConnections(_p->server, _p->connections, _p->root, false);
-    _p->server.bind_recv([this](auto& socket, std::string_view data) {
+    const bool enable_reply = _p->reply;
+    _p->server.bind_recv([this, enable_reply](auto& socket, std::string_view data) {
         if (data.empty()) return;
         auto state = _p->connections.get(connectionKey(socket));
         if (!state) return;
         std::weak_ptr<NodeConnection> weak_state = state;
         std::weak_ptr<typename std::decay_t<decltype(socket)>::element_type> weak_socket = socket;
-        state->loop->post([weak_state, weak_socket, message = std::string(data)] {
+        state->loop->post([weak_state, weak_socket, enable_reply, message = std::string(data)] {
             auto state = weak_state.lock();
             if (state && state->connected.load(std::memory_order_acquire))
-                processNodeJson(state, weak_socket, message);
+                processNodeJson(state, weak_socket, message, {}, enable_reply);
         });
     });
     disableWindowsPortReuse(_p->server);

@@ -23,6 +23,7 @@ void bindNodeConnections(Server& server, ConnectionLoops<NodeConnection>& connec
                          Node* root, bool notifications = true, std::string delimiter = {})
 {
     server.bind_connect([&connections, root, notifications, delimiter](auto& socket) {
+        enableTcpNoDelay(socket);
         socket->set_disconnect_timeout(std::chrono::seconds(2));
         auto state = std::make_shared<NodeConnection>();
         std::weak_ptr<NodeConnection> weak_state = state;
@@ -44,22 +45,27 @@ void bindNodeConnections(Server& server, ConnectionLoops<NodeConnection>& connec
 template<typename Socket>
 void processNodeJson(const std::shared_ptr<NodeConnection>& state,
                      const std::weak_ptr<Socket>& weak_socket, const std::string& data,
-                     const std::string& delimiter = {})
+                     const std::string& delimiter = {}, bool enable_reply = true)
 {
     std::weak_ptr<NodeConnection> weak_state = state;
-    auto reply = [weak_state, weak_socket, delimiter](const Node& node) {
-        sendConnection(weak_state, weak_socket,
-            schema::fromNode<schema::JsonS>(&node, schema::JsonS::compact()) + delimiter);
+    auto make_reply = [&]() -> NodeReply {
+        return [weak_state, weak_socket, delimiter](const Node& node) {
+            sendConnection(weak_state, weak_socket,
+                schema::fromNode<schema::JsonS>(&node, schema::JsonS::compact()) + delimiter);
+        };
     };
     Pipeline pipe;
     if (!schema::toNode<schema::JsonS>(pipe.contextNode(), data)) {
-        Node error;
-        error.set("code", int64_t(ERR_INVALID));
-        error.set("message", "invalid JSON");
-        reply(error);
+        if (enable_reply) {
+            Node error;
+            error.set("code", int64_t(ERR_INVALID));
+            error.set("message", "invalid JSON");
+            make_reply()(error);
+        }
         return;
     }
-    executeNodeRequest(std::move(pipe), state->session, std::move(reply));
+    const bool want_reply = enable_reply && pipe.contextNode()->get("reply").toBool(true);
+    executeNodeRequest(std::move(pipe), state->session, want_reply ? make_reply() : NodeReply{});
 }
 
 } // namespace service

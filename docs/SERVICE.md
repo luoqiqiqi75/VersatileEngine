@@ -341,11 +341,13 @@ Example session:
 
 ## NodeUdpServer
 
-Port `12300`. JSON envelope, one datagram per request. Each peer endpoint has
-its own execution loop until its session expires.
+Port `12300`. JSON envelope, one datagram per request (64 KiB receive buffer).
+Each peer endpoint has its own execution loop until its session expires.
 
 - No subscribe support
-- Top-level `"async":true` supports an acknowledgement and a completed reply
+- Config `reply` (default `true`): set `false` for strict one-way intake with no outbound packets (including errors and invalid JSON)
+- Top-level `"reply":false` suppresses replies per request on WS, TCP, UDP, and Bin TCP
+- Top-level `"async":true` supports an acknowledgement and a completed reply (unless replies are suppressed)
 - Commands returning `Result::accept` provide no automatic completed reply
 
 Example:

@@ -127,7 +127,8 @@
             "config": {
               "port": 12300,
               "max_retry": -1,
-              "root": "/"
+              "root": "/",
+              "reply": true
             }
           }
         },

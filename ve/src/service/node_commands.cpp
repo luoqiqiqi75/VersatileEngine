@@ -280,6 +280,7 @@ static bool formatReply(Node* ctx, const Result& result)
     ctx->erase("batch");
     ctx->erase("params");
     ctx->erase("async");
+    ctx->erase("reply");
     ctx->set("code", static_cast<std::int64_t>(result.code()));
     if (result.isError()) {
         ctx->erase("data");
@@ -307,7 +308,7 @@ Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session
             ctx->erase("batch");
             ctx->set("code", int64_t(ref.key.empty() ? ERR_INVALID : ERR_NOT_FOUND));
             ctx->set("message", ref.key.empty() ? std::string("op or cmd required") : "unknown: " + ref.key);
-            reply(*ctx);
+            if (reply) reply(*ctx);
             return false;
         }
         Command command = command::create(*ref.factory, ref.key);
@@ -336,23 +337,25 @@ Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session
             result = finished.get();
             if (!result.isSuccess()) break;
         }
-        if (formatReply(ctx, result)) reply(*ctx);
+        if (reply && formatReply(ctx, result)) reply(*ctx);
         return result;
     }
 
     for (auto& command : commands) pipe.add(std::move(command));
     // HTTP has a single acknowledgement response. Its response callback must
     // not be retained by the background command after the handler returns.
-    NodeReply result_reply = push_async_result ? reply : NodeReply{};
+    NodeReply result_reply = (push_async_result && reply) ? reply : NodeReply{};
     auto token = session->beginAsync();
     pipe.onFinished(nullptr, [session, token, result_reply](Pipeline& pipe) {
-        if (finalizeReply(pipe) && result_reply) result_reply(*pipe.contextNode());
+        if (result_reply && finalizeReply(pipe)) result_reply(*pipe.contextNode());
     });
-    Node accepted;
-    if (auto id = ctx->find("id")) accepted.at("id")->copy(id);
-    accepted.set("code", 0);
-    accepted.set("accepted", true);
-    reply(accepted);
+    if (reply) {
+        Node accepted;
+        if (auto id = ctx->find("id")) accepted.at("id")->copy(id);
+        accepted.set("code", 0);
+        accepted.set("accepted", true);
+        reply(accepted);
+    }
     pipe.async();
     return Result::accept();
 }
