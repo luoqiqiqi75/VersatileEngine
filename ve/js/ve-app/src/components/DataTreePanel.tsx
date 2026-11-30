@@ -39,7 +39,7 @@ function buildTreeData(
   });
 }
 
-export function NodeTreePanel({ nodes, selectedPath, onSelect, onExpand, onLoadChildren }: Props) {
+export function DataTreePanel({ nodes, selectedPath, onSelect, onExpand, onLoadChildren }: Props) {
   useEffect(() => {
     onLoadChildren('');
   }, [onLoadChildren]);
@@ -71,7 +71,7 @@ export function NodeTreePanel({ nodes, selectedPath, onSelect, onExpand, onLoadC
         textTransform: 'uppercase',
         letterSpacing: 1,
       }}>
-        Node Tree
+        Data Tree
       </div>
       <Tree
         showIcon

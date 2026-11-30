@@ -6,7 +6,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // Match ve/program/ve.json ve/server/node/http|ws config when using stock dev config.
+      // Match ve/program/ve.json ve/server/data/http|ws config when using stock dev config.
       '/ve': {
         target: 'http://localhost:12000',
         changeOrigin: true,

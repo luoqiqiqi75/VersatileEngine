@@ -11,35 +11,35 @@ Var::ListV listTopics(const std::string& filter)
     return {};
 }
 
-Result topicInfo(const std::string& topic_name, Node* out)
+Result topicInfo(const std::string& topic_name, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
     return current->topicInfo(topic_name, out);
 }
 
-Result subscribeTopic(const TopicSubscriptionConfig& config, Node* out)
+Result subscribeTopic(const TopicSubscriptionConfig& config, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
     return current->subscribeTopic(config, out);
 }
 
-Result unsubscribeTopic(const std::string& name, Node* out)
+Result unsubscribeTopic(const std::string& name, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
     return current->unsubscribeTopic(name, out);
 }
 
-Result publishTopic(const TopicPublishRequest& request, Node* out)
+Result publishTopic(const TopicPublishRequest& request, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
     return current->publishTopic(request, out);
 }
 
-Result onceTopic(const TopicOnceRequest& request, Node* out)
+Result onceTopic(const TopicOnceRequest& request, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");

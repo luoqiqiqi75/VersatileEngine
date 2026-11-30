@@ -6,14 +6,14 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 namespace service {
 
 class VE_API StaticServer
 {
 public:
-    explicit StaticServer(const Node* config_n);
+    explicit StaticServer(const Data* config_d);
     ~StaticServer();
 
     void addMount(const std::string& prefix, const std::string& root,

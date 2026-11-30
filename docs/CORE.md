@@ -106,7 +106,7 @@ if (fn.isCallable()) { ... }
 ```
 
 Callables back the command registry and internal name-based dispatch — store a
-`Var::callable` handler on a `Node` and resolve it via `find(key)`.
+`Var::callable` handler on a `Data` and resolve it via `find(key)`.
 
 ### `ve::Object`
 
@@ -119,7 +119,7 @@ Use it when you need:
 - timers
 
 Use `Object` for runtime actors.
-Use `Node` for shared state.
+Use `Data` for shared state.
 
 A timer is just a signal the object emits on a schedule. `startTimer()` returns
 the signal id; the tick carries a 1-based counter.
@@ -135,9 +135,9 @@ The schedule lives on a `ve::Loop` (by default the loop running the call, else
 object; `Loop::addTimer()` is the raw primitive underneath and is not meant for
 application code.
 
-### `ve::Node`
+### `ve::Data`
 
-`ve::Node` is the central runtime data structure.
+`ve::Data` is the central runtime data structure.
 
 Key capabilities:
 
@@ -151,10 +151,10 @@ Key capabilities:
 Typical use:
 
 ```cpp
-auto* power = ve::n("robot/state/power");
+auto* power = ve::d("robot/state/power");
 power->set(1);
 
-auto* state = ve::n("robot/state");
+auto* state = ve::d("robot/state");
 state->watch(true);
 ```
 
@@ -170,13 +170,13 @@ Useful operations:
 
 The command system is the runtime execution layer.
 
-- `Command` is a named callable registered in a `Factory`, created via `command::create(key)` and executed via `cmd.run()`. Its `Proc` signature is `Result(Node* ctx, Node* in, Node* out)`.
+- `Command` is a named callable registered in a `Factory`, created via `command::create(key)` and executed via `cmd.run()`. Its `Proc` signature is `Result(Data* ctx, Data* in, Data* out)`.
 - `Pipeline` chains one or more `Command` instances into an execution graph with shared context, input, and output nodes. Used by the envelope protocol (`/ve`, WebSocket, BinTCP) for batch and multi-step dispatch.
 
 Registration uses `command::reg(key, callable, help)`, where callable can be any of:
-- `Result(Node* ctx, Node* in, Node* out)` — full three-parameter form
-- `Result(Node* in, Node* out)` — input/output only (ctx ignored)
-- `Result(Node* in)` — input only
+- `Result(Data* ctx, Data* in, Data* out)` — full three-parameter form
+- `Result(Data* in, Data* out)` — input/output only (ctx ignored)
+- `Result(Data* in)` — input only
 - `Result()` — no parameters
 - Any generic callable — arguments are unpacked from `in` via the schema layer
 
@@ -188,14 +188,14 @@ The schema layer is the format-facing import and export surface for node trees.
 
 Use:
 
-- `schema::fromNode<schema::JsonS>(node)`
-- `schema::fromNode<schema::JsonS>(node, schema::JsonS::ExportOptions{...})`
-- `schema::toNode<schema::JsonS>(node, text)`
-- `schema::toNode<schema::JsonS>(node, text, copy_flags)`
-- `schema::schemaFromNode("xml", node, opts)` for runtime format selection
+- `schema::fromData<schema::JsonS>(node)`
+- `schema::fromData<schema::JsonS>(node, schema::JsonS::ExportOptions{...})`
+- `schema::toData<schema::JsonS>(node, text)`
+- `schema::toData<schema::JsonS>(node, text, copy_flags)`
+- `schema::schemaFromData("xml", node, opts)` for runtime format selection
 
-`opts` is a Node whose children name `ExportOptions` fields (e.g. `depth`,
-`indent`); `XxxS::ExportOptions::fromNode(opts)` converts it, null = defaults.
+`opts` is a Data whose children name `ExportOptions` fields (e.g. `depth`,
+`indent`); `XxxS::ExportOptions::fromData(opts)` converts it, null = defaults.
 `depth`: `0` = own value, `N` = N child levels, negative = unlimited. JsonS
 emits the boundary node's own value (`null` if none), like tree export; XmlS
 keeps attributes and drops child elements;
@@ -204,14 +204,14 @@ MdS drops deeper headings. `dump` reads `depth` and is export only.
 Important behavior:
 
 - no-flags import keeps the direct fast path
-- flags-based import performs merge-style synchronization through `Node::copy()`
+- flags-based import performs merge-style synchronization through `Data::copy()`
 - export options are per format (nested in each `SchemaTraits` specialization);
   `auto_ignore` (JsonS/BinS/VarS) hides `_`-prefixed internal children and
   defaults to true — pass `auto_ignore = false` to export the full tree
 - fidelity differs per format: `bin` keeps the whole tree; `dump` shows every
   key (`name#N`, `#N`) but is export only; JSON keeps only the first of
   same-name siblings; XML drops binary values
-- `copy_flags` are `Node::CopyFlag` bits: `COPY_INSERT`, `COPY_REMOVE`,
+- `copy_flags` are `Data::CopyFlag` bits: `COPY_INSERT`, `COPY_REMOVE`,
   `COPY_UPDATE`, `COPY_REPLACE`, plus the presets `COPY_DEFAULT`
   (insert + replace) and `COPY_STRICT` (default + remove)
 
@@ -236,7 +236,7 @@ export as `null`.
 auto options = schema::JsonS::compact();
 options.decimal_places = 2;
 options.zero_epsilon = 1e-12;
-auto json = schema::fromNode<schema::JsonS>(node, options);
+auto json = schema::fromData<schema::JsonS>(node, options);
 ```
 
 These options apply throughout the exported tree, including values inside Var
@@ -408,21 +408,21 @@ Logging has its own optional queue and worker count:
 | `file.level` | Inherit `level` (`info` by default) | File output threshold |
 | `console.pattern`, `file.pattern` | Existing console/file formats | spdlog format patterns |
 
-`entry::setup()` applies these settings through `log::configure(Node*)`.
-This is the only logging configuration API; pass a root Node containing
+`entry::setup()` applies these settings through `log::configure(Data*)`.
+This is the only logging configuration API; pass a root Data containing
 `app` and `log`, as in the JSON above:
 
 ```cpp
-ve::Node config;
+ve::Data config;
 config.set("log/async", true);
 config.set("log/dir", "./log");
 bool ok = ve::log::configure(&config);
 ```
 
 Each call replaces the complete snapshot: missing fields return to the defaults
-above, rather than retaining earlier settings. VE reads the Node during the call
+above, rather than retaining earlier settings. VE reads the Data during the call
 and does not retain it. Failed configuration leaves the current loggers intact.
-Settings use `Node::get()` and the standard `Var` conversions with defaults.
+Settings use `Data::get()` and the standard `Var` conversions with defaults.
 Invalid numeric ranges or named levels/policies make `configure()` and `setup()` return `false`
 with an error on stderr; configuration validation does not throw.
 Configure before log producers start or after they stop. VE adds no
@@ -515,8 +515,8 @@ need from it must be read before `READY`, or through `entry::verbose()` /
 Use stable subtrees instead of loose globals.
 
 ```cpp
-ve::n("sensor/state/online")->set(true);
-ve::n("sensor/value/temperature")->set(23.5);
+ve::d("sensor/state/online")->set(true);
+ve::d("sensor/value/temperature")->set(23.5);
 ```
 
 ### Observe state
@@ -524,9 +524,9 @@ ve::n("sensor/value/temperature")->set(23.5);
 Use node signals when the tree itself is the contract.
 
 ```cpp
-auto* sensor = ve::n("sensor");
+auto* sensor = ve::d("sensor");
 sensor->watch(true);
-sensor->connect<ve::Node::NODE_ACTIVATED>(sensor, [](int64_t signal, void* source) {
+sensor->connect<ve::Data::DATA_ACTIVATED>(sensor, [](int64_t signal, void* source) {
     (void)signal;
     (void)source;
 });
@@ -537,8 +537,8 @@ sensor->connect<ve::Node::NODE_ACTIVATED>(sensor, [](int64_t signal, void* sourc
 Use `copy()` when one tree should drive another.
 
 ```cpp
-ve::Node snapshot;
-snapshot.copy(ve::n("robot"), ve::Node::COPY_STRICT);
+ve::Data snapshot;
+snapshot.copy(ve::d("robot"), ve::Data::COPY_STRICT);
 ```
 
 Use `COPY_STRICT` when the destination should mirror the source.
@@ -549,18 +549,18 @@ Drop `COPY_REPLACE` to only fill in destination values that are still null.
 
 What may be called from several threads without your own locking:
 
-- **`Node` value** — `get()` / `set()` / `update()` on the same node are safe.
+- **`Data` value** — `get()` / `set()` / `update()` on the same node are safe.
   Scalar reads (bool, int, double, pointer) are lock-free; other types are
   copied under a short per-value spin lock. `update()` compares and replaces
   atomically: concurrent `update()`s with the same value change it once and
-  fire `NODE_CHANGED` once.
-- **`Node` children** — child queries and structural edits on one node
+  fire `DATA_CHANGED` once.
+- **`Data` children** — child queries and structural edits on one node
   (`child`, `count`, `children`, `insert`, `take`, `clear`, ...) serialize on
-  `mutex()`. Returned `Node*` are not kept alive: don't remove a node another
+  `mutex()`. Returned `Data*` are not kept alive: don't remove a node another
   thread still uses.
 - **Signals** — `connect` / `disconnect` / `trigger` are thread-safe. Slots run
   on the triggering thread, or on the `Loop` given to `connect()`.
-  `NODE_CHANGED` fires on the thread that called `set()` / `update()`.
+  `DATA_CHANGED` fires on the thread that called `set()` / `update()`.
   `silent()` / `watch()` may also be toggled from any thread; an emission
   already in flight may still deliver once.
 - **`Var` copies** — copies of one `Var` can be read and destroyed on different
@@ -581,7 +581,7 @@ The default VE runtime services are designed around the core tree:
 - WebSocket: live subscriptions for tools and UIs
 - Binary TCP: efficient machine-facing IPC
 
-Those services should remain thin layers over `Node`, `Var`, and `Command`.
+Those services should remain thin layers over `Data`, `Var`, and `Command`.
 
 ## Core Boundaries
 

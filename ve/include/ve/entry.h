@@ -123,7 +123,7 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 // ============================================================================
 // ve::entry - application lifecycle
@@ -136,7 +136,7 @@ namespace entry {
 // instead of silently ignoring the parts it does not know.
 constexpr int VE_ENTRY_VERSION = 2;
 
-// Parse argv into a fresh options node and hand off to setup(Node*).
+// Parse argv into a fresh options node and hand off to setup(Data*).
 VE_API bool setup(int argc, char** argv);
 
 // Shortcut: run with defaults but override the config file path.
@@ -146,7 +146,7 @@ VE_API bool setup(const std::string& config_file);
 // points at, and finish preparing the staging area for init(). Pass nullptr to
 // run with defaults (loads "ve.json" from cwd if present). Returns false when
 // the config requires a newer VE than this build.
-VE_API bool setup(Node* options_n);
+VE_API bool setup(Data* options_d);
 
 // Load plugins, create modules, and complete initialization.
 VE_API void init();

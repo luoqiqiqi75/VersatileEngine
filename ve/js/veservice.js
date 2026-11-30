@@ -136,7 +136,7 @@ var VEService = function(wsUrl) {
     this._handleMessage = function(raw) {
         try {
             var message = JSON.parse(raw);
-            if (message.event === "node.changed" && message.path !== undefined) {
+            if (message.event === "data.changed" && message.path !== undefined) {
                 this._notifySubscribers(message.path, message.data);
                 this._notifyMessage(message);
                 return;

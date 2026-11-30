@@ -1,5 +1,5 @@
 #include "ve/qt/qml/qml_register.h"
-#include "ve/qt/qml/quick_node.h"
+#include "ve/qt/qml/quick_data.h"
 
 #include <QtQml>
 
@@ -13,13 +13,13 @@ void registerQuickNodeQml()
     }
     once = true;
 
-    qmlRegisterType<QuickNode>("VEQuickNode", 1, 0, "VEData");
-    qmlRegisterSingletonType<QuickRootNode>(
+    qmlRegisterType<QuickData>("VEQuickNode", 1, 0, "VEData");
+    qmlRegisterSingletonType<QuickRootData>(
         "VEQuickNode",
         1,
         0,
         "VENode",
-        [](QQmlEngine*, QJSEngine*) -> QObject* { return new QuickRootNode(); });
+        [](QQmlEngine*, QJSEngine*) -> QObject* { return new QuickRootData(); });
 }
 
 void registerQuickNodeQml(QQmlEngine* engine)

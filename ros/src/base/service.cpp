@@ -11,14 +11,14 @@ Var::ListV listServices(const std::string& filter)
     return {};
 }
 
-Result serviceInfo(const std::string& service_name, Node* out)
+Result serviceInfo(const std::string& service_name, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
     return current->serviceInfo(service_name, out);
 }
 
-Result callService(const ServiceCallRequest& request, Node* out)
+Result callService(const ServiceCallRequest& request, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");

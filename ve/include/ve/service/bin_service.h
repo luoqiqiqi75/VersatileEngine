@@ -1,4 +1,4 @@
-// bin_tcp_service.h — Binary TCP IPC (Var frames) for the Node tree: client + server
+// bin_tcp_service.h — Binary TCP IPC (Var frames) for the Data tree: client + server
 //
 // Frame: [flag:1][len:4 LE][payload] with payload = bin::writeVar(Var).
 // Flag bits [7:6]: request, response, notify, error (see bin_tcp namespace).
@@ -13,7 +13,7 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 namespace service {
 
@@ -35,7 +35,7 @@ VE_API bool  tryPopFrame(Bytes& buf, uint8_t& flag, Var& outVar);
 class VE_API BinTcpServer
 {
 public:
-    explicit BinTcpServer(const Node* config_n);
+    explicit BinTcpServer(const Data* config_d);
     ~BinTcpServer();
 
     bool start();

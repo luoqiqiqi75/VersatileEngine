@@ -41,7 +41,7 @@ class AsyncVeClient:
         value = await client.val("/config/port")     # Get single value
         await client.val("/test", 42)                # Set single value
         await client.set("/config", {"port": 8080})  # Set tree structure
-        await client.trigger("/test")                # Trigger NODE_CHANGED
+        await client.trigger("/test")                # Trigger DATA_CHANGED
         children = await client.list("/")            # List children
 
         # Command (named params match the command's input_schema)
@@ -94,7 +94,7 @@ class AsyncVeClient:
         return await self._transport.val(path, value)
 
     async def trigger(self, path: str) -> bool:
-        """Trigger NODE_CHANGED on node (re-fire signal without changing value)."""
+        """Trigger DATA_CHANGED on node (re-fire signal without changing value)."""
         return await self._transport.trigger(path)
 
     async def rm(self, path: str) -> bool:

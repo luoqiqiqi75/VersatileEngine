@@ -1,20 +1,20 @@
 // =============================================================================
 // veBench — imol::ModuleObject benchmark (QCoreApplication, no GUI)
 //
-// Mirrors core/test/test_node_bench.cpp so that results can be compared
-// side-by-side with ve::Node benchmarks.
+// Mirrors core/test/test_data_bench.cpp so that results can be compared
+// side-by-side with ve::Data benchmarks.
 //
-// Compare with ve/test/test_node_bench.cpp - tags: "copy:", "schema: json", "schema: bin",
+// Compare with ve/test/test_data_bench.cpp - tags: "copy:", "schema: json", "schema: bin",
 //   "insert 100k named/anon (signals default|watch root ON|silent)".
-// API differences vs ve::Node::copy / schema import:
-//   • copyFrom(context, other, auto_insert, auto_remove) has no auto_update; ve::Node::copy has
+// API differences vs ve::Data::copy / schema import:
+//   • copyFrom(context, other, auto_insert, auto_remove) has no auto_update; ve::Data::copy has
 //     auto_update as third flag (false=set always emit changed, true=update suppress unchanged signals).
 //   • importFromJson / importFromBin use (auto_insert, auto_replace, auto_remove); ve uses
 //     (auto_insert, auto_remove, auto_update), so roundtrip comparisons should align semantics manually.
 //   • Duplicate child names are not supported here; wide trees use unique "n"+i keys only.
 //
-// API mapping (ve::Node → imol::ModuleObject):
-//   Node("name")             →  ModuleObject("name")
+// API mapping (ve::Data → imol::ModuleObject):
+//   Data("name")             →  ModuleObject("name")
 //   node.append("x")         →  mobj->append(ctx, "x")
 //   node.count()             →  mobj->cmobjCount()  /  mobj->size()
 //   node.child("x")          →  mobj->cmobj("x")        (nullptr ↔ isNull())
@@ -32,11 +32,11 @@
 //   node.ensure("a/b/c")    →  mobj->insert(ctx, "a.b.c")  (path-based)
 //
 // Notes:
-//   • ModuleObject does NOT support duplicate named children (unlike ve::Node).
+//   • ModuleObject does NOT support duplicate named children (unlike ve::Data).
 //     Tests involving same-name siblings are adapted or skipped.
 //   • Anonymous append("") generates a UUID-based ID (overhead included).
 //   • Signal emission (with no connected slots) is included in timing.
-//     ve::Node has no signal mechanism, so this is additional overhead.
+//     ve::Data has no signal mechanism, so this is additional overhead.
 // =============================================================================
 
 #include <QCoreApplication>
@@ -270,7 +270,7 @@ static void complex_ensure_erase()
 // Benchmarks
 // ============================================================================
 
-// Mirrors: node_bench_insert_100k_named_* (ve/test/test_node_bench.cpp)
+// Mirrors: node_bench_insert_100k_named_* (ve/test/test_data_bench.cpp)
 static void bench_insert_100k_named_default()
 {
     ModuleObject root("root");
@@ -312,7 +312,7 @@ static void bench_insert_100k_named_silent()
     ASSERT_EQ(root.cmobjCount(), 100000);
 }
 
-// Note: ModuleObject generates UUID for each anonymous node (extra overhead vs ve::Node)
+// Note: ModuleObject generates UUID for each anonymous node (extra overhead vs ve::Data)
 static void bench_insert_100k_anon_default()
 {
     ModuleObject root("root");
@@ -652,7 +652,7 @@ static void bench_path_build()
 
 // Mirrors: node_bench_keyOf
 // rname() on anonymous (UUID) nodes → calls indexInPmobj() which traverses the
-// linked list backwards. Equivalent to Node::keyOf which calls indexOf.
+// linked list backwards. Equivalent to Data::keyOf which calls indexOf.
 static void bench_rname()
 {
     ModuleObject root("root");
@@ -719,7 +719,7 @@ static void bench_signal_lifecycle_100k()
 }
 
 // ============================================================================
-// Benchmarks — Remove (mirrors ve::Node remove benchmarks)
+// Benchmarks — Remove (mirrors ve::Data remove benchmarks)
 // ============================================================================
 
 static void bench_remove_100k_from_back()
@@ -953,13 +953,13 @@ int main(int argc, char *argv[])
 
     qDebug() << "==========================================================";
     qDebug() << " veBench — imol::ModuleObject benchmark";
-    qDebug() << " Compare with ve::Node benchmarks (test_node_bench)";
+    qDebug() << " Compare with ve::Data benchmarks (test_data_bench)";
     qDebug() << "==========================================================";
     qDebug() << "";
     qDebug() << "Note: insert 100k named/anon runs three modes: (signals default), (watch root ON), (silent).";
     qDebug() << "      Large-scale inserts (500k/1M) and most other benches use quiet(true) to measure structure.";
-    qDebug() << "      Anonymous nodes use UUID generation (extra overhead vs ve::Node).";
-    qDebug() << "      Path separator is '.' (ModuleObject) vs '/' (ve::Node).";
+    qDebug() << "      Anonymous nodes use UUID generation (extra overhead vs ve::Data).";
+    qDebug() << "      Path separator is '.' (ModuleObject) vs '/' (ve::Data).";
     if (!g_json_path.isEmpty())
         qDebug().nospace() << "      JSON bench file: " << g_json_path;
     qDebug() << "";
@@ -1025,7 +1025,7 @@ int main(int argc, char *argv[])
     RUN_TEST(bench_xml_export);
     RUN_TEST(bench_xml_import);
 
-    // --- Copy / JSON / Bin (mirror ve::Node schema benches) ---
+    // --- Copy / JSON / Bin (mirror ve::Data schema benches) ---
     qDebug() << "";
     qDebug() << "==================== Copy + JSON + Bin (in-memory) ====================";
     RUN_TEST(bench_copy_wide_10k);

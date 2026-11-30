@@ -2,5 +2,5 @@
 #include "ve/qt/qt_loop.h"
 #include "ve/qt/var_qt.h"
 #include "ve/qt/schema_qt.h"
-#include "ve/qt/node_qobject.h"
-#include "ve/qt/node_signal_bridge.h"
+#include "ve/qt/data_qobject.h"
+#include "ve/qt/data_signal_bridge.h"

@@ -1,20 +1,73 @@
-// node.cpp — ve::Node
-#include "ve/core/node.h"
+// data.cpp — ve::Data
+#include "ve/core/data.h"
 #include "ve/core/log.h"
+
+#include <shared_mutex>
 
 namespace ve {
 
 // ============================================================================
-// Node::Private
+// Data::Private
 // ============================================================================
 
-struct Node::Private
+struct Data::Private
 {
-    Node* parent  = nullptr;
+    using SharedLock = std::shared_lock<std::shared_mutex>;
+    using UniqueLock = std::unique_lock<std::shared_mutex>;
+
+    Data* parent = nullptr;
 
     struct Children {
-        Hash<SmallVector<int>> indices;   // name → [global indices in nodes]
-        Vector<Node*>          nodes;     // all children, true insertion order
+        Hash<SmallVector<int>> indices;   // name → [global indices in datas]
+        Vector<Data*>          datas;     // all children, true insertion order
+
+        void reserve(int child_count, int unique_name_count)
+        {
+            if (child_count > 0) datas.reserve(static_cast<size_t>(child_count));
+            const int hash_cap = unique_name_count >= 0 ? unique_name_count : child_count;
+            if (hash_cap > 0) indices.reserve(static_cast<size_t>(hash_cap));
+        }
+
+        int indexOf(const Data* child_data, int guess) const
+        {
+            const int sz = datas.sizeAsInt();
+            if (guess >= 0 && guess < sz && datas.at(guess) == child_data) return guess;
+
+            if (!child_data->name().empty()) {
+                if (const auto* iv = indices.ptr(child_data->name()); iv) {
+                    for (const int i : *iv)
+                        if (datas.value(i, nullptr) == child_data) return i;
+                }
+                return -1;
+            }
+
+            // anonymous: linear scan — use guess for bidirectional expansion
+            if (guess >= 0 && guess < sz) {
+                for (int d = 1; d < sz; ++d) {
+                    const int lo = guess - d;
+                    const int hi = guess + d;
+                    if (lo >= 0 && datas.at(lo) == child_data) return lo;
+                    if (hi < sz && datas.at(hi) == child_data) return hi;
+                    if (lo < 0 && hi >= sz) break;
+                }
+            } else {
+                for (int i = 0; i < sz; ++i)
+                    if (datas.at(i) == child_data) return i;
+            }
+            return -1;
+        }
+
+        std::string keyOf(const Data* child_data, int guess) const
+        {
+            const int gi = indexOf(child_data, guess);
+            if (gi < 0) return "";
+            const auto& nm = child_data->name();
+            if (nm.empty()) return Data::toKey("", gi);
+            const auto* iv = indices.ptr(nm);
+            if (!iv || iv->sizeAsInt() <= 1) return nm;
+            auto it = std::lower_bound(iv->begin(), iv->end(), gi);
+            return Data::toKey(nm, static_cast<int>(it - iv->begin()));
+        }
 
         // shift every recorded index that is >= 'from' by 'delta'
         void shift(int from, int delta)
@@ -25,159 +78,172 @@ struct Node::Private
         }
     };
 
-    Children*   children = nullptr;
-    Var         value;
+    mutable std::shared_mutex children_mtx;
+    std::atomic<int>          child_count{0};
+    Children*                 children = nullptr;
+    Var                       value;
 
     Children* ensureChildren()
     {
         return children ? children : (children = new Children());
     }
+
+    static void destroyChildren(Children* ch, bool auto_delete)
+    {
+        if (!ch) return;
+        for (const auto* c : ch->datas)
+            if (c) { c->_p->parent = nullptr; if (auto_delete) delete c; }
+        delete ch;
+    }
+
     void clearChildren(bool auto_delete)
     {
-        if (!children) return;
-        for (const auto* cn : children->nodes)
-            if (cn) { cn->_p->parent = nullptr; if (auto_delete) delete cn; }
-        delete children;
-        children = nullptr;
+        Children* ch = nullptr;
+        {
+            UniqueLock lk(children_mtx);
+            ch = children;
+            children = nullptr;
+            child_count.store(0, std::memory_order_release);
+        }
+        destroyChildren(ch, auto_delete);
     }
 };
 
 // ============================================================================
-// Node — construction / static
+// Data — construction / static
 // ============================================================================
 
-Node::Node(const std::string& name) : Object(name), _p(std::make_unique<Private>()) {}
-Node::~Node() { _p->clearChildren(true); }
+Data::Data(const std::string& name) : Object(name), _p(std::make_unique<Private>()) {}
+Data::~Data() { _p->clearChildren(true); }
 
 // ============================================================================
-// Node — tree navigation
+// Data — tree navigation
 // ============================================================================
 
-Node* Node::parent() const { return _p->parent; }
-Node* Node::parent(const int level) const
+Data* Data::parent() const { return _p->parent; }
+Data* Data::parent(const int level) const
 {
     auto* n = _p->parent;
     for (int i = 0; i < level && n; ++i, n = n->_p->parent) {}
     return n;
 }
 
-bool Node::isAncestorOf(const Node* descendant_node) const
+bool Data::isAncestorOf(const Data* descendant_d) const
 {
-    if (!descendant_node) return false;
-    for (auto* p = descendant_node->_p->parent; p; p = p->_p->parent)
+    if (!descendant_d) return false;
+    for (auto* p = descendant_d->_p->parent; p; p = p->_p->parent)
         if (p == this) return true;
     return false;
 }
 
 // ============================================================================
-// Node — child access
+// Data — child access
 // ============================================================================
 
-Node* Node::child(int index) const
+Data* Data::child(int index) const
 {
-    LockT lk(mutex());
+    Private::SharedLock lk(_p->children_mtx);
     if (!_p->children) return nullptr;
-    if (index < 0) index += _p->children->nodes.sizeAsInt();
-    if (index < 0 || index >= _p->children->nodes.sizeAsInt()) return nullptr;
-    return _p->children->nodes.at(index);
+    const int sz = _p->children->datas.sizeAsInt();
+    if (index < 0) index += sz;
+    if (index < 0 || index >= sz) return nullptr;
+    return _p->children->datas.at(index);
 }
 
-Node* Node::child(const std::string& name, int overlap) const
+Data* Data::child(const std::string& name, int overlap) const
 {
     if (name.empty()) return child(overlap);
-    LockT lk(mutex());
+    Private::SharedLock lk(_p->children_mtx);
     if (!_p->children || overlap < 0) return nullptr;
     if (const auto* iv = _p->children->indices.ptr(name); iv) {
-        return _p->children->nodes.value((*iv).value(overlap, -1), nullptr);
+        return _p->children->datas.value((*iv).value(overlap, -1), nullptr);
     }
     return nullptr;
 }
 
-int Node::indexOf(const Node* child_node, int guess) const
+int Data::indexOf(const Data* child_d, int guess) const
 {
-    if (!child_node) return -1;
-    LockT lk(mutex());
-    if (!_p->children) return -1;
-
-    auto& nodes = _p->children->nodes;
-    const int sz = nodes.sizeAsInt();
-
-    if (!child_node->name().empty()) {
-        if (nodes.value(guess, nullptr) == child_node) return guess;
-        // named: search via indices map (fast)
-        if (const auto* iv = _p->children->indices.ptr(child_node->name()); iv) {
-            for (const int i : *iv)
-                if (nodes.value(i, nullptr) == child_node) return i;
-        }
-        return -1;
-    }
-
-    // anonymous: linear scan — use guess for bidirectional expansion
-    if (guess >= 0 && guess < sz) {
-        // check guess first
-        if (nodes.at(guess) == child_node) return guess;
-        // expand outward: guess-1, guess+1, guess-2, guess+2, ...
-        for (int d = 1; d < sz; ++d) {
-            int lo = guess - d;
-            int hi = guess + d;
-            if (lo >= 0 && nodes.at(lo) == child_node) return lo;
-            if (hi < sz && nodes.at(hi) == child_node) return hi;
-            if (lo < 0 && hi >= sz) break; // both out of range
-        }
-    } else {
-        // no guess: plain forward scan
-        for (int i = 0; i < sz; ++i)
-            if (nodes.at(i) == child_node) return i;
-    }
-    return -1;
+    if (!child_d) return -1;
+    Private::SharedLock lk(_p->children_mtx);
+    return _p->children ? _p->children->indexOf(child_d, guess) : -1;
 }
 
-int Node::count() const
+int Data::count() const
 {
-    // Many callers use count() as a cheap existence/size check on nodes that are
-    // concurrently updated (insert/take/clear all lock mutex()).
-    // Without locking here, reading the underlying containers is a data race
-    // and can manifest as heap corruption later (for example glibc tcache aborts).
-    LockT lk(mutex());
-    return _p->children ? _p->children->nodes.sizeAsInt() : 0;
+    return _p->child_count.load(std::memory_order_acquire);
 }
 
-int Node::count(const std::string& name) const
+int Data::count(const std::string& name) const
 {
     if (name.empty()) return count();
-    LockT lk(mutex());
+    Private::SharedLock lk(_p->children_mtx);
     if (!_p->children) return 0;
     if (const auto* iv = _p->children->indices.ptr(name)) return iv->sizeAsInt();
     return 0;
 }
 
-Vector<Node*> Node::children() const
+Vector<Data*> Data::children() const
 {
-    LockT lk(mutex());
+    Private::SharedLock lk(_p->children_mtx);
     if (!_p->children) return {};
-    return _p->children->nodes;
+    return _p->children->datas;
 }
 
-Vector<Node*> Node::children(const std::string& name) const
+Vector<Data*> Data::children(int offset, int limit) const
+{
+    Private::SharedLock lk(_p->children_mtx);
+    if (!_p->children || limit == 0) return {};
+    const auto& datas = _p->children->datas;
+    const int total = datas.sizeAsInt();
+    if (offset < 0) offset += total;
+    if (offset < 0 || offset >= total) return {};
+    const int end = (limit < 0 || limit > total - offset) ? total : offset + limit;
+    Vector<Data*> out;
+    out.reserve(static_cast<size_t>(end - offset));
+    for (int i = offset; i < end; ++i) out.push_back(datas.at(i));
+    return out;
+}
+
+Vector<Data*> Data::children(const std::string& name) const
 {
     if (name.empty()) return children();
-    LockT lk(mutex());
+    Private::SharedLock lk(_p->children_mtx);
     if (!_p->children) return {};
-    Vector<Node*> out;
+    Vector<Data*> out;
     if (const auto* iv = _p->children->indices.ptr(name); iv) {
+        out.reserve(iv->size());
         for (const int i : *iv)
-            out.push_back(_p->children->nodes.value(i, nullptr));
+            out.push_back(_p->children->datas.value(i, nullptr));
     }
     return out;
 }
 
-Strings Node::childNames() const
+Data::ChildEntries Data::childEntries(int offset, int limit) const
 {
-    LockT lk(mutex());
+    Private::SharedLock lk(_p->children_mtx);
+    if (!_p->children || limit == 0) return {};
+    const auto& ch = *_p->children;
+    const int total = ch.datas.sizeAsInt();
+    if (offset < 0) offset += total;
+    if (offset < 0 || offset >= total) return {};
+    const int end = (limit < 0 || limit > total - offset) ? total : offset + limit;
+    ChildEntries out;
+    out.reserve(static_cast<size_t>(end - offset));
+    for (int i = offset; i < end; ++i) {
+        Data* c = ch.datas.at(i);
+        out.push_back({c, c ? ch.keyOf(c, i) : std::string()});
+    }
+    return out;
+}
+
+Strings Data::childNames() const
+{
+    Private::SharedLock lk(_p->children_mtx);
     if (!_p->children) return {};
     Strings out;
     Hash<char> seen;
-    for (const auto* n : _p->children->nodes) {
+    seen.reserve(_p->children->indices.size());
+    for (const auto* n : _p->children->datas) {
         auto& nm = n->name();
         if (!nm.empty() && !seen.count(nm)) {
             seen[nm] = 0;
@@ -187,31 +253,38 @@ Strings Node::childNames() const
     return out;
 }
 
+void Data::reserve(int child_count, int unique_name_count)
+{
+    if (child_count <= 0 && unique_name_count <= 0) return;
+    Private::UniqueLock lk(_p->children_mtx);
+    _p->ensureChildren()->reserve(child_count, unique_name_count);
+}
+
 // ============================================================================
-// Node — child management
+// Data — child management
 // ============================================================================
 
-bool Node::insert(Node* child, int index)
+bool Data::insert(Data* child, int index)
 {
     if (!child) {
-        veLogE << "<ve.node> insert null child to " << path();
+        veLogE << "<ve.data> insert null child to " << path();
         return false;
     }
     if (child->parent()) {
-        veLogW << "<ve.node> insert child with parent " << child->path() << " to " << path();
+        veLogW << "<ve.data> insert child with parent " << child->path() << " to " << path();
         child->parent()->take(child);
     }
 
     std::string key;
     {
-        LockT lk(mutex());
+        Private::UniqueLock lk(_p->children_mtx);
         auto* ch = _p->ensureChildren();
-        int sz = ch->nodes.sizeAsInt();
+        int sz = ch->datas.sizeAsInt();
 
         // resolve negative index: -1 → append, -2 → before last, ...
         if (index < 0) index += sz + 1;
         if (index < 0 || index > sz) {
-            veLogE << "<ve.node> insert index " << index << " out of range [0," << sz << "] on " << path();
+            veLogE << "<ve.data> insert index " << index << " out of range [0," << sz << "] on " << path();
             return false;
         }
 
@@ -220,7 +293,7 @@ bool Node::insert(Node* child, int index)
 
         if (index == sz) {
             // append — fast path, no shift needed
-            ch->nodes.push_back(child);
+            ch->datas.push_back(child);
             if (!nm.empty()) {
                 auto& iv = ch->indices[nm];
                 iv.push_back(sz);
@@ -229,7 +302,7 @@ bool Node::insert(Node* child, int index)
         } else {
             // insert at position — shift existing indices
             ch->shift(index, +1);
-            ch->nodes.insert(ch->nodes.begin() + index, child);
+            ch->datas.insert(ch->datas.begin() + index, child);
             if (!nm.empty()) {
                 auto& iv = ch->indices[nm];
                 auto it = std::lower_bound(iv.begin(), iv.end(), index);
@@ -239,23 +312,24 @@ bool Node::insert(Node* child, int index)
             }
         }
         child->_p->parent = this;
+        _p->child_count.store(ch->datas.sizeAsInt(), std::memory_order_release);
 
         // build key (index already known — no indexOf needed)
         key = toKey(nm, nm.empty() ? index : oi);
     }
 
-    trigger<NODE_ADDED>(key, 0);
-    if (isWatching()) activate(NODE_ADDED, this);
+    trigger<DATA_ADDED>(key, 0);
+    if (isWatching()) activate(DATA_ADDED, this);
     return true;
 }
 
-bool Node::insert(const Nodes& children, int index)
+bool Data::insert(const Datas& children, int index)
 {
     if (children.empty()) return true;
 
     for (auto* c : children) {
         if (!c) {
-            veLogE << "<ve.node> batch insert contains null child to " << path();
+            veLogE << "<ve.data> batch insert contains null child to " << path();
             return false;
         }
     }
@@ -263,7 +337,7 @@ bool Node::insert(const Nodes& children, int index)
     // detach from existing parents (before locking, take() will lock)
     for (auto* c : children) {
         if (c->parent()) {
-            veLogW << "<ve.node> batch insert child with parent " << c->path() << " to " << path();
+            veLogW << "<ve.data> batch insert child with parent " << c->path() << " to " << path();
             c->parent()->take(c);
         }
     }
@@ -271,15 +345,15 @@ bool Node::insert(const Nodes& children, int index)
     std::string firstKey;
     int batch = 0;
     {
-        LockT lk(mutex());
+        Private::UniqueLock lk(_p->children_mtx);
         auto* ch = _p->ensureChildren();
-        int sz    = ch->nodes.sizeAsInt();
+        int sz    = ch->datas.sizeAsInt();
         batch = static_cast<int>(children.size());
 
         // resolve negative index
         if (index < 0) index += sz + 1;
         if (index < 0 || index > sz) {
-            veLogE << "<ve.node> batch insert index " << index << " out of range [0," << sz << "] on " << path();
+            veLogE << "<ve.data> batch insert index " << index << " out of range [0," << sz << "] on " << path();
             return false;
         }
 
@@ -287,7 +361,7 @@ bool Node::insert(const Nodes& children, int index)
         if (index < sz) ch->shift(index, +batch);
 
         // bulk-insert into flat vector
-        ch->nodes.insert(ch->nodes.begin() + index, children.begin(), children.end());
+        ch->datas.insert(ch->datas.begin() + index, children.begin(), children.end());
 
         // update indices + parent for each child in the batch
         int firstOI = -1; // overlap index for first child
@@ -303,41 +377,43 @@ bool Node::insert(const Nodes& children, int index)
                 if (i == 0 && iv.sizeAsInt() <= 1) firstOI = -1;
             }
         }
+        _p->child_count.store(ch->datas.sizeAsInt(), std::memory_order_release);
 
         // build firstKey (index already known)
         auto& nm = children[0]->name();
         firstKey = toKey(nm, nm.empty() ? index : firstOI);
     }
 
-    trigger<NODE_ADDED>(firstKey, batch - 1);
-    if (isWatching()) activate(NODE_ADDED, this);
+    trigger<DATA_ADDED>(firstKey, batch - 1);
+    if (isWatching()) activate(DATA_ADDED, this);
     return true;
 }
 
-Node* Node::append(const std::string& name, int overlap)
+Data* Data::append(const std::string& name, int overlap)
 {
     if (overlap < 0) return nullptr;
     if (overlap == 0) {
-        auto* cn = new Node(name);
-        insert(cn);          // insert(child, -1) → append
-        return cn;
+        auto* c = new Data(name);
+        insert(c);          // insert(child, -1) → append
+        return c;
     }
     // batch: create 1 + overlap nodes, single batch insert
-    Nodes batch;
+    Datas batch;
     batch.reserve(1 + overlap);
     for (int i = 0; i <= overlap; ++i)
-        batch.push_back(new Node(name));
+        batch.push_back(new Data(name));
     insert(batch);            // batch insert at end (-1)
     return batch.front();
 }
 
-Node* Node::take(Node* child)
+Data* Data::take(Data* child)
 {
-    if (!child || !_p->children) return nullptr;
+    if (!child) return nullptr;
 
     std::string key;
     {
-        LockT lk(mutex());
+        Private::UniqueLock lk(_p->children_mtx);
+        if (!_p->children) return nullptr;
 
         auto& nm = child->name();
         int pos = -1;
@@ -345,8 +421,8 @@ Node* Node::take(Node* child)
 
         if (nm.empty()) {
             // anonymous: linear scan (only way without extra indexing)
-            for (int i = 0; i < _p->children->nodes.sizeAsInt(); ++i) {
-                if (_p->children->nodes.at(i) == child) { pos = i; break; }
+            for (int i = 0; i < _p->children->datas.sizeAsInt(); ++i) {
+                if (_p->children->datas.at(i) == child) { pos = i; break; }
             }
         } else {
             // named: one-pass → find pos + overlap index + erase from indices
@@ -354,7 +430,7 @@ Node* Node::take(Node* child)
             if (it != _p->children->indices.end()) {
                 auto& ivec = it->second;
                 for (uint32_t j = 0; j < ivec.size(); ++j) {
-                    if (_p->children->nodes.value(ivec[j], nullptr) == child) {
+                    if (_p->children->datas.value(ivec[j], nullptr) == child) {
                         pos = ivec[j];
                         if (ivec.sizeAsInt() > 1) oi = static_cast<int>(j);
                         ivec.erase(j);
@@ -371,24 +447,25 @@ Node* Node::take(Node* child)
         key = nm.empty() ? toKey("", pos) : toKey(nm, oi);
 
         // remove from flat vector + shift remaining indices
-        _p->children->nodes.erase(_p->children->nodes.begin() + pos);
+        _p->children->datas.erase(_p->children->datas.begin() + pos);
         _p->children->shift(pos, -1);
 
         child->_p->parent = nullptr;
+        _p->child_count.store(_p->children->datas.sizeAsInt(), std::memory_order_release);
     }
 
-    trigger<NODE_REMOVED>(key, 0);
-    if (isWatching()) activate(NODE_REMOVED, this);
+    trigger<DATA_REMOVED>(key, 0);
+    if (isWatching()) activate(DATA_REMOVED, this);
     return child;
 }
 
-bool Node::remove(Node* child)
+bool Data::remove(Data* child)
 {
     if (auto* n = take(child)) { delete n; return true; }
     return false;
 }
 
-bool Node::remove(const std::string& name)
+bool Data::remove(const std::string& name)
 {
     if (name.empty()) return remove(last());
     bool removed = false;
@@ -399,18 +476,22 @@ bool Node::remove(const std::string& name)
     return removed;
 }
 
-void Node::clear(bool auto_delete)
+void Data::clear(bool auto_delete)
 {
-    if (!_p->children) return;
-    int cnt;
+    Private::Children* ch = nullptr;
+    int cnt = 0;
     {
-        LockT lk(mutex());
-        cnt = _p->children->nodes.sizeAsInt();
-        _p->clearChildren(auto_delete);
+        Private::UniqueLock lk(_p->children_mtx);
+        if (!_p->children) return;
+        ch = _p->children;
+        cnt = ch->datas.sizeAsInt();
+        _p->children = nullptr;
+        _p->child_count.store(0, std::memory_order_release);
     }
+    Private::destroyChildren(ch, auto_delete);
     if (cnt > 0) {
-        trigger<NODE_REMOVED>(std::string("#0"), cnt - 1);
-        if (isWatching()) activate(NODE_REMOVED, this);
+        trigger<DATA_REMOVED>(std::string("#0"), cnt - 1);
+        if (isWatching()) activate(DATA_REMOVED, this);
     }
 }
 
@@ -419,7 +500,7 @@ namespace {
 // Walk children, calling fn(child, name, overlap, index) with each child's key parts
 // (key = name#overlap for named children, #index for anonymous ones).
 template <typename Fn>
-void forEachKeyed(const Node::Nodes& children, Fn fn)
+void forEachKeyed(const Data::Datas& children, Fn fn)
 {
     Hash<int> seen;
     for (int i = 0; i < children.sizeAsInt(); ++i) {
@@ -432,21 +513,25 @@ void forEachKeyed(const Node::Nodes& children, Fn fn)
 
 } // namespace
 
-void Node::copy(const Node* other, int copy_flags, int depth)
+void Data::copy(const Data* other, int copy_flags, int depth)
 {
     if (!other || other == this) return;
 
     if (depth != 0) {
         // 1. remove children whose key does not exist in other
         if (flags::get(copy_flags, COPY_REMOVE))
-            forEachKeyed(children(), [&](Node* d, const std::string& name, int overlap, int index) {
+            forEachKeyed(children(), [&](Data* d, const std::string& name, int overlap, int index) {
                 if (!(name.empty() ? other->child(index) : other->child(name, overlap))) remove(d);
             });
 
-        // 2. each child of other lands on the node at its key — named n#k → the k-th
+        // 2. each child of other lands on the data at its key — named n#k → the k-th
         //    child named n, anonymous #i → the i-th child whatever its name — and is
         //    copied recursively; an unresolved key is appended first (COPY_INSERT)
-        forEachKeyed(other->children(), [&, next = depth > 0 ? depth - 1 : -1] (Node* s, const std::string& name, int overlap, int index) {
+        const auto other_children = other->children();
+        if (flags::get(copy_flags, COPY_INSERT) && other_children.sizeAsInt() > count()) {
+            reserve(other_children.sizeAsInt());
+        }
+        forEachKeyed(other_children, [&, next = depth > 0 ? depth - 1 : -1] (Data* s, const std::string& name, int overlap, int index) {
             auto* d = name.empty() ? child(index) : child(name, overlap);
             if (!d) {
                 if (!flags::get(copy_flags, COPY_INSERT)) return;
@@ -468,15 +553,15 @@ void Node::copy(const Node* other, int copy_flags, int depth)
 }
 
 // ============================================================================
-// Node — key helpers
+// Data — key helpers
 // ============================================================================
 
 // ============================================================================
-// Node — key
+// Data — key
 // ============================================================================
 
 // Core parser: "name#N"→(name,N)  "#N"→("",N)  "name"→(name,0)  "name#"→(name,0)  "#"→("",0)  "#abc"→false
-bool Node::parseKey(std::string_view key, std::string_view& name, int& index, char key_sep)
+bool Data::parseKey(std::string_view key, std::string_view& name, int& index, char key_sep)
 {
     index = 0;
     if (key.empty()) { name = {}; return false; }
@@ -499,7 +584,7 @@ bool Node::parseKey(std::string_view key, std::string_view& name, int& index, ch
     return true;
 }
 
-std::string Node::toKey(std::string_view name, int index, char key_sep)
+std::string Data::toKey(std::string_view name, int index, char key_sep)
 {
     // inverse of parseKey: (name,-1)→"name"  ("",N)→"#N"  (name,N)→"name#N"
     char buf[16];
@@ -521,116 +606,103 @@ std::string Node::toKey(std::string_view name, int index, char key_sep)
     return r;
 }
 
-int Node::keyIndex(const std::string& key, char key_sep)
+int Data::keyIndex(const std::string& key, char key_sep)
 {
     std::string_view nm; int idx;
     return parseKey(key, nm, idx, key_sep) ? idx : -1;
 }
 
-std::string Node::keyOf(const Node* child, int guess) const
+std::string Data::keyOf(const Data* child, int guess) const
 {
     if (!child) return "";
-    LockT lk(mutex());
-    if (!_p->children) return "";
-
-    int gi = indexOf(child, guess);
-    if (gi < 0) return "";
-
-    auto& nm = child->name();
-    if (nm.empty()) return toKey("", gi);
-
-    auto* iv = _p->children->indices.ptr(nm);
-    if (!iv || iv->sizeAsInt() <= 1) return nm;
-
-    // indices stay sorted (insert uses lower_bound)
-    auto it = std::lower_bound(iv->begin(), iv->end(), gi);
-    return toKey(nm, static_cast<int>(it - iv->begin()));
+    Private::SharedLock lk(_p->children_mtx);
+    return _p->children ? _p->children->keyOf(child, guess) : "";
 }
 
 // ============================================================================
-// Node — container interface (iterators)
+// Data — container interface (iterators)
 // ============================================================================
 
-Node::ChildIterator Node::begin() const
+Data::ChildIterator Data::begin() const
 {
-    if (!_p->children || _p->children->nodes.empty()) return ChildIterator(nullptr);
-    return ChildIterator(_p->children->nodes.data());
+    if (!_p->children || _p->children->datas.empty()) return ChildIterator(nullptr);
+    return ChildIterator(_p->children->datas.data());
 }
 
-Node::ChildIterator Node::end() const
+Data::ChildIterator Data::end() const
 {
-    if (!_p->children || _p->children->nodes.empty()) return ChildIterator(nullptr);
-    auto& v = _p->children->nodes;
+    if (!_p->children || _p->children->datas.empty()) return ChildIterator(nullptr);
+    auto& v = _p->children->datas;
     return ChildIterator(v.data() + v.size());
 }
 
-Node::ReverseChildIterator Node::rbegin() const
+Data::ReverseChildIterator Data::rbegin() const
 {
-    if (!_p->children || _p->children->nodes.empty()) return ReverseChildIterator(nullptr);
-    auto& v = _p->children->nodes;
+    if (!_p->children || _p->children->datas.empty()) return ReverseChildIterator(nullptr);
+    auto& v = _p->children->datas;
     return ReverseChildIterator(v.data() + v.size());
 }
 
-Node::ReverseChildIterator Node::rend() const
+Data::ReverseChildIterator Data::rend() const
 {
-    if (!_p->children || _p->children->nodes.empty()) return ReverseChildIterator(nullptr);
-    return ReverseChildIterator(_p->children->nodes.data());
+    if (!_p->children || _p->children->datas.empty()) return ReverseChildIterator(nullptr);
+    return ReverseChildIterator(_p->children->datas.data());
 }
 
 // ============================================================================
-// Node — path
+// Data — path
 // ============================================================================
 
 // ============================================================================
-// Node — atKey (single-level key access)
+// Data — atKey (single-level key access)
 // ============================================================================
 
-Node* Node::atKey(int index) const
+Data* Data::atKey(int index) const
 {
     return child(index);
 }
 
-Node *Node::atKey(const std::string &name, int overlap) const
+Data *Data::atKey(const std::string &name, int overlap) const
 {
     return child(name, overlap);
 }
 
-Node* Node::atKey(std::string_view key, char key_sep) const
+Data* Data::atKey(std::string_view key, char key_sep) const
 {
     std::string_view nm; int idx;
     if (!parseKey(key, nm, idx, key_sep)) return nullptr;
     return nm.empty() && idx >= 0 ? atKey(idx) : atKey(std::string(nm), idx < 0 ? 0 : idx);
 }
 
-Node* Node::atKey(int index)
+Data* Data::atKey(int index)
 {
-    if (Node* cn = const_cast<const Node*>(this)->atKey(index)) return cn;
+    if (Data* c = const_cast<const Data*>(this)->atKey(index)) return c;
 
     if (index < 0) return nullptr;
     if (!append(index - count())) {
-        veLogE << "<ve.node> at index failed append to " << path() << ", index = " << index << ", count = " << count();
+        veLogE << "<ve.data> at index failed append to " << path() << ", index = " << index << ", count = " << count();
         return nullptr;
     }
-    Node* cn = child(index); // rematch
-    if (!cn) veLogE << "<ve.node> at index failed on " << path() << " with index " << index;
-    return cn;
+    Data* c = child(index); // rematch
+    if (!c) veLogE << "<ve.data> at index failed on " << path() << " with index " << index;
+    return c;
 }
 
-Node* Node::atKey(const std::string& name, int overlap)
+Data* Data::atKey(const std::string& name, int overlap)
 {
-    if (Node* cn = const_cast<const Node*>(this)->atKey(name, overlap)) return cn;
+    if (Data* c = const_cast<const Data*>(this)->atKey(name, overlap)) return c;
 
     if (overlap < 0) return nullptr;
     if (!append(name, overlap - count(name))) {
-        veLogE << "<ve.node> at index failed append to " << path() << ", key = " << toKey(name, overlap) << ", count = " << count(name);
+        veLogE << "<ve.data> at index failed append to " << path() << ", key = " << toKey(name, overlap) << ", count = " << count(name);
         return nullptr;
     }
-    Node* cn = child(name, overlap); // rematch
-    if (!cn) veLogE << "<ve.node> at index failed on " << path() << " with key " << toKey(name, overlap);
-    return cn;
+    Data* c = child(name, overlap); // rematch
+    if (!c) veLogE << "<ve.data> at index failed on " << path() << " with key " << toKey(name, overlap);
+    return c;
 }
 
-Node* Node::atKey(std::string_view key, char key_sep)
+Data* Data::atKey(std::string_view key, char key_sep)
 {
     std::string_view nm; int idx;
     if (!parseKey(key, nm, idx, key_sep)) return nullptr;
@@ -638,12 +710,12 @@ Node* Node::atKey(std::string_view key, char key_sep)
 }
 
 // ============================================================================
-// Node — atPath (multi-level path access)
+// Data — atPath (multi-level path access)
 // ============================================================================
 
-static Node* _root(const Node* n) { auto* p = const_cast<Node*>(n); while (p->parent()) p = p->parent(); return p; }
+static Data* _root(const Data* n) { auto* p = const_cast<Data*>(n); while (p->parent()) p = p->parent(); return p; }
 
-std::string Node::path(Node* ancestor) const
+std::string Data::path(Data* ancestor) const
 {
     if (this == ancestor) return "";
     auto* p = _p->parent;
@@ -653,21 +725,21 @@ std::string Node::path(Node* ancestor) const
     return pp.empty() ? seg : pp + "/" + seg;
 }
 
-bool Node::isName(std::string_view name, char path_sep, char key_sep)
+bool Data::isName(std::string_view name, char path_sep, char key_sep)
 {
     if (name.empty()) return false;
     return name.find(path_sep) == std::string_view::npos
         && name.find(key_sep)  == std::string_view::npos;
 }
 
-Node* Node::atPath(std::string_view path, char path_sep, char key_sep) const
+Data* Data::atPath(std::string_view path, char path_sep, char key_sep) const
 {
-    if (path.empty()) return const_cast<Node*>(this);
-    const Node* cur = this;
+    if (path.empty()) return const_cast<Data*>(this);
+    const Data* cur = this;
     if (path[0] == path_sep) {
         cur = _root(this);
         path.remove_prefix(1);
-        if (path.empty()) return const_cast<Node*>(cur);
+        if (path.empty()) return const_cast<Data*>(cur);
     }
 
     while (!path.empty() && cur) {
@@ -678,13 +750,13 @@ Node* Node::atPath(std::string_view path, char path_sep, char key_sep) const
 
         cur = cur->atKey(seg, key_sep);
     }
-    return const_cast<Node*>(cur);
+    return const_cast<Data*>(cur);
 }
 
-Node* Node::atPath(std::string_view path, char path_sep, char key_sep)
+Data* Data::atPath(std::string_view path, char path_sep, char key_sep)
 {
     if (path.empty()) return this;
-    Node* cur = this;
+    Data* cur = this;
     if (path[0] == path_sep) {
         cur = _root(this);
         path.remove_prefix(1);
@@ -702,7 +774,7 @@ Node* Node::atPath(std::string_view path, char path_sep, char key_sep)
     return cur;
 }
 
-bool Node::erase(const std::string& path, bool auto_delete)
+bool Data::erase(const std::string& path, bool auto_delete)
 {
     auto* t = find(path);
     if (!t || !t->_p->parent) return false;
@@ -711,15 +783,15 @@ bool Node::erase(const std::string& path, bool auto_delete)
 }
 
 // ============================================================================
-// Node — signal bubbling (activate)
+// Data — signal bubbling (activate)
 // ============================================================================
 
-void Node::activate(SignalT signal, Node* source)
+void Data::activate(SignalT signal, Data* source)
 {
     if (isSilent()) return;  // silent: suppress emission + stop bubbling
 
-    // Trigger NODE_ACTIVATED on this node with (signal, source)
-    trigger<NODE_ACTIVATED>(Var::ListV{signal, static_cast<void*>(source)});
+    // Trigger DATA_ACTIVATED on this node with (signal, source)
+    trigger<DATA_ACTIVATED>(Var::ListV{signal, static_cast<void*>(source)});
 
     // Bubble up to parent only if parent is watching
     if (auto* p = parent()) {
@@ -728,78 +800,78 @@ void Node::activate(SignalT signal, Node* source)
     }
 }
 
-void Node::watchAll(bool on)
+void Data::watchAll(bool on)
 {
     watch(on);
     for (auto* c : *this) c->watchAll(on);
 }
 
-void Node::silentAll(bool on)
+void Data::silentAll(bool on)
 {
     silent(on);
     for (auto* c : *this) c->silentAll(on);
 }
 
 // ============================================================================
-// Node — value operations
+// Data — value operations
 // ============================================================================
 
-Var Node::value() const { return _p->value.loadConcurrent(); }
+Var Data::value() const { return _p->value.loadConcurrent(); }
 
-bool Node::getBool(bool def) const { return _p->value.loadConcurrent(def); }
-int Node::getInt(int def) const { return _p->value.loadConcurrent(def); }
-int64_t Node::getInt64(int64_t def) const { return _p->value.loadConcurrent(def); }
-double Node::getDouble(double def) const { return _p->value.loadConcurrent(def); }
-std::string Node::getString(const std::string& def) const  { return value().toString(def); }
+bool Data::getBool(bool def) const { return _p->value.loadConcurrent(def); }
+int Data::getInt(int def) const { return _p->value.loadConcurrent(def); }
+int64_t Data::getInt64(int64_t def) const { return _p->value.loadConcurrent(def); }
+double Data::getDouble(double def) const { return _p->value.loadConcurrent(def); }
+std::string Data::getString(const std::string& def) const  { return value().toString(def); }
 
-Node* Node::set(const Var& v)
+Data* Data::set(const Var& v)
 {
     Var old = _p->value.exchangeConcurrent(Var(v));
-    trigger<NODE_CHANGED>(v, std::move(old));
-    if (isWatching()) activate(NODE_CHANGED, this);
+    trigger<DATA_CHANGED>(v, std::move(old));
+    if (isWatching()) activate(DATA_CHANGED, this);
     return this;
 }
 
-Node* Node::set(Var&& v)
+Data* Data::set(Var&& v)
 {
-    const bool notify = !isSilent() && hasConnection(NODE_CHANGED);
+    const bool notify = !isSilent() && hasConnection(DATA_CHANGED);
     Var cur;
     if (notify) cur = v;
     Var old = _p->value.exchangeConcurrent(std::move(v));
-    if (notify) trigger(NODE_CHANGED, Var(Var::ListV{std::move(cur), std::move(old)}));
-    if (isWatching()) activate(NODE_CHANGED, this);
+    if (notify) trigger(DATA_CHANGED, Var(Var::ListV{std::move(cur), std::move(old)}));
+    if (isWatching()) activate(DATA_CHANGED, this);
     return this;
 }
 
-bool Node::update(const Var& v)
+bool Data::update(const Var& v)
 {
     Var old(v);
     if (!_p->value.updateConcurrent(old)) return false;
-    trigger<NODE_CHANGED>(v, std::move(old));
-    if (isWatching()) activate(NODE_CHANGED, this);
+    trigger<DATA_CHANGED>(v, std::move(old));
+    if (isWatching()) activate(DATA_CHANGED, this);
     return true;
 }
 
 // ============================================================================
-// Node — global data tree
+// Data — global data tree
 // ============================================================================
 
-namespace node {
+namespace data {
 
-Node* root() { static auto* s = new Node(); return s; }
+Data* root() { static auto* s = new Data(); return s; }
 
 }
 
-Node* n(const std::string& path, bool auto_create)
+Data* d(const std::string& path, bool auto_create)
 {
-    return auto_create ? node::root()->at(path) : node::root()->find(path);
+    return auto_create ? data::root()->at(path) : data::root()->find(path);
 }
 
 // ============================================================================
-// Node — debug
+// Data — debug
 // ============================================================================
 
-static std::string dumpImpl(const Node* n, bool color, int depth, int indent, int tree)
+static std::string dumpImpl(const Data* n, bool color, int depth, int indent, int tree)
 {
     const char* dim   = color ? "\x1b[2m"  : "";
     const char* cyan  = color ? "\x1b[36m" : "";
@@ -814,7 +886,8 @@ static std::string dumpImpl(const Node* n, bool color, int depth, int indent, in
 
     if (depth == 0) return out;
 
-    int total = n->count();
+    auto entries = n->childEntries();
+    int total = entries.sizeAsInt();
     if (total == 0) return out;
 
     std::string pad(indent, ' ');
@@ -827,10 +900,10 @@ static std::string dumpImpl(const Node* n, bool color, int depth, int indent, in
 
     int next = depth > 0 ? depth - 1 : depth;
     for (int i = 0; i < total; ++i) {
-        auto* ch = n->child(i);
+        auto* ch = entries[i].data;
         if (!ch) continue;
         bool last = (i == total - 1);
-        auto key = n->keyOf(ch, i);
+        std::string key = entries[i].key;
         if (key.empty()) key = "(anon)";
 
         const std::string& conn = last ? connLast : connMid;
@@ -854,9 +927,8 @@ static std::string dumpImpl(const Node* n, bool color, int depth, int indent, in
     return out;
 }
 
-std::string Node::dump(int depth, int indent, int tree, bool color) const
+std::string Data::dump(int depth, int indent, int tree, bool color) const
 {
-    LockT lk(mutex());
     return dumpImpl(this, color, depth, indent, tree);
 }
 

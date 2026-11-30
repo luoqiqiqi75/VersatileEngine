@@ -4,7 +4,7 @@
 // state (history, orphans, prompt). Used by TerminalServer and StdioClient.
 #pragma once
 
-#include "node_commands.h"
+#include "data_commands.h"
 
 #include <memory>
 #include <string>
@@ -12,7 +12,7 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 namespace service {
 
@@ -29,14 +29,14 @@ public:
         Options() : prompt_color(true), use_current(true) {}
     };
 
-    explicit TerminalSession(Node* root, const Options& opts = Options());
+    explicit TerminalSession(Data* root, const Options& opts = Options());
     ~TerminalSession();
 
     std::string execute(const std::string& line);
     std::string prompt() const;
     std::vector<std::string> complete(const std::string& partial);
     const std::vector<std::string>& history() const;
-    std::vector<Node*>& orphans();
+    std::vector<Data*>& orphans();
 
     void setAsyncOutput(AsyncOutputFn fn);
     bool useColor() const;

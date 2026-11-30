@@ -1,6 +1,6 @@
-// test_node_navigation.cpp — parent, indexOf, sibling, prev/next, first/last, isAncestorOf
+// test_data_navigation.cpp — parent, indexOf, sibling, prev/next, first/last, isAncestorOf
 #include "ve_test.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 
 using namespace ve;
 
@@ -8,16 +8,16 @@ using namespace ve;
 // first / last
 // ============================================================================
 
-VE_TEST(node_first_last) {
-    Node root("root");
-    Node* a = root.append("a");
+VE_TEST(data_first_last) {
+    Data root("root");
+    Data* a = root.append("a");
     root.append("b");
-    Node* c = root.append("c");
+    Data* c = root.append("c");
 
     VE_ASSERT_EQ(root.first(), a);
     VE_ASSERT_EQ(root.last(), c);
 
-    Node empty("empty");
+    Data empty("empty");
     VE_ASSERT(empty.first() == nullptr);
     VE_ASSERT(empty.last() == nullptr);
 }
@@ -26,18 +26,18 @@ VE_TEST(node_first_last) {
 // Parent navigation
 // ============================================================================
 
-VE_TEST(node_parent) {
-    Node root("root");
-    Node* a = root.append("a");
+VE_TEST(data_parent) {
+    Data root("root");
+    Data* a = root.append("a");
     VE_ASSERT(a->parent() == &root);
     VE_ASSERT(root.parent() == nullptr);
 }
 
-VE_TEST(node_parent_level) {
-    Node root("root");
-    Node* a = root.append("a");
-    Node* b = a->append("b");
-    Node* c = b->append("c");
+VE_TEST(data_parent_level) {
+    Data root("root");
+    Data* a = root.append("a");
+    Data* b = a->append("b");
+    Data* c = b->append("c");
 
     VE_ASSERT(c->parent() == b);
     VE_ASSERT(c->parent(0) == b);
@@ -50,28 +50,28 @@ VE_TEST(node_parent_level) {
 // indexOf
 // ============================================================================
 
-VE_TEST(node_indexOf_global) {
-    Node root("root");
-    Node* a = root.append("a");
-    Node* b = root.append("b");
-    Node* c = root.append("c");
+VE_TEST(data_indexOf_global) {
+    Data root("root");
+    Data* a = root.append("a");
+    Data* b = root.append("b");
+    Data* c = root.append("c");
 
     VE_ASSERT_EQ(root.indexOf(a), 0);
     VE_ASSERT_EQ(root.indexOf(b), 1);
     VE_ASSERT_EQ(root.indexOf(c), 2);
 
-    Node other("other");
+    Data other("other");
     VE_ASSERT_EQ(root.indexOf(&other), -1);
     VE_ASSERT_EQ(root.indexOf(nullptr), -1);
 }
 
-VE_TEST(node_indexOf_same_name) {
-    Node root("root");
+VE_TEST(data_indexOf_same_name) {
+    Data root("root");
     root.append("");           // anon, index 0
     root.append("");           // anon, index 1
-    Node* x0 = root.append("x");  // index 2
-    Node* x1 = root.append("x");  // index 3
-    Node* x2 = root.append("x");  // index 4
+    Data* x0 = root.append("x");  // index 2
+    Data* x1 = root.append("x");  // index 3
+    Data* x2 = root.append("x");  // index 4
 
     // indexOf returns global index (flat vector position)
     VE_ASSERT_EQ(root.indexOf(x0), 2);
@@ -79,12 +79,12 @@ VE_TEST(node_indexOf_same_name) {
     VE_ASSERT_EQ(root.indexOf(x2), 4);
 }
 
-VE_TEST(node_indexOf_mixed) {
-    Node root("root");
-    Node* a0 = root.append("");   // index 0
-    Node* a1 = root.append("");   // index 1
-    Node* n0 = root.append("n");  // index 2
-    Node* a2 = root.append("");   // index 3
+VE_TEST(data_indexOf_mixed) {
+    Data root("root");
+    Data* a0 = root.append("");   // index 0
+    Data* a1 = root.append("");   // index 1
+    Data* n0 = root.append("n");  // index 2
+    Data* a2 = root.append("");   // index 3
 
     // true insertion order: a0, a1, n0, a2
     VE_ASSERT_EQ(root.indexOf(a0), 0);
@@ -97,11 +97,11 @@ VE_TEST(node_indexOf_mixed) {
 // Sibling
 // ============================================================================
 
-VE_TEST(node_sibling_global) {
-    Node root("root");
-    Node* a = root.append("a");
-    Node* b = root.append("b");
-    Node* c = root.append("c");
+VE_TEST(data_sibling_global) {
+    Data root("root");
+    Data* a = root.append("a");
+    Data* b = root.append("b");
+    Data* c = root.append("c");
 
     VE_ASSERT_EQ(a->sibling(1), b);
     VE_ASSERT_EQ(a->sibling(2), c);
@@ -111,11 +111,11 @@ VE_TEST(node_sibling_global) {
     VE_ASSERT(c->sibling(1) == nullptr);
 }
 
-VE_TEST(node_sibling_same_name) {
-    Node root("root");
-    Node* x0 = root.append("x");
-    Node* x1 = root.append("x");
-    Node* x2 = root.append("x");
+VE_TEST(data_sibling_same_name) {
+    Data root("root");
+    Data* x0 = root.append("x");
+    Data* x1 = root.append("x");
+    Data* x2 = root.append("x");
 
     // consecutive same-name nodes — sibling(1) is the next in flat vector
     VE_ASSERT_EQ(x0->sibling(1), x1);
@@ -125,11 +125,11 @@ VE_TEST(node_sibling_same_name) {
     VE_ASSERT(x2->sibling(1) == nullptr);
 }
 
-VE_TEST(node_sibling_cross_group) {
-    Node root("root");
-    Node* a = root.append("");
-    Node* b = root.append("");
-    Node* x = root.append("x");
+VE_TEST(data_sibling_cross_group) {
+    Data root("root");
+    Data* a = root.append("");
+    Data* b = root.append("");
+    Data* x = root.append("x");
 
     // flat vector: [a, b, x] → global indices 0, 1, 2
     VE_ASSERT_EQ(b->sibling(1), x);    // cross name
@@ -142,11 +142,11 @@ VE_TEST(node_sibling_cross_group) {
 // prev / next
 // ============================================================================
 
-VE_TEST(node_prev_next) {
-    Node root("root");
-    Node* a = root.append("a");
-    Node* b = root.append("b");
-    Node* c = root.append("c");
+VE_TEST(data_prev_next) {
+    Data root("root");
+    Data* a = root.append("a");
+    Data* b = root.append("b");
+    Data* c = root.append("c");
 
     VE_ASSERT(a->prev() == nullptr);
     VE_ASSERT_EQ(a->next(), b);
@@ -156,11 +156,11 @@ VE_TEST(node_prev_next) {
     VE_ASSERT(c->next() == nullptr);
 }
 
-VE_TEST(node_prev_next_mixed) {
-    Node root("root");
-    Node* a0 = root.append("");    // index 0
-    Node* x0 = root.append("x");  // index 1
-    Node* x1 = root.append("x");  // index 2
+VE_TEST(data_prev_next_mixed) {
+    Data root("root");
+    Data* a0 = root.append("");    // index 0
+    Data* x0 = root.append("x");  // index 1
+    Data* x1 = root.append("x");  // index 2
 
     // flat order: a0, x0, x1
     VE_ASSERT(a0->prev() == nullptr);
@@ -171,8 +171,8 @@ VE_TEST(node_prev_next_mixed) {
     VE_ASSERT(x1->next() == nullptr);
 }
 
-VE_TEST(node_sibling_no_parent) {
-    Node n("n");
+VE_TEST(data_sibling_no_parent) {
+    Data n("n");
     VE_ASSERT(n.sibling(1) == nullptr);
     VE_ASSERT(n.prev() == nullptr);
     VE_ASSERT(n.next() == nullptr);
@@ -182,11 +182,11 @@ VE_TEST(node_sibling_no_parent) {
 // isAncestorOf
 // ============================================================================
 
-VE_TEST(node_isAncestorOf) {
-    Node root("root");
-    Node* a = root.append("a");
-    Node* b = a->append("b");
-    Node* c = b->append("c");
+VE_TEST(data_isAncestorOf) {
+    Data root("root");
+    Data* a = root.append("a");
+    Data* b = a->append("b");
+    Data* c = b->append("c");
 
     VE_ASSERT(root.isAncestorOf(a));
     VE_ASSERT(root.isAncestorOf(b));
@@ -202,10 +202,10 @@ VE_TEST(node_isAncestorOf) {
     VE_ASSERT(!root.isAncestorOf(nullptr));
 }
 
-VE_TEST(node_isAncestorOf_sibling) {
-    Node root("root");
-    Node* a = root.append("a");
-    Node* b = root.append("b");
+VE_TEST(data_isAncestorOf_sibling) {
+    Data root("root");
+    Data* a = root.append("a");
+    Data* b = root.append("b");
 
     VE_ASSERT(!a->isAncestorOf(b));
     VE_ASSERT(!b->isAncestorOf(a));

@@ -1,6 +1,10 @@
-// test_node_management.cpp — insert, append, take, remove, clear, name validation
+// test_data_management.cpp — insert, append, take, remove, clear, reserve, slices
 #include "ve_test.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
+
+#include <atomic>
+#include <thread>
+#include <vector>
 
 using namespace ve;
 
@@ -8,53 +12,53 @@ using namespace ve;
 // Name validation (isName: not empty, no path_sep, no key_sep)
 // ============================================================================
 
-VE_TEST(node_isName) {
+VE_TEST(data_isName) {
     // valid names: plain identifiers (no '/' no '#')
-    VE_ASSERT(Node::isName("hello"));
-    VE_ASSERT(Node::isName("item_2"));
-    VE_ASSERT(Node::isName("a.b"));
+    VE_ASSERT(Data::isName("hello"));
+    VE_ASSERT(Data::isName("item_2"));
+    VE_ASSERT(Data::isName("a.b"));
 
     // names containing key_sep '#' are not valid names
-    VE_ASSERT(!Node::isName("item#0"));
-    VE_ASSERT(!Node::isName("item#2"));
-    VE_ASSERT(!Node::isName("tag#100"));
-    VE_ASSERT(!Node::isName("#0"));
-    VE_ASSERT(!Node::isName("#99"));
-    VE_ASSERT(!Node::isName("#"));
-    VE_ASSERT(!Node::isName("a#"));
-    VE_ASSERT(!Node::isName("#abc"));
-    VE_ASSERT(!Node::isName("a#b"));
+    VE_ASSERT(!Data::isName("item#0"));
+    VE_ASSERT(!Data::isName("item#2"));
+    VE_ASSERT(!Data::isName("tag#100"));
+    VE_ASSERT(!Data::isName("#0"));
+    VE_ASSERT(!Data::isName("#99"));
+    VE_ASSERT(!Data::isName("#"));
+    VE_ASSERT(!Data::isName("a#"));
+    VE_ASSERT(!Data::isName("#abc"));
+    VE_ASSERT(!Data::isName("a#b"));
 
     // names containing path_sep '/' are not valid names
-    VE_ASSERT(!Node::isName("/"));
-    VE_ASSERT(!Node::isName("a/b"));
-    VE_ASSERT(!Node::isName("a#1/b"));
+    VE_ASSERT(!Data::isName("/"));
+    VE_ASSERT(!Data::isName("a/b"));
+    VE_ASSERT(!Data::isName("a#1/b"));
 
     // empty is not a valid name
-    VE_ASSERT(!Node::isName(""));
+    VE_ASSERT(!Data::isName(""));
 }
 
-VE_TEST(node_keyIndex) {
+VE_TEST(data_keyIndex) {
     // keys with explicit index
-    VE_ASSERT_EQ(Node::keyIndex("#0"), 0);
-    VE_ASSERT_EQ(Node::keyIndex("#5"), 5);
-    VE_ASSERT_EQ(Node::keyIndex("#99"), 99);
-    VE_ASSERT_EQ(Node::keyIndex("item#0"), 0);
-    VE_ASSERT_EQ(Node::keyIndex("item#3"), 3);
-    VE_ASSERT_EQ(Node::keyIndex("tag#100"), 100);
+    VE_ASSERT_EQ(Data::keyIndex("#0"), 0);
+    VE_ASSERT_EQ(Data::keyIndex("#5"), 5);
+    VE_ASSERT_EQ(Data::keyIndex("#99"), 99);
+    VE_ASSERT_EQ(Data::keyIndex("item#0"), 0);
+    VE_ASSERT_EQ(Data::keyIndex("item#3"), 3);
+    VE_ASSERT_EQ(Data::keyIndex("tag#100"), 100);
 
     // keys with implicit index 0
-    VE_ASSERT_EQ(Node::keyIndex("hello"), 0);
-    VE_ASSERT_EQ(Node::keyIndex("#"), 0);
-    VE_ASSERT_EQ(Node::keyIndex("a#"), 0);
+    VE_ASSERT_EQ(Data::keyIndex("hello"), 0);
+    VE_ASSERT_EQ(Data::keyIndex("#"), 0);
+    VE_ASSERT_EQ(Data::keyIndex("a#"), 0);
 
     // invalid keys
-    VE_ASSERT_EQ(Node::keyIndex(""), -1);
-    VE_ASSERT_EQ(Node::keyIndex("#abc"), -1);
+    VE_ASSERT_EQ(Data::keyIndex(""), -1);
+    VE_ASSERT_EQ(Data::keyIndex("#abc"), -1);
 }
 
-VE_TEST(node_insert_null_rejected) {
-    Node root("root");
+VE_TEST(data_insert_null_rejected) {
+    Data root("root");
     VE_ASSERT(!root.insert(nullptr));
     VE_ASSERT(!root.insert(nullptr, 0));
     VE_ASSERT_EQ(root.count(), 0);
@@ -64,10 +68,10 @@ VE_TEST(node_insert_null_rejected) {
 // Insert
 // ============================================================================
 
-VE_TEST(node_insert_basic) {
-    Node root("root");
-    Node* a = new Node("a");
-    Node* b = new Node("b");
+VE_TEST(data_insert_basic) {
+    Data root("root");
+    Data* a = new Data("a");
+    Data* b = new Data("b");
 
     VE_ASSERT(root.insert(a));
     VE_ASSERT(root.insert(b));
@@ -76,11 +80,11 @@ VE_TEST(node_insert_basic) {
     VE_ASSERT_EQ(root.child("b"), b);
 }
 
-VE_TEST(node_insert_at_index) {
-    Node root("root");
-    auto* i0 = new Node("item");
-    auto* i2 = new Node("item");
-    auto* i1 = new Node("item");
+VE_TEST(data_insert_at_index) {
+    Data root("root");
+    auto* i0 = new Data("item");
+    auto* i2 = new Data("item");
+    auto* i1 = new Data("item");
 
     root.insert(i0);
     root.insert(i2);
@@ -92,10 +96,10 @@ VE_TEST(node_insert_at_index) {
     VE_ASSERT_EQ(root.child("item", 2), i2);
 }
 
-VE_TEST(node_insert_at_zero) {
-    Node root("root");
-    auto* a = new Node("x");
-    auto* b = new Node("y");
+VE_TEST(data_insert_at_zero) {
+    Data root("root");
+    auto* a = new Data("x");
+    auto* b = new Data("y");
 
     // insert(child) to create first, then insert(child, 0) to prepend
     root.insert(a);
@@ -105,16 +109,16 @@ VE_TEST(node_insert_at_zero) {
     VE_ASSERT_EQ(root.child(1), a);
 }
 
-VE_TEST(node_insert_out_of_range_rejected) {
-    Node root("root");
-    auto* c = new Node();
+VE_TEST(data_insert_out_of_range_rejected) {
+    Data root("root");
+    auto* c = new Data();
 
     // index 0 on empty root → valid (the only valid position)
     VE_ASSERT(root.insert(c, 0));
     VE_ASSERT_EQ(root.count(), 1);
 
     // index 5 > count()==1 → rejected
-    auto* d = new Node();
+    auto* d = new Data();
     VE_ASSERT(!root.insert(d, 5));
     VE_ASSERT_EQ(root.count(), 1);
 
@@ -124,12 +128,12 @@ VE_TEST(node_insert_out_of_range_rejected) {
     delete d;
 }
 
-VE_TEST(node_insert_negative_index) {
-    Node root("root");
-    auto* a = new Node("a");
-    auto* b = new Node("b");
-    auto* c = new Node("c");
-    auto* d = new Node("d");
+VE_TEST(data_insert_negative_index) {
+    Data root("root");
+    auto* a = new Data("a");
+    auto* b = new Data("b");
+    auto* c = new Data("c");
+    auto* d = new Data("d");
 
     root.insert(a);         // [a]
     root.insert(b);         // [a, b]
@@ -145,14 +149,14 @@ VE_TEST(node_insert_negative_index) {
     VE_ASSERT_EQ(root.child(3), c);
 }
 
-VE_TEST(node_insert_batch) {
-    Node root("root");
+VE_TEST(data_insert_batch) {
+    Data root("root");
     root.append("x");   // [x]
 
-    Node::Nodes batch;
-    batch.push_back(new Node("a"));
-    batch.push_back(new Node("b"));
-    batch.push_back(new Node("c"));
+    Data::Datas batch;
+    batch.push_back(new Data("a"));
+    batch.push_back(new Data("b"));
+    batch.push_back(new Data("c"));
 
     // batch insert at position 0 (prepend)
     VE_ASSERT(root.insert(batch, 0));
@@ -163,13 +167,13 @@ VE_TEST(node_insert_batch) {
     VE_ASSERT_EQ(root.child(3)->name(), "x");
 }
 
-VE_TEST(node_insert_batch_append) {
-    Node root("root");
+VE_TEST(data_insert_batch_append) {
+    Data root("root");
     root.append("x");   // [x]
 
-    Node::Nodes batch;
-    batch.push_back(new Node("a"));
-    batch.push_back(new Node("b"));
+    Data::Datas batch;
+    batch.push_back(new Data("a"));
+    batch.push_back(new Data("b"));
 
     // batch insert at -1 (append)
     VE_ASSERT(root.insert(batch));
@@ -179,14 +183,14 @@ VE_TEST(node_insert_batch_append) {
     VE_ASSERT_EQ(root.child(2)->name(), "b");
 }
 
-VE_TEST(node_insert_batch_middle) {
-    Node root("root");
+VE_TEST(data_insert_batch_middle) {
+    Data root("root");
     root.append("x");
     root.append("y");   // [x, y]
 
-    Node::Nodes batch;
-    batch.push_back(new Node("a"));
-    batch.push_back(new Node("a"));
+    Data::Datas batch;
+    batch.push_back(new Data("a"));
+    batch.push_back(new Data("a"));
 
     // batch insert at position 1 (between x and y)
     VE_ASSERT(root.insert(batch, 1));
@@ -202,10 +206,10 @@ VE_TEST(node_insert_batch_middle) {
     VE_ASSERT_EQ(root.child("a", 1), root.child(2));
 }
 
-VE_TEST(node_insert_prepend) {
-    Node root("root");
-    auto* a = new Node();
-    auto* b = new Node();
+VE_TEST(data_insert_prepend) {
+    Data root("root");
+    auto* a = new Data();
+    auto* b = new Data();
     root.insert(a);
     root.insert(b, 0);  // prepend
 
@@ -214,11 +218,11 @@ VE_TEST(node_insert_prepend) {
     VE_ASSERT_EQ(root.child("", 1), a);
 }
 
-VE_TEST(node_insert_reparent) {
-    Node r1("r1");
-    Node r2("r2");
+VE_TEST(data_insert_reparent) {
+    Data r1("r1");
+    Data r2("r2");
 
-    Node* c = r1.append("c");
+    Data* c = r1.append("c");
     VE_ASSERT(c->parent() == &r1);
     VE_ASSERT_EQ(r1.count(), 1);
 
@@ -232,25 +236,25 @@ VE_TEST(node_insert_reparent) {
 // Append (convenience wrappers)
 // ============================================================================
 
-VE_TEST(node_append_basic) {
-    Node root("root");
-    Node* x = root.append("x");
+VE_TEST(data_append_basic) {
+    Data root("root");
+    Data* x = root.append("x");
     VE_ASSERT(x != nullptr);
     VE_ASSERT_EQ(x->name(), "x");
     VE_ASSERT(x->parent() == &root);
 }
 
-VE_TEST(node_append_any_name) {
+VE_TEST(data_append_any_name) {
     // insert no longer rejects names with # or / — validation is in key/path methods
-    Node root("root");
+    Data root("root");
     VE_ASSERT(root.append("has#hash") != nullptr);
     VE_ASSERT(root.append("has/slash") != nullptr);
     VE_ASSERT_EQ(root.count(), 2);
 }
 
-VE_TEST(node_append_overlap) {
-    Node root("root");
-    Node* target = root.append("item", 2);  // creates 3 nodes (1 + 2 overlap)
+VE_TEST(data_append_overlap) {
+    Data root("root");
+    Data* target = root.append("item", 2);  // creates 3 nodes (1 + 2 overlap)
 
     VE_ASSERT(target != nullptr);
     VE_ASSERT_EQ(root.count(), 3);
@@ -258,9 +262,9 @@ VE_TEST(node_append_overlap) {
     VE_ASSERT_EQ(root.child("item", 0), target);  // returns first
 }
 
-VE_TEST(node_append_anon_overlap) {
-    Node root("root");
-    Node* c = root.append(3);  // append("", 3) → creates 4 anon nodes
+VE_TEST(data_append_anon_overlap) {
+    Data root("root");
+    Data* c = root.append(3);  // append("", 3) → creates 4 anon nodes
 
     VE_ASSERT(c != nullptr);
     VE_ASSERT_EQ(root.count(), 4);
@@ -271,12 +275,12 @@ VE_TEST(node_append_anon_overlap) {
 // Take
 // ============================================================================
 
-VE_TEST(node_take_by_ptr) {
-    Node root("root");
-    Node* a = root.append("a");
+VE_TEST(data_take_by_ptr) {
+    Data root("root");
+    Data* a = root.append("a");
     root.append("b");
 
-    Node* taken = root.take(a);
+    Data* taken = root.take(a);
     VE_ASSERT_EQ(taken, a);
     VE_ASSERT(a->parent() == nullptr);
     VE_ASSERT_EQ(root.count(), 1);
@@ -285,25 +289,25 @@ VE_TEST(node_take_by_ptr) {
     delete a;
 }
 
-VE_TEST(node_take_by_name) {
-    Node root("root");
-    Node* x = root.append("x");
+VE_TEST(data_take_by_name) {
+    Data root("root");
+    Data* x = root.append("x");
     root.append("y");
 
-    Node* taken = root.take("x");
+    Data* taken = root.take("x");
     VE_ASSERT_EQ(taken, x);
     VE_ASSERT_EQ(root.count(), 1);
 
     delete x;
 }
 
-VE_TEST(node_take_null) {
-    Node root("root");
+VE_TEST(data_take_null) {
+    Data root("root");
     VE_ASSERT(root.take(nullptr) == nullptr);
 }
 
-VE_TEST(node_take_nonexistent) {
-    Node root("root");
+VE_TEST(data_take_nonexistent) {
+    Data root("root");
     VE_ASSERT(root.take("nope") == nullptr);
 }
 
@@ -311,9 +315,9 @@ VE_TEST(node_take_nonexistent) {
 // Remove
 // ============================================================================
 
-VE_TEST(node_remove_by_ptr) {
-    Node root("root");
-    Node* a = root.append("a");
+VE_TEST(data_remove_by_ptr) {
+    Data root("root");
+    Data* a = root.append("a");
     root.append("b");
 
     VE_ASSERT(root.remove(a));
@@ -322,8 +326,8 @@ VE_TEST(node_remove_by_ptr) {
     VE_ASSERT(root.child("b") != nullptr);
 }
 
-VE_TEST(node_remove_by_name_index) {
-    Node root("root");
+VE_TEST(data_remove_by_name_index) {
+    Data root("root");
     root.append("item");
     root.append("item");
     root.append("item");
@@ -333,8 +337,8 @@ VE_TEST(node_remove_by_name_index) {
     VE_ASSERT_EQ(root.count(), 2);
 }
 
-VE_TEST(node_remove_all_by_name) {
-    Node root("root");
+VE_TEST(data_remove_all_by_name) {
+    Data root("root");
     root.append("x");
     root.append("y");
     root.append("x");
@@ -344,8 +348,8 @@ VE_TEST(node_remove_all_by_name) {
     VE_ASSERT_EQ(root.count(), 1);
 }
 
-VE_TEST(node_remove_nonexistent) {
-    Node root("root");
+VE_TEST(data_remove_nonexistent) {
+    Data root("root");
     VE_ASSERT(!root.remove("nope"));
 }
 
@@ -353,8 +357,8 @@ VE_TEST(node_remove_nonexistent) {
 // Clear
 // ============================================================================
 
-VE_TEST(node_clear) {
-    Node root("root");
+VE_TEST(data_clear) {
+    Data root("root");
     root.append("a");
     root.append("b");
     root.append("c");
@@ -364,9 +368,9 @@ VE_TEST(node_clear) {
     VE_ASSERT_EQ(root.count(), 0);
 }
 
-VE_TEST(node_clear_no_delete) {
-    Node root("root");
-    Node* a = root.append("a");
+VE_TEST(data_clear_no_delete) {
+    Data root("root");
+    Data* a = root.append("a");
 
     root.clear(false);  // don't delete children
     VE_ASSERT_EQ(root.count(), 0);
@@ -379,15 +383,15 @@ VE_TEST(node_clear_no_delete) {
 // Copy
 // ============================================================================
 
-VE_TEST(node_copy_into_empty_tree) {
-    Node src("src");
+VE_TEST(data_copy_into_empty_tree) {
+    Data src("src");
     src.set(42);
     src.append("config")->set("fast");
     src.append("item")->set(10);
     src.append("item")->set(20);
     src.append("")->set(30);
 
-    Node dst("dst");
+    Data dst("dst");
     dst.copy(&src);
 
     VE_ASSERT_EQ(dst.getInt(), 42);
@@ -400,13 +404,13 @@ VE_TEST(node_copy_into_empty_tree) {
     VE_ASSERT(dst.child("item", 0) != src.child("item", 0));
 }
 
-VE_TEST(node_copy_appends_unmatched_named_children) {
-    Node src("src");
+VE_TEST(data_copy_appends_unmatched_named_children) {
+    Data src("src");
     src.append("head")->set(1);
     src.append("tail")->set(2);
 
-    Node dst("dst");
-    Node* tail = dst.append("tail");
+    Data dst("dst");
+    Data* tail = dst.append("tail");
     tail->set(-1);
 
     dst.copy(&src);
@@ -418,17 +422,17 @@ VE_TEST(node_copy_appends_unmatched_named_children) {
     VE_ASSERT_EQ(dst.child(1)->getInt(), 1);
 }
 
-VE_TEST(node_copy_anonymous_keys_land_on_named_children) {
+VE_TEST(data_copy_anonymous_keys_land_on_named_children) {
     // schema import: {a:1,b:2,c:3} <- [4,5,6] fills by position, #i = i-th child
-    Node src("src");
+    Data src("src");
     src.append("")->set(4);
     src.append("")->set(5);
     src.append("")->set(6);
 
-    Node dst("dst");
-    Node* a = dst.append("a"); a->set(1);
-    Node* b = dst.append("b"); b->set(2);
-    Node* c = dst.append("c"); c->set(3);
+    Data dst("dst");
+    Data* a = dst.append("a"); a->set(1);
+    Data* b = dst.append("b"); b->set(2);
+    Data* c = dst.append("c"); c->set(3);
 
     dst.copy(&src);
 
@@ -439,18 +443,18 @@ VE_TEST(node_copy_anonymous_keys_land_on_named_children) {
     VE_ASSERT_EQ(c->getInt(), 6);
 }
 
-VE_TEST(node_copy_named_keys_insert_alongside_anonymous) {
+VE_TEST(data_copy_named_keys_insert_alongside_anonymous) {
     // [4,5,6] <- {a:1,b:2,c:3}: keys a/b/c don't exist here, so they are
     // inserted; anonymous children are untouched and stay findable by #i
-    Node src("src");
+    Data src("src");
     src.append("a")->set(1);
     src.append("b")->set(2);
     src.append("c")->set(3);
 
-    Node dst("dst");
-    Node* n0 = dst.append(""); n0->set(4);
-    Node* n1 = dst.append(""); n1->set(5);
-    Node* n2 = dst.append(""); n2->set(6);
+    Data dst("dst");
+    Data* n0 = dst.append(""); n0->set(4);
+    Data* n1 = dst.append(""); n1->set(5);
+    Data* n2 = dst.append(""); n2->set(6);
 
     dst.copy(&src);
 
@@ -463,18 +467,18 @@ VE_TEST(node_copy_named_keys_insert_alongside_anonymous) {
     VE_ASSERT_EQ(dst.child("c")->getInt(), 3);
 }
 
-VE_TEST(node_copy_auto_remove_judges_keys_strictly) {
+VE_TEST(data_copy_auto_remove_judges_keys_strictly) {
     // auto_remove drops children whose key has no strict match in src: named
     // children are not saved by anonymous source nodes at the same position
-    Node src("src");
+    Data src("src");
     src.append("")->set(4);
     src.append("")->set(5);
 
-    Node dst("dst");
+    Data dst("dst");
     dst.append("a")->set(1);
     dst.append("b")->set(2);
 
-    dst.copy(&src, Node::COPY_STRICT);
+    dst.copy(&src, Data::COPY_STRICT);
 
     VE_ASSERT_EQ(dst.count(), 2);
     VE_ASSERT(dst.child(0)->name().empty());
@@ -483,16 +487,16 @@ VE_TEST(node_copy_auto_remove_judges_keys_strictly) {
     VE_ASSERT_EQ(dst.child(1)->getInt(), 5);
 }
 
-VE_TEST(node_copy_preserves_extra_children_when_auto_remove_false) {
-    Node src("src");
+VE_TEST(data_copy_preserves_extra_children_when_auto_remove_false) {
+    Data src("src");
     src.append("keep")->set(7);
 
-    Node dst("dst");
-    Node* extra = dst.append("extra");
-    Node* keep  = dst.append("keep");
+    Data dst("dst");
+    Data* extra = dst.append("extra");
+    Data* keep  = dst.append("keep");
     keep->set(-1);
 
-    dst.copy(&src, Node::COPY_DEFAULT);
+    dst.copy(&src, Data::COPY_DEFAULT);
 
     VE_ASSERT_EQ(dst.count(), 2);
     VE_ASSERT_EQ(dst.child("keep"), keep);
@@ -500,16 +504,16 @@ VE_TEST(node_copy_preserves_extra_children_when_auto_remove_false) {
     VE_ASSERT(dst.has(extra));
 }
 
-VE_TEST(node_copy_auto_insert_false_does_not_add_missing_children) {
-    Node src("src");
+VE_TEST(data_copy_auto_insert_false_does_not_add_missing_children) {
+    Data src("src");
     src.append("keep")->set(7);
     src.append("add")->set(3);
 
-    Node dst("dst");
-    Node* keep = dst.append("keep");
+    Data dst("dst");
+    Data* keep = dst.append("keep");
     keep->set(-1);
 
-    dst.copy(&src, Node::COPY_REPLACE);
+    dst.copy(&src, Data::COPY_REPLACE);
 
     VE_ASSERT_EQ(dst.count(), 1);
     VE_ASSERT_EQ(dst.child("keep"), keep);
@@ -517,16 +521,16 @@ VE_TEST(node_copy_auto_insert_false_does_not_add_missing_children) {
     VE_ASSERT(!dst.has("add"));
 }
 
-VE_TEST(node_copy_removes_extra_children_when_auto_remove_true) {
-    Node src("src");
+VE_TEST(data_copy_removes_extra_children_when_auto_remove_true) {
+    Data src("src");
     src.append("keep")->set(7);
 
-    Node dst("dst");
+    Data dst("dst");
     dst.append("extra")->set(99);
-    Node* keep = dst.append("keep");
+    Data* keep = dst.append("keep");
     keep->set(-1);
 
-    dst.copy(&src, Node::COPY_STRICT);
+    dst.copy(&src, Data::COPY_STRICT);
 
     VE_ASSERT_EQ(dst.count(), 1);
     VE_ASSERT_EQ(dst.child("keep"), keep);
@@ -534,17 +538,17 @@ VE_TEST(node_copy_removes_extra_children_when_auto_remove_true) {
     VE_ASSERT(!dst.has("extra"));
 }
 
-VE_TEST(node_copy_matches_duplicate_names_by_overlap) {
-    Node src("src");
+VE_TEST(data_copy_matches_duplicate_names_by_overlap) {
+    Data src("src");
     src.append("item")->set(10);
     src.append("item")->set(20);
 
-    Node dst("dst");
-    Node* first  = dst.append("item");
-    Node* second = dst.append("item");
+    Data dst("dst");
+    Data* first  = dst.append("item");
+    Data* second = dst.append("item");
     dst.append("item")->set(99);
 
-    dst.copy(&src, Node::COPY_STRICT);
+    dst.copy(&src, Data::COPY_STRICT);
 
     VE_ASSERT_EQ(dst.count("item"), 2);
     VE_ASSERT_EQ(dst.child("item", 0), first);
@@ -553,19 +557,19 @@ VE_TEST(node_copy_matches_duplicate_names_by_overlap) {
     VE_ASSERT_EQ(second->getInt(), 20);
 }
 
-VE_TEST(node_copy_matches_anonymous_children_by_occurrence) {
-    Node src("src");
+VE_TEST(data_copy_matches_anonymous_children_by_occurrence) {
+    Data src("src");
     src.append("")->set(1);
     src.append("named")->set(2);
     src.append("")->set(3);
 
-    Node dst("dst");
-    Node* anon0 = dst.append("");
+    Data dst("dst");
+    Data* anon0 = dst.append("");
     dst.append("named")->set(-1);
-    Node* anon1 = dst.append("");
+    Data* anon1 = dst.append("");
     dst.append("")->set(99);
 
-    dst.copy(&src, Node::COPY_STRICT);
+    dst.copy(&src, Data::COPY_STRICT);
 
     VE_ASSERT_EQ(dst.count(), 3);
     VE_ASSERT_EQ(dst.child(0), anon0);
@@ -575,21 +579,21 @@ VE_TEST(node_copy_matches_anonymous_children_by_occurrence) {
     VE_ASSERT_EQ(anon1->getInt(), 3);
 }
 
-VE_TEST(node_copy_reuses_nested_anonymous_children_in_place) {
-    Node src("src");
+VE_TEST(data_copy_reuses_nested_anonymous_children_in_place) {
+    Data src("src");
     src.at("config/joint_types")->at(0)->set(10);
     src.at("config/joint_types")->at(1)->set(20);
 
-    Node dst("dst");
-    Node* joint_types = dst.at("config/joint_types");
-    Node* first = joint_types->at(0);
-    Node* second = joint_types->at(1);
-    Node* extra = joint_types->at(2);
+    Data dst("dst");
+    Data* joint_types = dst.at("config/joint_types");
+    Data* first = joint_types->at(0);
+    Data* second = joint_types->at(1);
+    Data* extra = joint_types->at(2);
     first->set(-1);
     second->set(-2);
     extra->set(99);
 
-    dst.copy(&src, Node::COPY_DEFAULT);
+    dst.copy(&src, Data::COPY_DEFAULT);
 
     VE_ASSERT_EQ(joint_types->count(), 3);
     VE_ASSERT_EQ(joint_types->child(0), first);
@@ -600,22 +604,22 @@ VE_TEST(node_copy_reuses_nested_anonymous_children_in_place) {
     VE_ASSERT_EQ(extra->getInt(), 99);
 }
 
-VE_TEST(node_copy_reuses_nested_duplicate_named_children_by_overlap) {
-    Node src("src");
-    Node* src_cfg = src.at("config");
+VE_TEST(data_copy_reuses_nested_duplicate_named_children_by_overlap) {
+    Data src("src");
+    Data* src_cfg = src.at("config");
     src_cfg->append("joint")->set(1);
     src_cfg->append("joint")->set(2);
 
-    Node dst("dst");
-    Node* dst_cfg = dst.at("config");
-    Node* first = dst_cfg->append("joint");
-    Node* second = dst_cfg->append("joint");
-    Node* extra = dst_cfg->append("joint");
+    Data dst("dst");
+    Data* dst_cfg = dst.at("config");
+    Data* first = dst_cfg->append("joint");
+    Data* second = dst_cfg->append("joint");
+    Data* extra = dst_cfg->append("joint");
     first->set(-1);
     second->set(-2);
     extra->set(99);
 
-    dst.copy(&src, Node::COPY_DEFAULT);
+    dst.copy(&src, Data::COPY_DEFAULT);
 
     VE_ASSERT_EQ(dst_cfg->count("joint"), 3);
     VE_ASSERT_EQ(dst_cfg->child("joint", 0), first);
@@ -626,20 +630,20 @@ VE_TEST(node_copy_reuses_nested_duplicate_named_children_by_overlap) {
     VE_ASSERT_EQ(extra->getInt(), 99);
 }
 
-VE_TEST(node_copy_nested_auto_remove_clears_extra_children) {
-    Node src("src");
+VE_TEST(data_copy_nested_auto_remove_clears_extra_children) {
+    Data src("src");
     src.at("value")->append("joint")->set(1);
     src.at("value")->append("joint")->set(2);
 
-    Node dst("dst");
-    Node* value = dst.at("value");
-    Node* first = value->append("joint");
-    Node* second = value->append("joint");
+    Data dst("dst");
+    Data* value = dst.at("value");
+    Data* first = value->append("joint");
+    Data* second = value->append("joint");
     value->append("joint")->set(99);
     first->set(-1);
     second->set(-2);
 
-    value->copy(src.at("value"), Node::COPY_STRICT);
+    value->copy(src.at("value"), Data::COPY_STRICT);
 
     VE_ASSERT_EQ(value->count("joint"), 2);
     VE_ASSERT_EQ(value->child("joint", 0), first);
@@ -648,20 +652,20 @@ VE_TEST(node_copy_nested_auto_remove_clears_extra_children) {
     VE_ASSERT_EQ(second->getInt(), 2);
 }
 
-VE_TEST(node_copy_default_set_emits_changed_even_if_equal) {
-    Node src("src");
+VE_TEST(data_copy_default_set_emits_changed_even_if_equal) {
+    Data src("src");
     src.set(9);
     src.append("keep")->set(7);
 
-    Node dst("dst");
+    Data dst("dst");
     dst.set(9);
-    Node* keep = dst.append("keep");
+    Data* keep = dst.append("keep");
     keep->set(7);
 
     int root_changed = 0;
     int keep_changed = 0;
-    dst.connect<Node::NODE_CHANGED>(&dst, [&](const Var&, const Var&) { ++root_changed; });
-    keep->connect<Node::NODE_CHANGED>(keep, [&](const Var&, const Var&) { ++keep_changed; });
+    dst.connect<Data::DATA_CHANGED>(&dst, [&](const Var&, const Var&) { ++root_changed; });
+    keep->connect<Data::DATA_CHANGED>(keep, [&](const Var&, const Var&) { ++keep_changed; });
 
     dst.copy(&src);
 
@@ -671,22 +675,22 @@ VE_TEST(node_copy_default_set_emits_changed_even_if_equal) {
     VE_ASSERT_EQ(keep->getInt(), 7);
 }
 
-VE_TEST(node_copy_auto_update_suppresses_equal_value_signal) {
-    Node src("src");
+VE_TEST(data_copy_auto_update_suppresses_equal_value_signal) {
+    Data src("src");
     src.set(9);
     src.append("keep")->set(7);
 
-    Node dst("dst");
+    Data dst("dst");
     dst.set(9);
-    Node* keep = dst.append("keep");
+    Data* keep = dst.append("keep");
     keep->set(7);
 
     int root_changed = 0;
     int keep_changed = 0;
-    dst.connect<Node::NODE_CHANGED>(&dst, [&](const Var&, const Var&) { ++root_changed; });
-    keep->connect<Node::NODE_CHANGED>(keep, [&](const Var&, const Var&) { ++keep_changed; });
+    dst.connect<Data::DATA_CHANGED>(&dst, [&](const Var&, const Var&) { ++root_changed; });
+    keep->connect<Data::DATA_CHANGED>(keep, [&](const Var&, const Var&) { ++keep_changed; });
 
-    dst.copy(&src, Node::COPY_DEFAULT | Node::COPY_UPDATE);
+    dst.copy(&src, Data::COPY_DEFAULT | Data::COPY_UPDATE);
 
     VE_ASSERT_EQ(root_changed, 0);
     VE_ASSERT_EQ(keep_changed, 0);
@@ -694,19 +698,19 @@ VE_TEST(node_copy_auto_update_suppresses_equal_value_signal) {
     VE_ASSERT_EQ(keep->getInt(), 7);
 }
 
-VE_TEST(node_copy_without_replace_only_fills_null_values) {
-    Node src("src");
+VE_TEST(data_copy_without_replace_only_fills_null_values) {
+    Data src("src");
     src.set(100);
     src.append("filled")->set(1);
     src.append("blank")->set(2);
     src.append("added")->set(3);
 
-    Node dst("dst");
+    Data dst("dst");
     dst.set(9);                     // non-null, survives
     dst.append("filled")->set(-1);  // non-null, survives
     dst.append("blank");            // null, gets filled
 
-    dst.copy(&src, Node::COPY_INSERT);
+    dst.copy(&src, Data::COPY_INSERT);
 
     VE_ASSERT_EQ(dst.getInt(), 9);
     VE_ASSERT_EQ(dst.child("filled")->getInt(), -1);
@@ -718,11 +722,96 @@ VE_TEST(node_copy_without_replace_only_fills_null_values) {
 // Destructor
 // ============================================================================
 
-VE_TEST(node_destructor_deletes_children) {
-    auto* root = new Node("root");
+VE_TEST(data_destructor_deletes_children) {
+    auto* root = new Data("root");
     root->append("a");
     root->append("b");
     root->append("c");
     delete root;
     VE_ASSERT(true);  // no crash = pass
+}
+
+// ============================================================================
+// Reserve, Bounded Slicing, Concurrent Reads, and Legacy Compatibility Buffer
+// ============================================================================
+
+VE_TEST(data_reserve_and_bounded_slices) {
+    Data root("root");
+    root.reserve(256, 200);
+
+    for (int i = 0; i < 200; ++i) root.append("item_" + std::to_string(i))->set(i);
+    for (int i = 0; i < 30; ++i)  root.append("dup")->set(1000 + i);
+    for (int i = 0; i < 26; ++i)  root.append("")->set(2000 + i);
+
+    VE_ASSERT_EQ(root.count(), 256);
+    VE_ASSERT_EQ(root.count("dup"), 30);
+    VE_ASSERT_EQ(root.count(""), 256);
+
+    auto head = root.children(0, 5);
+    VE_ASSERT_EQ(head.size(), 5u);
+    VE_ASSERT_EQ(head[0]->name(), std::string("item_0"));
+    VE_ASSERT_EQ(head[4]->getInt(), 4);
+
+    auto tail = root.children(-4, 4);
+    VE_ASSERT_EQ(tail.size(), 4u);
+    VE_ASSERT_EQ(tail[0]->getInt(), 2022);
+    VE_ASSERT_EQ(tail[3]->getInt(), 2025);
+
+    auto entries = root.childEntries(199, 5);
+    VE_ASSERT_EQ(entries.size(), 5u);
+    VE_ASSERT_EQ(entries[0].key, std::string("item_199"));
+    VE_ASSERT_EQ(entries[0].data->getInt(), 199);
+    VE_ASSERT_EQ(entries[1].key, std::string("dup#0"));
+    VE_ASSERT_EQ(entries[1].data->getInt(), 1000);
+    VE_ASSERT_EQ(entries[4].key, std::string("dup#3"));
+    VE_ASSERT_EQ(entries[4].data->getInt(), 1003);
+
+    auto anon = root.childEntries(230, 3);
+    VE_ASSERT_EQ(anon.size(), 3u);
+    VE_ASSERT_EQ(anon[0].key, std::string("#230"));
+    VE_ASSERT_EQ(anon[0].data->getInt(), 2000);
+    VE_ASSERT_EQ(anon[2].key, std::string("#232"));
+    VE_ASSERT_EQ(anon[2].data->getInt(), 2002);
+
+    VE_ASSERT_EQ(root.children(300, 10).size(), 0u);
+    VE_ASSERT_EQ(root.children(0, 0).size(), 0u);
+    VE_ASSERT_EQ(root.childEntries(-999, 5).size(), 0u);
+}
+
+VE_TEST(data_concurrent_shared_reads) {
+    Data root("root");
+    root.reserve(512);
+    for (int i = 0; i < 512; ++i) root.append("k" + std::to_string(i))->set(i * 3);
+
+    std::atomic<bool> ok{true};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&, t]() {
+            for (int iter = 0; iter < 500; ++iter) {
+                int idx = (iter * 13 + t * 7) % 512;
+                Data* c = root.child(idx);
+                if (!c || c->getInt() != idx * 3) {
+                    ok.store(false);
+                    return;
+                }
+                auto slice = root.childEntries(idx, 4);
+                if (slice.empty() || slice[0].data != c) {
+                    ok.store(false);
+                    return;
+                }
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+    VE_ASSERT(ok.load());
+}
+
+VE_TEST(data_legacy_node_alias_buffer) {
+    ve::Node legacy("compat");
+    legacy.append("x")->set(99);
+    VE_ASSERT_EQ(legacy.child("x")->getInt(), 99);
+
+    ve::d("compat_test/val")->set(123);
+    VE_ASSERT_EQ(ve::n("compat_test/val")->getInt(), 123);
+    ve::d("compat_test")->parent()->remove("compat_test");
 }

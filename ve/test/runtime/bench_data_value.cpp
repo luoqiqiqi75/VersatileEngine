@@ -2,7 +2,7 @@
 // The pre-lock implementation must run without --mixed.
 // --mixed enables concurrent readers/writers and requires synchronized values.
 // --notify leaves signals enabled (no subscribers); default isolates value cost.
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include <iomanip>
 #include <shared_mutex>
 #ifdef _WIN32
@@ -101,10 +101,10 @@ int main(int argc, char** argv)
     for (auto cpu : preferred_cpus()) { std::cerr << std::hex << cpu << ';'; }
     std::cerr << std::dec << '\n';
     std::cout << "operation,bytes,readers,writers,median_ns_per_op,million_ops_per_second\n";
-    ve::Node number;
+    ve::Data number;
     number.silent(!notify);
     number.set(42);
-    ve::Node boolean, real;
+    ve::Data boolean, real;
     boolean.silent(!notify);
     real.silent(!notify);
     boolean.set(true);
@@ -155,7 +155,7 @@ int main(int argc, char** argv)
         }
     });
     for (int bytes : {8, 16, 256, 4096}) {
-        ve::Node node;
+        ve::Data node;
         node.silent(!notify);
         const ve::Var payload(std::string(bytes, 'x'));
         node.set(payload);

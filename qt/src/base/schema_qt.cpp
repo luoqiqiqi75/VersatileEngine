@@ -7,58 +7,58 @@ namespace ve::schema {
 // QJsonS — delegates to VarS via varToQJsonValue / qJsonValueToVar
 // ============================================================================
 
-QJsonValue QJsonS::fromNode(const Node* node)
+QJsonValue QJsonS::fromData(const Data* d)
 {
-    return fromNode(node, {});
+    return fromData(d, {});
 }
 
-QJsonValue QJsonS::fromNode(const Node* node, const ExportOptions& options)
+QJsonValue QJsonS::fromData(const Data* d, const ExportOptions& options)
 {
-    const Var v = VarS::fromNode(node, {options.auto_ignore});
+    const Var v = VarS::fromData(d, {options.auto_ignore});
     return qt::varToQJsonValue(v);
 }
 
-bool QJsonS::toNode(Node* node, const QJsonValue& data)
+bool QJsonS::toData(Data* d, const QJsonValue& data)
 {
-    return toNode(node, data, Node::COPY_DEFAULT);
+    return toData(d, data, Data::COPY_DEFAULT);
 }
 
-bool QJsonS::toNode(Node* node, const QJsonValue& data, int copy_flags)
+bool QJsonS::toData(Data* d, const QJsonValue& data, int copy_flags)
 {
-    if (!node) {
+    if (!d) {
         return false;
     }
     const Var v = qt::qJsonValueToVar(data);
-    return VarS::toNode(node, v, copy_flags);
+    return VarS::toData(d, v, copy_flags);
 }
 
 // ============================================================================
 // QVariantS — delegates to VarS via varToQVariant / qVariantToVar
 // ============================================================================
 
-QVariant QVariantS::fromNode(const Node* node)
+QVariant QVariantS::fromData(const Data* d)
 {
-    return fromNode(node, {});
+    return fromData(d, {});
 }
 
-QVariant QVariantS::fromNode(const Node* node, const ExportOptions& options)
+QVariant QVariantS::fromData(const Data* d, const ExportOptions& options)
 {
-    const Var v = VarS::fromNode(node, {options.auto_ignore});
+    const Var v = VarS::fromData(d, {options.auto_ignore});
     return qt::varToQVariant(v);
 }
 
-bool QVariantS::toNode(Node* node, const QVariant& data)
+bool QVariantS::toData(Data* d, const QVariant& data)
 {
-    return toNode(node, data, Node::COPY_DEFAULT);
+    return toData(d, data, Data::COPY_DEFAULT);
 }
 
-bool QVariantS::toNode(Node* node, const QVariant& data, int copy_flags)
+bool QVariantS::toData(Data* d, const QVariant& data, int copy_flags)
 {
-    if (!node) {
+    if (!d) {
         return false;
     }
     const Var v = qt::qVariantToVar(data);
-    return VarS::toNode(node, v, copy_flags);
+    return VarS::toData(d, v, copy_flags);
 }
 
 } // namespace ve::schema

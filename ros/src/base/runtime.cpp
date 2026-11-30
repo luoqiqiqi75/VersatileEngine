@@ -13,7 +13,7 @@ namespace {
 struct RuntimeState {
     std::mutex mu;
     BackendPtr active;
-    Node* runtime_node = nullptr;
+    Data* runtime_d = nullptr;
 };
 
 RuntimeState& runtimeState()
@@ -25,7 +25,7 @@ RuntimeState& runtimeState()
 } // namespace
 
 bool activateBackend(const std::string& requested_key,
-                     Node* runtime_node,
+                     Data* runtime_d,
                      std::string& error)
 {
     BackendPtr next = requested_key.empty() ? defaultBackend() : backend(requested_key);
@@ -40,17 +40,17 @@ bool activateBackend(const std::string& requested_key,
         std::lock_guard<std::mutex> lock(runtimeState().mu);
         if (runtimeState().active && runtimeState().active->key() != next->key())
             runtimeState().active->stop();
-        runtimeState().runtime_node = runtime_node;
+        runtimeState().runtime_d = runtime_d;
     }
 
-    if (!next->start(runtime_node, error))
+    if (!next->start(runtime_d, error))
         return false;
 
     {
         std::lock_guard<std::mutex> lock(runtimeState().mu);
         runtimeState().active = next;
     }
-    return refreshRuntime(runtime_node, error);
+    return refreshRuntime(runtime_d, error);
 }
 
 void deactivateBackend()
@@ -59,7 +59,7 @@ void deactivateBackend()
     if (runtimeState().active)
         runtimeState().active->stop();
     runtimeState().active.reset();
-    runtimeState().runtime_node = nullptr;
+    runtimeState().runtime_d = nullptr;
 }
 
 BackendPtr activeBackend()
@@ -75,15 +75,15 @@ std::string activeBackendKey()
     return "";
 }
 
-bool refreshRuntime(Node* runtime_node, std::string& error)
+bool refreshRuntime(Data* runtime_d, std::string& error)
 {
     BackendPtr current;
     {
         std::lock_guard<std::mutex> lock(runtimeState().mu);
-        if (runtime_node)
-            runtimeState().runtime_node = runtime_node;
+        if (runtime_d)
+            runtimeState().runtime_d = runtime_d;
         current = runtimeState().active;
-        runtime_node = runtimeState().runtime_node;
+        runtime_d = runtimeState().runtime_d;
     }
 
     if (!current) {
@@ -91,20 +91,20 @@ bool refreshRuntime(Node* runtime_node, std::string& error)
         return false;
     }
 
-    if (!runtime_node) return true;
+    if (!runtime_d) return true;
 
-    runtime_node->set("state", Var("ready"));
-    runtime_node->set("backend_active", Var(current->key()));
+    runtime_d->set("state", Var("ready"));
+    runtime_d->set("backend_active", Var(current->key()));
 
-    backendInfoList(runtime_node->at("backends"));
-    envInfo(runtime_node->at("env"));
-    schema::VarS::toNode(runtime_node->at("nodes"), Var(current->listNodes()), Node::COPY_STRICT);
-    schema::VarS::toNode(runtime_node->at("topics"), Var(current->listTopics()), Node::COPY_STRICT);
-    schema::VarS::toNode(runtime_node->at("services"), Var(current->listServices()), Node::COPY_STRICT);
+    backendInfoList(runtime_d->at("backends"));
+    envInfo(runtime_d->at("env"));
+    schema::VarS::toData(runtime_d->at("nodes"), Var(current->listNodes()), Data::COPY_STRICT);
+    schema::VarS::toData(runtime_d->at("topics"), Var(current->listTopics()), Data::COPY_STRICT);
+    schema::VarS::toData(runtime_d->at("services"), Var(current->listServices()), Data::COPY_STRICT);
     return true;
 }
 
-Result runtimeInfo(Node* out)
+Result runtimeInfo(Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
@@ -112,9 +112,9 @@ Result runtimeInfo(Node* out)
     current->info(out->at("backend"));
     backendInfoList(out->at("backends"));
     envInfo(out->at("env"));
-    schema::VarS::toNode(out->at("nodes"), Var(current->listNodes()), Node::COPY_STRICT);
-    schema::VarS::toNode(out->at("topics"), Var(current->listTopics()), Node::COPY_STRICT);
-    schema::VarS::toNode(out->at("services"), Var(current->listServices()), Node::COPY_STRICT);
+    schema::VarS::toData(out->at("nodes"), Var(current->listNodes()), Data::COPY_STRICT);
+    schema::VarS::toData(out->at("topics"), Var(current->listTopics()), Data::COPY_STRICT);
+    schema::VarS::toData(out->at("services"), Var(current->listServices()), Data::COPY_STRICT);
     return Result::ok();
 }
 
@@ -125,21 +125,21 @@ Var::ListV listNodes(const std::string& filter)
     return {};
 }
 
-Result listParams(const std::string& node_name, Node* out)
+Result listParams(const std::string& node_name, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
     return current->listParams(node_name, out);
 }
 
-Result getParam(const std::string& node_name, const std::string& name, Node* out)
+Result getParam(const std::string& node_name, const std::string& name, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");
     return current->getParam(node_name, name, out);
 }
 
-Result setParam(const std::string& node_name, const std::string& name, const Var& value, Node* out)
+Result setParam(const std::string& node_name, const std::string& name, const Var& value, Data* out)
 {
     auto current = activeBackend();
     if (!current) return Result::fail("no active ROS backend");

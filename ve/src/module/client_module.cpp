@@ -52,15 +52,15 @@ void ClientModule::prepare()
     // Build the terminal client + main-loop wrapper in prepare() so any peer's
     // ready() that touches loop::main() sees the final main loop. The client
     // itself does no I/O here; it runs when entry::run() calls main_loop->exec().
-    bool stdio_enabled = node()->at("terminal/stdio/enabled")->getBool(false);
-    bool remote_enabled = node()->at("terminal/tcp/enabled")->getBool(false);
+    bool stdio_enabled = data()->at("terminal/stdio/enabled")->getBool(false);
+    bool remote_enabled = data()->at("terminal/tcp/enabled")->getBool(false);
     if (stdio_enabled && remote_enabled) {
         veLogE << "[ve/client] stdio terminal and remote terminal are both enabled; remote terminal wins";
         stdio_enabled = false;
     }
 
     if (stdio_enabled) {
-        stdio_ = std::make_unique<service::TerminalStdioClient>(node::root());
+        stdio_ = std::make_unique<service::TerminalStdioClient>(data::root());
         client_loop_ = std::make_unique<TerminalClientLoop>(
             [this]() -> int {
                 while (stdio_) {
@@ -79,12 +79,12 @@ void ClientModule::prepare()
         );
         previous_main_loop_ = loop::main();
         loop::setMain(client_loop_.get());
-        node()->at("terminal/stdio/runtime/stdio")->set(Var(true));
-        node()->at("terminal/tcp/runtime/active")->set(Var(false));
-        node()->at("terminal/tcp/runtime/last_error")->set(Var(""));
+        data()->at("terminal/stdio/runtime/stdio")->set(Var(true));
+        data()->at("terminal/tcp/runtime/active")->set(Var(false));
+        data()->at("terminal/tcp/runtime/last_error")->set(Var(""));
         if (entry::verbose()) veLogI << "[ve/client/terminal/stdio] stdio REPL enabled";
     } else if (remote_enabled) {
-        Node* tcp = node()->at("terminal/tcp");
+        Data* tcp = data()->at("terminal/tcp");
         tcp_ = std::make_unique<service::TerminalTcpClient>(tcp->at("config"));
 
         tcp->at("runtime/host")->set(Var(tcp_->host()));
@@ -96,9 +96,9 @@ void ClientModule::prepare()
             [this]() -> int {
                 int rc = tcp_ ? tcp_->run() : 0;
                 if (tcp_) {
-                    node()->at("terminal/tcp/runtime/last_error")->set(Var(tcp_->lastError()));
+                    data()->at("terminal/tcp/runtime/last_error")->set(Var(tcp_->lastError()));
                 }
-                node()->at("terminal/tcp/runtime/active")->set(Var(false));
+                data()->at("terminal/tcp/runtime/active")->set(Var(false));
                 return rc;
             },
             [this] {
@@ -110,12 +110,12 @@ void ClientModule::prepare()
         previous_main_loop_ = loop::main();
         loop::setMain(client_loop_.get());
 
-        node()->at("terminal/stdio/runtime/stdio")->set(Var(false));
+        data()->at("terminal/stdio/runtime/stdio")->set(Var(false));
         if (entry::verbose()) veLogI << "[ve/client/terminal/tcp] enabled -> "
                                      << tcp_->host() << ":" << tcp_->port();
     } else {
-        node()->at("terminal/stdio/runtime/stdio")->set(Var(false));
-        node()->at("terminal/tcp/runtime/active")->set(Var(false));
+        data()->at("terminal/stdio/runtime/stdio")->set(Var(false));
+        data()->at("terminal/tcp/runtime/active")->set(Var(false));
     }
 }
 
@@ -126,7 +126,7 @@ void ClientModule::deinit()
         stdio_.reset();
     }
     if (tcp_) {
-        node()->at("terminal/tcp/runtime/last_error")->set(Var(tcp_->lastError()));
+        data()->at("terminal/tcp/runtime/last_error")->set(Var(tcp_->lastError()));
         tcp_->requestStop();
         tcp_.reset();
     }
@@ -135,8 +135,8 @@ void ClientModule::deinit()
         if (loop::current() == client_loop_.get()) loop::setCurrent(previous_main_loop_);
         client_loop_.reset();
     }
-    node()->at("terminal/stdio/runtime/stdio")->set(Var(false));
-    node()->at("terminal/tcp/runtime/active")->set(Var(false));
+    data()->at("terminal/stdio/runtime/stdio")->set(Var(false));
+    data()->at("terminal/tcp/runtime/active")->set(Var(false));
 }
 
 }

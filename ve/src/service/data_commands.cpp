@@ -1,12 +1,12 @@
-// node_commands.cpp — envelope v2: op|cmd/params → code/message/data
+// data_commands.cpp — envelope v2: op|cmd/params → code/message/data
 //
 // Command implementations registered in factory::at("service/op").
 // resolveCmd() reads "op" (std factory) or "cmd" (command factory) from ctx.
-// finalizeReply() mutates a Pipeline's contextNode into reply format.
+// finalizeReply() mutates a Pipeline's contextData into reply format.
 
-#include "node_commands.h"
+#include "data_commands.h"
 
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/command.h"
 #include "ve/core/schema.h"
 #include "ve/core/pipeline.h"
@@ -15,14 +15,14 @@
 namespace ve {
 namespace service {
 
-static std::string toJson(const Node& n)
+static std::string toJson(const Data& n)
 {
-    return schema::fromNode<schema::JsonS>(&n, schema::JsonS::compact());
+    return schema::fromData<schema::JsonS>(&n, schema::JsonS::compact());
 }
 
 static std::string normalizePath(std::string path)
 {
-    while (!path.empty() && path.front() == VE_NODE_PATH_SEP) path.erase(path.begin());
+    while (!path.empty() && path.front() == VE_DATA_PATH_SEP) path.erase(path.begin());
     return path;
 }
 
@@ -31,109 +31,107 @@ static std::string normalizePath(std::string path)
 // ============================================================================
 namespace op {
 
-static Session* session(Node* ctx) { return ctx->get("_session").as<Session*>(); }
-static Node*    root(Node* ctx)    { return session(ctx)->root; }
+static Session* session(Data* ctx) { return ctx->get("_session").as<Session*>(); }
+static Data*    root(Data* ctx)    { return session(ctx)->root; }
 
-static Result get(Node* ctx, Node* params, Node* data)
+static Result get(Data* ctx, Data* params, Data* data)
 {
-    Node* r = root(ctx);
+    Data* r = root(ctx);
     std::string path = normalizePath(params->get("path").toString());
-    Node* target = path.empty() ? r : r->find(path);
+    Data* target = path.empty() ? r : r->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
     data->at("value")->set(target->get());
     return Result::ok();
 }
 
-static Result set(Node* ctx, Node* params, Node* data)
+static Result set(Data* ctx, Data* params, Data* data)
 {
-    Node* r = root(ctx);
-    Node* vn = params->find("value");
+    Data* r = root(ctx);
+    Data* vn = params->find("value");
     if (!vn) return Result::fail(ERR_INVALID, "value required");
-    Node* target = r->at(params->get("path").toString());
+    Data* target = r->at(params->get("path").toString());
     target->copy(vn);
     data->set("path", target->path(r));
     return Result::ok();
 }
 
-static Result import_(Node* ctx, Node* params, Node* data)
+static Result import_(Data* ctx, Data* params, Data* data)
 {
-    Node* r = root(ctx);
-    Node* tree = params->find("tree");
+    Data* r = root(ctx);
+    Data* tree = params->find("tree");
     if (!tree) return Result::fail(ERR_INVALID, "tree required");
-    int flags = (params->get("insert").toBool(true)   ? Node::COPY_INSERT  : 0)
-              | (params->get("replace").toBool(true)  ? Node::COPY_REPLACE : 0)
-              | (params->get("remove").toBool(false)  ? Node::COPY_REMOVE  : 0)
-              | (params->get("update").toBool(false)  ? Node::COPY_UPDATE  : 0);
+    int flags = (params->get("insert").toBool(true)   ? Data::COPY_INSERT  : 0)
+              | (params->get("replace").toBool(true)  ? Data::COPY_REPLACE : 0)
+              | (params->get("remove").toBool(false)  ? Data::COPY_REMOVE  : 0)
+              | (params->get("update").toBool(false)  ? Data::COPY_UPDATE  : 0);
     if (params->find("flags")) flags = params->get("flags").toInt(flags);
-    Node* target = r->at(params->get("path").toString());
+    Data* target = r->at(params->get("path").toString());
     target->copy(tree, flags);
     data->set("path", target->path(r));
     return Result::ok();
 }
 
-static Result export_(Node* ctx, Node* params, Node* data)
+static Result export_(Data* ctx, Data* params, Data* data)
 {
-    Node* r = root(ctx);
+    Data* r = root(ctx);
     std::string path = normalizePath(params->get("path").toString());
-    Node* target = path.empty() ? r : r->find(path);
+    Data* target = path.empty() ? r : r->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
     std::string format = params->get("format").toString();
     if (!format.empty()) {
         if (!schema::hasSchemaFormat(format)) return Result::fail(ERR_INVALID, "unknown format: " + format);
         if (format == "bin") return Result::fail(ERR_UNSUPPORTED, "bin is not a text format");
         data->set("format", format);
-        data->set("text", schema::schemaFromNode(format, target, params));
+        data->set("text", schema::schemaFromData(format, target, params));
         return Result::ok();
     }
-    data->at("tree")->copy(target, Node::COPY_DEFAULT, params->get("depth").toInt(-1));
+    data->at("tree")->copy(target, Data::COPY_DEFAULT, params->get("depth").toInt(-1));
     return Result::ok();
 }
 
 // meta fields, shared by meta and children(meta:true)
-static void setMeta(Node* out, const Node* n)
+static void setMeta(Data* out, const Data* n)
 {
     out->set("type", Var::typeName(n->get().type()));
     out->set("count", n->count());
 }
 
-static Result meta(Node* ctx, Node* params, Node* data)
+static Result meta(Data* ctx, Data* params, Data* data)
 {
-    Node* r = root(ctx);
+    Data* r = root(ctx);
     std::string path = normalizePath(params->get("path").toString());
-    Node* target = path.empty() ? r : r->find(path);
+    Data* target = path.empty() ? r : r->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
     setMeta(data, target);
     return Result::ok();
 }
 
-static Result children(Node* ctx, Node* params, Node* data)
+static Result children(Data* ctx, Data* params, Data* out)
 {
-    Node* r = root(ctx);
+    Data* r = root(ctx);
     std::string path = normalizePath(params->get("path").toString());
-    Node* target = path.empty() ? r : r->find(path);
+    Data* target = path.empty() ? r : r->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
-    const int total = target->count();
-    int offset = params->get("offset").toInt(0);
-    if (offset < 0) offset += total;
+    const int offset = params->get("offset").toInt(0);
     const int limit = params->get("limit").toInt(-1);
     const bool with_value = params->get("value").toBool(false);
     const bool with_meta  = params->get("meta").toBool(false);
-    Node* list = data->at("children");
-    if (offset < 0) return Result::ok();
-    const int end = (limit < 0 || limit > total - offset) ? total : offset + limit;
-    for (int i = offset; i < end; ++i) {
-        Node* child = target->child(i);
-        Node* item = list->append();
-        item->set("key", target->keyOf(child, i));
-        if (with_value) item->at("value")->set(child->get());
-        if (with_meta) setMeta(item, child);
+    Data* list = out->at("children");
+    auto entries = target->childEntries(offset, limit);
+    if (entries.empty()) return Result::ok();
+    list->reserve(entries.sizeAsInt(), 0);
+    for (const auto& entry : entries) {
+        Data* item = list->append();
+        item->set("key", entry.key);
+        if (with_value && entry.data) item->at("value")->set(entry.data->get());
+        if (with_meta && entry.data) setMeta(item, entry.data);
     }
     return Result::ok();
 }
 
-static Result erase(Node* ctx, Node* params, Node* data)
+static Result erase(Data* ctx, Data* params, Data* data)
 {
-    Node* r = root(ctx);
+    Data* r = root(ctx);
     std::string path = params->get("path").toString();
     if (path.empty()) return Result::fail(ERR_INVALID, "cannot erase root");
     if (!r->erase(path)) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
@@ -141,66 +139,66 @@ static Result erase(Node* ctx, Node* params, Node* data)
     return Result::ok();
 }
 
-static Result trigger(Node* ctx, Node* params, Node*)
+static Result trigger(Data* ctx, Data* params, Data*)
 {
-    Node* r = root(ctx);
+    Data* r = root(ctx);
     std::string path = params->get("path").toString();
-    Node* target = r->find(path);
+    Data* target = r->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
     Var value = target->get();
-    target->trigger<Node::NODE_CHANGED>(value, value);
+    target->trigger<Data::DATA_CHANGED>(value, value);
     return Result::ok();
 }
 
-static Result subscribe(Node* ctx, Node* params, Node* data)
+static Result subscribe(Data* ctx, Data* params, Data* data)
 {
     Session* s = session(ctx);
     if (!s->send) return Result::fail(ERR_UNSUPPORTED, "subscribe not supported");
-    Node* r = s->root;
+    Data* r = s->root;
     std::string path = normalizePath(params->get("path").toString());
-    Node* target = path.empty() ? r : r->find(path);
+    Data* target = path.empty() ? r : r->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
     int depth = params->get("depth").toInt(-1);
 
     auto emit = [s, r, target, depth](const Var& new_v, const Var&) {
-        Node event;
-        event.set("event", "node.changed");
+        Data event;
+        event.set("event", "data.changed");
         event.set("path", target->path(r));
         if (depth == 0 || target->empty())
             event.at("data")->set(new_v);
         else
-            event.at("data")->copy(target, Node::COPY_DEFAULT, depth);
+            event.at("data")->copy(target, Data::COPY_DEFAULT, depth);
         s->send(toJson(event));
     };
 
     if (params->get("once").toBool(false)) {
-        target->once<Node::NODE_CHANGED>(s, emit);
+        target->once<Data::DATA_CHANGED>(s, emit);
     } else {
         target->onChanged(s, emit);
     }
 
     if (params->get("immediate").toBool(false))
-        data->copy(target, Node::COPY_DEFAULT, depth);
+        data->copy(target, Data::COPY_DEFAULT, depth);
 
     return Result::ok();
 }
 
-static Result unsubscribe(Node* ctx, Node* params, Node*)
+static Result unsubscribe(Data* ctx, Data* params, Data*)
 {
     Session* s = session(ctx);
-    Node* r = s->root;
+    Data* r = s->root;
     std::string path = normalizePath(params->get("path").toString());
-    Node* target = path.empty() ? r : r->find(path);
+    Data* target = path.empty() ? r : r->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
     target->disconnect(s);
     return Result::ok();
 }
 
-static Result commandList(Node*, Node*, Node* data)
+static Result commandList(Data*, Data*, Data* data)
 {
-    Node* commands = data->at("commands");
+    Data* commands = data->at("commands");
     for (const auto& key : command::factory().keys()) {
-        Node* item = commands->append();
+        Data* item = commands->append();
         item->set("name", key);
         item->set("help", command::description(key));
     }
@@ -209,22 +207,22 @@ static Result commandList(Node*, Node*, Node* data)
 
 // Self-description: the command's instruction subtree (description / usage /
 // input_schema / output_schema). Looks up service/op factory first, then cmd factory.
-static Result describe(Node*, Node* params, Node* data)
+static Result describe(Data*, Data* params, Data* data)
 {
     std::string name = params->get("name").toString();
     if (name.empty()) return Result::fail(ERR_INVALID, "name required");
 
     const Factory& sf = factory::at("service/op");
     const Factory& cf = command::factory();
-    Node* n = sf.node(name, VE_FACTORY_KEY_SEP);
-    if (!n || !n->get().isCallable()) n = cf.node(name, VE_FACTORY_KEY_SEP);
+    Data* n = sf.data(name, VE_FACTORY_KEY_SEP);
+    if (!n || !n->get().isCallable()) n = cf.data(name, VE_FACTORY_KEY_SEP);
     if (!n || !n->get().isCallable()) return Result::fail(ERR_NOT_FOUND, "not found: " + name);
 
     data->set("name", name);
     data->copy(n->find("instruction"));
     // Expand local #/definitions $ref so clients see concrete schemas.
     // Prefer the factory that actually owns the command node.
-    Node* root = (sf.node(name, VE_FACTORY_KEY_SEP) == n) ? sf.node() : cf.node();
+    Data* root = (sf.data(name, VE_FACTORY_KEY_SEP) == n) ? sf.data() : cf.data();
     command::resolveSchemas(data, root);
     return Result::ok();
 }
@@ -238,7 +236,7 @@ static Result describe(Node*, Node* params, Node* data)
 // Command docs (description / usage / input_schema / output_schema) are embedded
 // via ve_embed_files and parsed once; each command's instruction subtree is attached
 // to its registered node at <key>/instruction.
-VE_API void registerNodeCommands(Factory& op_f)
+VE_API void registerDataCommands(Factory& op_f)
 {
     auto R = [&](const char* key, auto callable) { op_f.reg(key, std::move(Var::callable(callable))); };
 
@@ -256,7 +254,7 @@ VE_API void registerNodeCommands(Factory& op_f)
     R("describe",    op::describe);
 }
 
-CmdRef resolveCmd(Node* ctx)
+CmdRef resolveCmd(Data* ctx)
 {
     std::string op = ctx->get("op").toString();
     if (!op.empty()) {
@@ -271,7 +269,7 @@ CmdRef resolveCmd(Node* ctx)
     return {nullptr, {}};
 }
 
-static bool formatReply(Node* ctx, const Result& result)
+static bool formatReply(Data* ctx, const Result& result)
 {
     if (result.isAccepted()) return false;
     ctx->erase("op");
@@ -290,17 +288,17 @@ static bool formatReply(Node* ctx, const Result& result)
 
 bool finalizeReply(Pipeline& pipe)
 {
-    return formatReply(pipe.contextNode(), pipe.result());
+    return formatReply(pipe.contextData(), pipe.result());
 }
 
-Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session, NodeReply reply,
+Result executeDataRequest(Pipeline pipe, const std::shared_ptr<Session>& session, DataReply reply,
                           bool push_async_result)
 {
-    Node* ctx = pipe.contextNode();
+    Data* ctx = pipe.contextData();
     ctx->set("_session", Var::ptr(session.get()));
     const bool background = ctx->get("async").toBool(false);
     std::vector<Command> commands;
-    auto add = [&](Node* item, Node* out) {
+    auto add = [&](Data* item, Data* out) {
         auto ref = resolveCmd(item);
         if (!ref.factory) {
             ctx->erase("batch");
@@ -310,14 +308,14 @@ Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session
             return false;
         }
         Command command = command::create(*ref.factory, ref.key);
-        command.setContextNodes(ctx, item->at("params"), out);
+        command.setContextDatas(ctx, item->at("params"), out);
         if (background && !command.loop()) command.setLoop(loop::current());
         if (!background && command.loop() == loop::current()) command.setLoop(nullptr);
         commands.push_back(std::move(command));
         return true;
     };
-    if (Node* batch = ctx->find("batch")) {
-        Node* out = ctx->at("data");
+    if (Data* batch = ctx->find("batch")) {
+        Data* out = ctx->at("data");
         for (auto* item : batch->children())
             if (!add(item, out->append())) return Result::fail(ctx->get("code").toInt(), ctx->get("message").toString());
     } else if (!add(ctx, ctx->at("data"))) {
@@ -342,12 +340,12 @@ Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session
     for (auto& command : commands) pipe.add(std::move(command));
     // HTTP has a single acknowledgement response. Its response callback must
     // not be retained by the background command after the handler returns.
-    NodeReply result_reply = push_async_result ? reply : NodeReply{};
+    DataReply result_reply = push_async_result ? reply : DataReply{};
     auto token = session->beginAsync();
     pipe.onFinished(nullptr, [session, token, result_reply](Pipeline& pipe) {
-        if (finalizeReply(pipe) && result_reply) result_reply(*pipe.contextNode());
+        if (finalizeReply(pipe) && result_reply) result_reply(*pipe.contextData());
     });
-    Node accepted;
+    Data accepted;
     if (auto id = ctx->find("id")) accepted.at("id")->copy(id);
     accepted.set("code", 0);
     accepted.set("accepted", true);

@@ -1,6 +1,6 @@
-#include "ve/qt/node_signal_bridge.h"
+#include "ve/qt/data_signal_bridge.h"
 
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/object.h"
 #include "ve/qt/var_qt.h"
 
@@ -9,27 +9,27 @@
 
 namespace ve {
 
-struct NodeSignalBridge::Impl : Object
+struct DataSignalBridge::Impl : Object
 {
-    NodeSignalBridge* owner = nullptr;
+    DataSignalBridge* owner = nullptr;
     QPointer<QObject> target;
-    Node* n = nullptr;
+    Data* d = nullptr;
 
-    explicit Impl(NodeSignalBridge* o, QObject* t)
-        : Object("node_signal_bridge"), owner(o), target(t) {}
+    explicit Impl(DataSignalBridge* o, QObject* t)
+        : Object("data_signal_bridge"), owner(o), target(t) {}
 
-    void attach(Node* node)
+    void attach(Data* data)
     {
-        if (n) {
-            n->disconnect(this);
+        if (d) {
+            d->disconnect(this);
         }
-        n = node;
-        if (!n || !target) {
+        d = data;
+        if (!d || !target) {
             return;
         }
 
         if (owner->onChanged) {
-            n->connect<Node::NODE_CHANGED>(this, [this](const Var& nv, const Var& ov) {
+            d->connect<Data::DATA_CHANGED>(this, [this](const Var& nv, const Var& ov) {
                 if (!target || !owner->onChanged) {
                     return;
                 }
@@ -46,7 +46,7 @@ struct NodeSignalBridge::Impl : Object
         }
 
         if (owner->onAdded) {
-            n->connect<Node::NODE_ADDED>(this, [this](const std::string& key, int overlap) {
+            d->connect<Data::DATA_ADDED>(this, [this](const std::string& key, int overlap) {
                 if (!target || !owner->onAdded) {
                     return;
                 }
@@ -62,7 +62,7 @@ struct NodeSignalBridge::Impl : Object
         }
 
         if (owner->onRemoved) {
-            n->connect<Node::NODE_REMOVED>(this, [this](const std::string& key, int overlap) {
+            d->connect<Data::DATA_REMOVED>(this, [this](const std::string& key, int overlap) {
                 if (!target || !owner->onRemoved) {
                     return;
                 }
@@ -80,13 +80,13 @@ struct NodeSignalBridge::Impl : Object
 
     ~Impl()
     {
-        if (n) {
-            n->disconnect(this);
+        if (d) {
+            d->disconnect(this);
         }
     }
 };
 
-NodeSignalBridge::NodeSignalBridge(QObject* target,
+DataSignalBridge::DataSignalBridge(QObject* target,
                                    ChangedFn onChanged_,
                                    ChildFn onAdded_,
                                    ChildFn onRemoved_)
@@ -97,21 +97,21 @@ NodeSignalBridge::NodeSignalBridge(QObject* target,
 {
 }
 
-NodeSignalBridge::~NodeSignalBridge() = default;
+DataSignalBridge::~DataSignalBridge() = default;
 
-void NodeSignalBridge::attach(Node* node)
+void DataSignalBridge::attach(Data* data)
 {
-    impl_->attach(node);
+    impl_->attach(data);
 }
 
-void NodeSignalBridge::detach()
+void DataSignalBridge::detach()
 {
     impl_->attach(nullptr);
 }
 
-Node* NodeSignalBridge::node() const
+Data* DataSignalBridge::data() const
 {
-    return impl_->n;
+    return impl_->d;
 }
 
 } // namespace ve

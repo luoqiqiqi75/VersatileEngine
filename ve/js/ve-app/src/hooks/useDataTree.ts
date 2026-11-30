@@ -1,7 +1,7 @@
 import { useEffect, useCallback } from 'react';
 import { useVeStore } from '../store/ve-store';
 
-export function useNodeTree() {
+export function useDataTree() {
   const init = useVeStore((s) => s.init);
   const connected = useVeStore((s) => s.connected);
   const selectedPath = useVeStore((s) => s.selectedPath);

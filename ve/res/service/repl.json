@@ -121,7 +121,7 @@
           "path":    { "type": "string",  "description": "target node (default: current)" },
           "value":   { "type": "string",  "description": "value to set (auto-parsed)" },
           "null":    { "type": "boolean", "description": "clear value to null" },
-          "trigger": { "type": "boolean", "short": "t", "description": "fire NODE_CHANGED without changing value" }
+          "trigger": { "type": "boolean", "short": "t", "description": "fire DATA_CHANGED without changing value" }
         },
         "required": []
       }

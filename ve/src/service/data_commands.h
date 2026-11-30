@@ -1,11 +1,11 @@
-// node_commands.h — node-protocol command family + envelope helpers
+// data_commands.h — node-protocol command family + envelope helpers
 #pragma once
 
 #include "ve/core/object.h"
 
 namespace ve {
 
-class Node;
+class Data;
 class Factory;
 class Pipeline;
 struct Result;
@@ -22,13 +22,13 @@ struct Session : Object
 {
     using SendFn = std::function<void(std::string)>;
 
-    Node* root = nullptr;
-    Node* current = nullptr;
+    Data* root = nullptr;
+    Data* current = nullptr;
 
     SendFn send;
 
-    explicit Session(Node* r_n, Node* c_n, SendFn s = {})
-        : Object("_session"), root(r_n), current(c_n), send(std::move(s)) {}
+    explicit Session(Data* r_d, Data* c_d, SendFn s = {})
+        : Object("_session"), root(r_d), current(c_d), send(std::move(s)) {}
 
     // Keep the token through the execution chain and its completion callbacks.
     std::shared_ptr<void> beginAsync()
@@ -61,20 +61,20 @@ private:
     std::shared_ptr<AsyncState> _async = std::make_shared<AsyncState>();
 };
 
-VE_API void registerNodeCommands(Factory& f);
+VE_API void registerDataCommands(Factory& f);
 
 struct CmdRef { Factory* factory = nullptr; std::string key; };
-VE_API CmdRef resolveCmd(Node* ctx);
+VE_API CmdRef resolveCmd(Data* ctx);
 
-// Mutate pipe.contextNode() into reply format (erase cmd/params, set code/message).
+// Mutate pipe.contextData() into reply format (erase cmd/params, set code/message).
 // Returns true if reply should be sent; false = accepted.
 VE_API bool finalizeReply(Pipeline& pipe);
 
-using NodeReply = std::function<void(const Node&)>;
+using DataReply = std::function<void(const Data&)>;
 // Executes an already parsed envelope. Foreground requests stay serial on the
 // caller's connection loop; async requests acknowledge and dispatch to VE loops.
-VE_API Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session,
-                                NodeReply reply, bool push_async_result = true);
+VE_API Result executeDataRequest(Pipeline pipe, const std::shared_ptr<Session>& session,
+                                DataReply reply, bool push_async_result = true);
 
 } // namespace service
 } // namespace ve

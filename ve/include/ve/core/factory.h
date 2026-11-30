@@ -8,7 +8,7 @@
 
 #pragma once
 
-#include "node.h"
+#include "data.h"
 #include "loop.h"
 
 #ifndef VE_FACTORY_KEY_SEP
@@ -189,7 +189,7 @@ public:
 #define VE_DECLARE_SHARED_POOL_PRIVATE struct Private; ve::SharedPoolPtr<Private> _p;
 
 // ============================================================================
-// Factory - Node-based named callable registry
+// Factory - Data-based named callable registry
 // ============================================================================
 //
 // Each Factory instance owns a subtree under /ve/factory/{name}/.
@@ -201,7 +201,7 @@ public:
 // Override the global default with -DVE_FACTORY_KEY_SEP="'/'" or pass sep at the
 // call site (e.g. Factory::reg("ros/info", ..., '/')).
 //
-class VE_API Factory : public NodeRef
+class VE_API Factory : public DataRef
 {
 public:
     explicit Factory(const std::string& name);
@@ -212,12 +212,12 @@ public:
 
     // Core registration: attach callable to an existing node, track key for enumeration.
     // Caller controls node placement explicitly.
-    Node* reg(const std::string& key, Node* functor_n, Var callable, Loop* lr = nullptr);
+    Data* reg(const std::string& key, Data* functor_d, Var callable, Loop* lr = nullptr);
 
     // Convenience: ensure node at path-resolved key, then register.
-    Node* reg(const std::string& key, Var callable, Loop* lr = nullptr, char sep = VE_FACTORY_KEY_SEP)
+    Data* reg(const std::string& key, Var callable, Loop* lr = nullptr, char sep = VE_FACTORY_KEY_SEP)
     {
-        return reg(key, node(key, sep), std::move(callable), lr);
+        return reg(key, data(key, sep), std::move(callable), lr);
     }
 
     // Typed call: Var::invoke owns argument packing, then unpack result.
@@ -232,14 +232,14 @@ public:
     template<typename RetT = Var, typename... Params>
     RetT exec(const std::string& key, Params&&... params) const
     {
-        const auto* f_n = node(key, VE_FACTORY_KEY_SEP);
-        return exec<RetT>(f_n ? f_n->get() : Var(), std::forward<Params>(params)...);
+        const auto* f_d = data(key, VE_FACTORY_KEY_SEP);
+        return exec<RetT>(f_d ? f_d->get() : Var(), std::forward<Params>(params)...);
     }
 
     bool has(const std::string& key, char sep = VE_FACTORY_KEY_SEP) const
     {
-        const auto* f_n = node(key, sep);
-        return f_n ? f_n->get().isCallable() : false;
+        const auto* f_d = data(key, sep);
+        return f_d ? f_d->get().isCallable() : false;
     }
 
 private:
@@ -256,7 +256,7 @@ private:
 
 namespace factory {
 
-VE_API Node* root(); // factory root node accessor (for advanced use, e.g. custom registration patterns)
+VE_API Data* root(); // factory root node accessor (for advanced use, e.g. custom registration patterns)
 
 VE_API Factory& at(const std::string& name);
 

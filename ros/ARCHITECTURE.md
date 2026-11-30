@@ -78,7 +78,7 @@ have been removed from the public surface.
 Command docs (`description`, `category`, `usage`, `input_schema`, `output_schema`)
 live in `res/service/ros.json`, mirroring VE core's `ve/res/service/*.json`. The
 file is embedded into `libveros` via `ve_embed_files()` and loaded at module
-`init()` with `JsonS::toNode(command::factory().node(), res::read("ve/service/ros.json"))`.
+`init()` with `JsonS::toData(command::factory().data(), res::read("ve/service/ros.json"))`.
 
 `registerCommands()` only binds callables — it carries no inline doc strings.
 Each command's `instruction` subtree merges onto the same factory node that the

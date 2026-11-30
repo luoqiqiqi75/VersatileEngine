@@ -29,10 +29,10 @@ static Command fileCommand(const std::string& name, service::Session* session,
                            const std::string& format = {})
 {
     Command cmd = command::create(name);
-    if (session) cmd.contextNode()->set("_session", Var::ptr(session));
-    if (!file.empty()) cmd.inputNode()->set("file", file);
-    if (!path.empty()) cmd.inputNode()->set("path", path);
-    if (!format.empty()) cmd.inputNode()->set("format", format);
+    if (session) cmd.contextData()->set("_session", Var::ptr(session));
+    if (!file.empty()) cmd.inputData()->set("file", file);
+    if (!path.empty()) cmd.inputData()->set("path", path);
+    if (!format.empty()) cmd.inputData()->set("format", format);
     cmd.run();
     return cmd;
 }
@@ -42,8 +42,8 @@ static Command fileCommand(const std::string& name, service::Session* session,
 VE_TEST(save_load_terminal_defaults_to_current_node)
 {
     TempFile file(".json");
-    Node root;
-    Node* current = root.at("config");
+    Data root;
+    Data* current = root.at("config");
     current->set("port", 8080);
     root.set("outside", "keep");
     service::TerminalSession::Options options;
@@ -76,23 +76,23 @@ VE_TEST(save_load_format_from_extension)
 {
     for (const auto& ext : {".json", ".xml", ".bin", ".md", ".JSON", ""}) {
         TempFile file(ext);
-        Node root;
+        Data root;
         root.set("port", 8080);
         service::Session session(&root, &root);
 
         Command save = fileCommand("save", &session, file.path.generic_string());
         VE_ASSERT(save.result().isSuccess());
         const std::string expected = std::string(ext).empty() ? "json" : std::string(ext) == ".JSON" ? "json" : std::string(ext).substr(1);
-        VE_ASSERT_EQ(save.outputNode()->get("format").toString(), expected);
-        VE_ASSERT_EQ(save.outputNode()->get("size").toInt64(), static_cast<int64_t>(std::filesystem::file_size(file.path)));
+        VE_ASSERT_EQ(save.outputData()->get("format").toString(), expected);
+        VE_ASSERT_EQ(save.outputData()->get("size").toInt64(), static_cast<int64_t>(std::filesystem::file_size(file.path)));
 
         root.set("port", 0);
         Command load = fileCommand("load", &session, file.path.generic_string());
         VE_ASSERT(load.result().isSuccess());
         if (expected != "md") VE_ASSERT_EQ(root.get("port").toInt(), 8080);
-        VE_ASSERT_EQ(load.outputNode()->get("path").toString(), std::string{});
-        VE_ASSERT_EQ(load.outputNode()->get("format").toString(), expected);
-        VE_ASSERT_EQ(load.outputNode()->get("file").toString(), file.path.generic_string());
+        VE_ASSERT_EQ(load.outputData()->get("path").toString(), std::string{});
+        VE_ASSERT_EQ(load.outputData()->get("format").toString(), expected);
+        VE_ASSERT_EQ(load.outputData()->get("file").toString(), file.path.generic_string());
     }
 }
 
@@ -100,16 +100,16 @@ VE_TEST(save_load_default_file_uses_node_name_and_json)
 {
     TempFile file(".json", std::filesystem::current_path());
     const std::string name = file.path.stem().string();
-    Node root;
-    Node* current = root.at(name);
+    Data root;
+    Data* current = root.at(name);
     current->set("port", 8080);
     service::TerminalSession session(&root);
     session.current = current;
 
     Command saved = fileCommand("save", &session);
     VE_ASSERT(saved.result().isSuccess());
-    VE_ASSERT_EQ(saved.outputNode()->get("file").toString(), file.path.filename().string());
-    VE_ASSERT_EQ(saved.outputNode()->get("format").toString(), std::string("json"));
+    VE_ASSERT_EQ(saved.outputData()->get("file").toString(), file.path.filename().string());
+    VE_ASSERT_EQ(saved.outputData()->get("format").toString(), std::string("json"));
     current->set("port", 0);
     VE_ASSERT(session.execute("load").find("ok") != std::string::npos);
     VE_ASSERT_EQ(current->get("port").toInt(), 8080);
@@ -122,7 +122,7 @@ VE_TEST(save_load_default_file_uses_node_name_and_json)
 VE_TEST(save_load_explicit_format_overrides_extension_and_default)
 {
     TempFile file(".xml");
-    Node root;
+    Data root;
     root.set("port", 8080);
     service::TerminalSession session(&root);
     const auto saved = session.execute("save " + file.quoted() + " / json");
@@ -133,13 +133,13 @@ VE_TEST(save_load_explicit_format_overrides_extension_and_default)
     VE_ASSERT_EQ(root.get("port").toInt(), 8080);
 
     TempFile defaultFile(".bin", std::filesystem::current_path());
-    Node* current = root.at(defaultFile.path.stem().string());
+    Data* current = root.at(defaultFile.path.stem().string());
     current->set("port", 9090);
     session.current = current;
     Command binSave = fileCommand("save", &session, {}, {}, "bin");
     VE_ASSERT(binSave.result().isSuccess());
-    VE_ASSERT_EQ(binSave.outputNode()->get("file").toString(), defaultFile.path.filename().string());
-    VE_ASSERT_EQ(binSave.outputNode()->get("format").toString(), std::string("bin"));
+    VE_ASSERT_EQ(binSave.outputData()->get("file").toString(), defaultFile.path.filename().string());
+    VE_ASSERT_EQ(binSave.outputData()->get("format").toString(), std::string("bin"));
     current->set("port", 0);
     VE_ASSERT(fileCommand("load", &session, {}, {}, "bin").result().isSuccess());
     VE_ASSERT_EQ(current->get("port").toInt(), 9090);
@@ -150,18 +150,18 @@ VE_TEST(save_load_creates_parent_directories_and_target_nodes)
     TempFile location(".with.dot");
     const auto nested = location.path / "nested";
     TempFile file("", nested);
-    Node root;
+    Data root;
     root.set("port", 8080);
     service::Session session(&root, &root);
 
     const Command saved = fileCommand("save", &session, file.path.generic_string());
     VE_ASSERT(saved.result().isSuccess());
     VE_ASSERT(std::filesystem::is_regular_file(file.path));
-    VE_ASSERT_EQ(saved.outputNode()->get("format").toString(), std::string("json"));
+    VE_ASSERT_EQ(saved.outputData()->get("format").toString(), std::string("json"));
     const Command loaded = fileCommand("load", &session, file.path.generic_string(), "created/target");
     VE_ASSERT(loaded.result().isSuccess());
     VE_ASSERT_EQ(root.get("created/target/port").toInt(), 8080);
-    VE_ASSERT_EQ(loaded.outputNode()->get("format").toString(), std::string("json"));
+    VE_ASSERT_EQ(loaded.outputData()->get("format").toString(), std::string("json"));
 
     std::error_code ec;
     std::filesystem::remove(file.path, ec);
@@ -171,7 +171,7 @@ VE_TEST(save_load_creates_parent_directories_and_target_nodes)
 VE_TEST(save_load_accepts_long_flags_and_mixed_positionals)
 {
     TempFile file(".xml");
-    Node root;
+    Data root;
     root.set("source/port", 8080);
     service::TerminalSession::Options options;
     options.prompt_color = false;
@@ -205,21 +205,21 @@ VE_TEST(save_load_without_session_requires_explicit_node_path)
 
     TempFile file(".json");
     const std::string path = file.path.stem().string();
-    Node* target = node::root()->at(path);
+    Data* target = data::root()->at(path);
     target->set("port", 8080);
     Command saved = fileCommand("save", nullptr, file.path.generic_string(), "/" + path);
     VE_ASSERT(saved.result().isSuccess());
-    VE_ASSERT_EQ(saved.outputNode()->get("format").toString(), std::string("json"));
+    VE_ASSERT_EQ(saved.outputData()->get("format").toString(), std::string("json"));
     target->set("port", 0);
     VE_ASSERT(fileCommand("load", nullptr, file.path.generic_string(), path).result().isSuccess());
     VE_ASSERT_EQ(target->get("port").toInt(), 8080);
-    node::root()->remove(target);
+    data::root()->remove(target);
 }
 
 VE_TEST(save_load_rejects_unknown_formats_and_missing_files)
 {
     TempFile file(".unsupported");
-    Node root;
+    Data root;
     service::Session session(&root, &root);
     Command saved = fileCommand("save", &session, file.path.generic_string());
     VE_ASSERT(saved.result().isError());
@@ -242,7 +242,7 @@ VE_TEST(save_load_expands_home_directory_in_file_paths)
     TempFile file(".json", home);
     const std::string input = "~/" + file.path.filename().generic_string();
 
-    Node root;
+    Data root;
     root.set("port", 8080);
     service::TerminalSession session(&root);
     VE_ASSERT(session.execute("save --file " + input).find("ok") != std::string::npos);

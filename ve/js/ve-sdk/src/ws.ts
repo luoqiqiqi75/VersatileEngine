@@ -6,7 +6,7 @@ import type {
   CommandRunResponse,
   ExportResponse,
   GetResponse,
-  NodeChangedEvent,
+  DataChangedEvent,
   PathResponse,
   VarValue,
   VeErrorReply,
@@ -271,8 +271,8 @@ export class VeWsClient {
 
   private handleMessage(msg: WsMessage): void {
     if ('event' in msg) {
-      if (msg.event === 'node.changed') {
-        const evt = msg as NodeChangedEvent;
+      if (msg.event === 'data.changed') {
+        const evt = msg as DataChangedEvent;
         const handlers = this.subscriptions.get(evt.path);
         if (handlers) {
           for (const handler of handlers) {

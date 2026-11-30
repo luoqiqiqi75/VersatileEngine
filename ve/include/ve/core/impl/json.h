@@ -1,10 +1,10 @@
 // ----------------------------------------------------------------------------
-// ve/core/impl/json.h — JSON serialization for Var and Node
+// ve/core/impl/json.h — JSON serialization for Var and Data
 // ----------------------------------------------------------------------------
 // Internal API. Used by service layer (terminal, http, ws).
 // Parse side uses simdjson on-demand; stringify is pure C++.
 //
-// Node export (exportTree): leaf nodes use Var JSON; non-leaf shape is decided by the first child:
+// Data export (exportTree): leaf nodes use Var JSON; non-leaf shape is decided by the first child:
 //   - no children: serialize node value (or null if Var is NONE / isNull()).
 //   - first child has a non-empty name: JSON object (named keys, optional "_value", "" for anonymous children).
 //     Repeated named siblings are not representable in JSON and only the first one is exported.
@@ -17,7 +17,7 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 namespace impl::json {
 
@@ -25,8 +25,8 @@ namespace impl::json {
 VE_API std::string stringify(const Var& v);
 VE_API Var         parse(const std::string& json);
 
-// Node tree <-> JSON string
-// importTree(copy_flags) performs merge-style import through Node::copy().
+// Data tree <-> JSON string
+// importTree(copy_flags) performs merge-style import through Data::copy().
 struct ExportOpts
 {
     int         indent      = 2;     // spaces per level; 0 = no indent
@@ -38,9 +38,9 @@ struct ExportOpts
     double      zero_epsilon = 0.0;  // finite >0: abs(double) <= epsilon exports as 0, before rounding
 };
 
-VE_API std::string exportTree(const Node* node, const ExportOpts& opts = {});
-VE_API bool        importTree(Node* node, const std::string& json);
-VE_API bool        importTree(Node* node, const std::string& json, int copy_flags);
+VE_API std::string exportTree(const Data* d, const ExportOpts& opts = {});
+VE_API bool        importTree(Data* d, const std::string& json);
+VE_API bool        importTree(Data* d, const std::string& json, int copy_flags);
 
 } // namespace json
 } // namespace ve

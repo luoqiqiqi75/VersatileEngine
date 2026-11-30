@@ -9,7 +9,7 @@
 #include "ve/core/res.h"
 #include "ve/entry.h"
 
-#include "src/service/node_commands.h"
+#include "src/service/data_commands.h"
 #include "src/service/cmd_commands.h"
 #include "src/service/terminal_session.h"
 
@@ -31,7 +31,7 @@ ServerRuntime& serverRuntime()
 }
 } // namespace service
 
-template<typename T> void openServer(std::shared_ptr<T>& server, Node* n, int default_port,
+template<typename T> void openServer(std::shared_ptr<T>& server, Data* n, int default_port,
                                      const std::string& name)
 {
     int port = n->get("config/port").toInt(default_port);
@@ -76,19 +76,19 @@ ServerModule::ServerModule()
 
     { // register op commands
         auto& f = factory::at("service/op");
-        schema::JsonS::toNode(f.node(), std::string(res::read("ve/service/op.json")));
-        service::registerNodeCommands(f);
+        schema::JsonS::toData(f.data(), std::string(res::read("ve/service/op.json")));
+        service::registerDataCommands(f);
     }
 
     { // register repl commands
         auto& f = factory::at("service/repl");
-        schema::JsonS::toNode(f.node(), std::string(res::read("ve/service/repl.json")));
+        schema::JsonS::toData(f.data(), std::string(res::read("ve/service/repl.json")));
         service::registerReplCommands(f);
     }
 
     { // register cmd commands (save/load)
         auto& f = factory::at("cmd");
-        schema::JsonS::toNode(f.node(), std::string(res::read("ve/service/cmd.json")));
+        schema::JsonS::toData(f.data(), std::string(res::read("ve/service/cmd.json")));
         service::registerCmdCommands(f);
     }
 }
@@ -101,7 +101,7 @@ ServerModule::~ServerModule()
 }
 
 template<> void openServer(std::shared_ptr<ve::service::StaticServer>& server,
-                           Node* n, int default_port, const std::string& name)
+                           Data* n, int default_port, const std::string& name)
 {
     int port = n->get("config/port").toInt(default_port);
     int maxRetry = n->get("config/max_retry").toInt(-1);
@@ -139,38 +139,38 @@ template<> void openServer(std::shared_ptr<ve::service::StaticServer>& server,
 }
 
 void ServerModule::init() {
-    _data_root = node()->get("file_io/data_root").toString("./data");
+    _data_root = data()->get("file_io/data_root").toString("./data");
 }
 
 void ServerModule::prepare() {
     // Resolve cross-module config: if a terminal client is enabled, force the
     // matching server-side REPL off (mutually exclusive, client wins).
-    const bool terminal_client_stdio = n("ve/client/terminal/stdio/enabled")->getBool(false);
-    const bool terminal_client_tcp = n("ve/client/terminal/tcp/enabled")->getBool(false);
+    const bool terminal_client_stdio = d("ve/client/terminal/stdio/enabled")->getBool(false);
+    const bool terminal_client_tcp = d("ve/client/terminal/tcp/enabled")->getBool(false);
     if (terminal_client_stdio || terminal_client_tcp) {
-        n("ve/server/terminal/repl/enable")->set(false);
+        d("ve/server/terminal/repl/enable")->set(false);
     }
 }
 
 void ServerModule::bindStaticProxyTargets()
 {
     if (!_static_s) return;
-    Node* mounts_node = node()->find("static/config/mounts");
-    if (!mounts_node) return;
+    Data* mounts_d = data()->find("static/config/mounts");
+    if (!mounts_d) return;
 
-    for (Node* mount : mounts_node->children()) {
+    for (Data* mount : mounts_d->children()) {
         std::string prefix = mount->get("prefix").toString("/");
-        Node* proxy_node = mount->find("proxy");
-        if (!proxy_node) continue;
+        Data* proxy_d = mount->find("proxy");
+        if (!proxy_d) continue;
 
-        for (Node* rule : proxy_node->children()) {
+        for (Data* rule : proxy_d->children()) {
             std::string pfx = rule->get("prefix").toString();
             if (pfx.empty()) continue;
 
-            Node* targetNode = rule->find("target");
-            if (!targetNode) continue;
+            Data* target_d = rule->find("target");
+            if (!target_d) continue;
 
-            targetNode->onChanged(this, [this, prefix, pfx](const Var& newVal, const Var&) {
+            target_d->onChanged(this, [this, prefix, pfx](const Var& newVal, const Var&) {
                 if (_static_s) {
                     _static_s->updateMountProxy(prefix, pfx, newVal.toString());
                 }
@@ -180,32 +180,32 @@ void ServerModule::bindStaticProxyTargets()
 }
 
 void ServerModule::ready() {
-    auto setTerminalDefaults = [](Node* config, bool human) {
+    auto setTerminalDefaults = [](Data* config, bool human) {
         for (const char* key : {"banner", "title", "prompt_color"})
             if (!config->find(key)) config->set(key, human);
     };
     // Human REPL: banner, title, color (if enabled, can be disabled for token saving)
-    if (node()->get("terminal/repl/enable").toBool(true)) {
-        auto repl_config_n = node()->at("terminal/repl/config");
+    if (data()->get("terminal/repl/enable").toBool(true)) {
+        auto repl_config_n = data()->at("terminal/repl/config");
         setTerminalDefaults(repl_config_n, true);
-        openServer(_terminal_repl_s, node()->at("terminal/repl"), 10000, "TerminalReplServer");
+        openServer(_terminal_repl_s, data()->at("terminal/repl"), 10000, "TerminalReplServer");
     }
 
     // AI REPL: no banner, no title, no color (save tokens), but keep cd/current (AI can handle state)
-    if (node()->get("terminal/ai/enable").toBool(true)) {
-        auto ai_config_n = node()->at("terminal/ai/config");
+    if (data()->get("terminal/ai/enable").toBool(true)) {
+        auto ai_config_n = data()->at("terminal/ai/config");
         setTerminalDefaults(ai_config_n, false);
-        openServer(_terminal_ai_s, node()->at("terminal/ai"), 10100, "TerminalAiServer");
+        openServer(_terminal_ai_s, data()->at("terminal/ai"), 10100, "TerminalAiServer");
     }
 
-    if (node()->get("bin/tcp/enable").toBool(true)) openServer(_bin_tcp_s, node()->at("bin/tcp"), 11000, "BinTcpServer");
-    if (node()->get("node/http/enable").toBool(true)) openServer(_node_http_s, node()->at("node/http"), 12000, "NodeHttpServer");
-    if (node()->get("node/ws/enable").toBool(true)) openServer(_node_ws_s, node()->at("node/ws"), 12100, "NodeWsServer");
-    if (node()->get("node/tcp/enable").toBool(true)) openServer(_node_tcp_s, node()->at("node/tcp"), 12200, "NodeTcpServer");
-    if (node()->get("node/udp/enable").toBool(true)) openServer(_node_udp_s, node()->at("node/udp"), 12300, "NodeUdpServer");
+    if (data()->get("bin/tcp/enable").toBool(true)) openServer(_bin_tcp_s, data()->at("bin/tcp"), 11000, "BinTcpServer");
+    if (data()->get("data/http/enable").toBool(true)) openServer(_data_http_s, data()->at("data/http"), 12000, "DataHttpServer");
+    if (data()->get("data/ws/enable").toBool(true)) openServer(_data_ws_s, data()->at("data/ws"), 12100, "DataWsServer");
+    if (data()->get("data/tcp/enable").toBool(true)) openServer(_data_tcp_s, data()->at("data/tcp"), 12200, "DataTcpServer");
+    if (data()->get("data/udp/enable").toBool(true)) openServer(_data_udp_s, data()->at("data/udp"), 12300, "DataUdpServer");
 
-    if (node()->get("static/enable").toBool(false)) {
-        openServer(_static_s, node()->at("static"), 12400, "StaticServer");
+    if (data()->get("static/enable").toBool(false)) {
+        openServer(_static_s, data()->at("static"), 12400, "StaticServer");
         bindStaticProxyTargets();
     }
 }
@@ -215,18 +215,18 @@ void ServerModule::deinit() {
     // retains every wrapper while requesting stop and joining the shared pool.
     _runtime.shutdown();
 
-    auto close_one = [](auto& s, Node* n) {
+    auto close_one = [](auto& s, Data* n) {
         s.reset();
         n->set("runtime/listening", false);
     };
-    close_one(_node_http_s,     node()->at("node/http"));
-    close_one(_node_ws_s,       node()->at("node/ws"));
-    close_one(_node_tcp_s,      node()->at("node/tcp"));
-    close_one(_node_udp_s,      node()->at("node/udp"));
-    close_one(_bin_tcp_s,       node()->at("bin/tcp"));
-    close_one(_terminal_repl_s, node()->at("terminal/repl"));
-    close_one(_terminal_ai_s,   node()->at("terminal/ai"));
-    close_one(_static_s,        node()->at("static"));
+    close_one(_data_http_s,     data()->at("data/http"));
+    close_one(_data_ws_s,       data()->at("data/ws"));
+    close_one(_data_tcp_s,      data()->at("data/tcp"));
+    close_one(_data_udp_s,      data()->at("data/udp"));
+    close_one(_bin_tcp_s,       data()->at("bin/tcp"));
+    close_one(_terminal_repl_s, data()->at("terminal/repl"));
+    close_one(_terminal_ai_s,   data()->at("terminal/ai"));
+    close_one(_static_s,        data()->at("static"));
 }
 
 }

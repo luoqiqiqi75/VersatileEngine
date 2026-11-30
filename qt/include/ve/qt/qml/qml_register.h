@@ -1,4 +1,4 @@
-// qml_register.h — register QuickNode / QuickRootNode for QML (VEQuickNode module)
+// qml_register.h — register QuickData / QuickRootData for QML (VEQuickNode module)
 #pragma once
 
 #include "ve_qml_global.h"

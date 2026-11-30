@@ -1,6 +1,6 @@
 #include "ve/core/log.h"
 #include "ve/core/module.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/entry.h"
 #include "ve/qt/qml/qml_register.h"
 
@@ -28,14 +28,14 @@ protected:
 
     void ready() override
     {
-        Node* cfg = node()->find("config");
+        Data* cfg = data()->find("config");
         if (!cfg) {
             veLogW << "[ve.qt.launch] no config, skip QML";
             return;
         }
 
         std::string launch_type = "qml";
-        if (Node* tn = cfg->find("type")) {
+        if (Data* tn = cfg->find("type")) {
             launch_type = tn->getString("qml");
         }
 
@@ -51,10 +51,10 @@ protected:
     }
 
 private:
-    void launchQml(Node* cfg)
+    void launchQml(Data* cfg)
     {
         std::string main_qml = "qrc:/qml/Main.qml";
-        if (Node* mn = cfg->find("main_qml")) {
+        if (Data* mn = cfg->find("main_qml")) {
             main_qml = mn->getString(main_qml);
         }
 

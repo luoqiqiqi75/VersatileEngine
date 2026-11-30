@@ -30,7 +30,7 @@ from ve_client import VeClient
 
 client = VeClient()  # tcp://localhost:12200
 
-value = client.get("ve/server/node/http/runtime/port")
+value = client.get("ve/server/data/http/runtime/port")
 client.set("test/value", 42)
 children = client.list("ve/server")
 tree = client.tree("ve/server")
@@ -130,7 +130,7 @@ def on_change(path, value):
     print(path, value)
 
 client = VeClient("tcp://localhost:12200")
-unsub = client.subscribe("ve/server/node/http/runtime/port", on_change)
+unsub = client.subscribe("ve/server/data/http/runtime/port", on_change)
 unsub()
 ```
 

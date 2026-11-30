@@ -31,7 +31,7 @@ async def get_node(path: str) -> Any:
     """Get node value at path."""
     value = await ve_client.get(path)
     if value is None:
-        raise HTTPException(status_code=404, detail="Node not found")
+        raise HTTPException(status_code=404, detail="Data not found")
     return {"path": path, "value": value}
 
 

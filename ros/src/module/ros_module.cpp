@@ -36,7 +36,7 @@ bool looksLikePayloadFormat(const std::string& text)
 
 std::string inferTopicType(const std::string& topic)
 {
-    Node temp("temp");
+    Data temp("temp");
     if (!ros::topicInfo(topic, &temp)) return "";
     auto* types = temp.find("types");
     if (!types) return "";
@@ -44,7 +44,7 @@ std::string inferTopicType(const std::string& topic)
     return list.empty() ? "" : list.front();
 }
 
-ros::QosProfile parseQos(Node* in)
+ros::QosProfile parseQos(Data* in)
 {
     ros::QosProfile qos;
     const auto reliability = in->get("qos_reliability").toString();
@@ -75,10 +75,10 @@ class RosModule : public Module
 public:
     RosModule()
     {
-        node()->set("config/domain_id", Var(0));
-        node()->set("config/service_prefix", Var("ve"));
-        node()->set("config/backend", Var(""));
-        node()->set("config/note", Var(
+        data()->set("config/domain_id", Var(0));
+        data()->set("config/service_prefix", Var("ve"));
+        data()->set("config/backend", Var(""));
+        data()->set("config/note", Var(
             "ve.ros exposes official ROS integration surfaces. "
             "Project-specific adapters should live outside ve/ros core."));
 
@@ -97,13 +97,13 @@ protected:
     {
         // Bring up the ROS backend in prepare() so downstream modules can
         // sub/pub from their ready() (parents prepare first).
-        const std::string requested_backend = node()->get("config/backend").toString();
+        const std::string requested_backend = data()->get("config/backend").toString();
 
         std::string error;
-        if (!ros::activateBackend(requested_backend, n("ve/ros"), error)) {
+        if (!ros::activateBackend(requested_backend, d("ve/ros"), error)) {
             active_backend_.clear();
             syncRuntimeState("error");
-            n("ve/ros")->set("last_error", Var(error));
+            d("ve/ros")->set("last_error", Var(error));
             veLogW << "[ve.ros] backend failed: " << error;
             return;
         }
@@ -127,7 +127,7 @@ private:
             veLogW << "[ve.ros] embedded ros.json not found";
             return;
         }
-        schema::JsonS::toNode(command::factory().node(), std::string(doc));
+        schema::JsonS::toData(command::factory().data(), std::string(doc));
     }
 
     void registerCommands()
@@ -136,17 +136,17 @@ private:
             return;
         commands_registered_ = true;
 
-        command::reg("ros.info", [this](Node*, Node* out) -> Result {
+        command::reg("ros.info", [this](Data*, Data* out) -> Result {
             buildInfo(out);
             return Result::ok();
         });
 
-        command::reg("ros.backend.list", [](Node*, Node* out) -> Result {
+        command::reg("ros.backend.list", [](Data*, Data* out) -> Result {
             ros::backendInfoList(out);
             return Result::ok();
         });
 
-        command::reg("ros.backend.info", [](Node* in, Node* out) -> Result {
+        command::reg("ros.backend.info", [](Data* in, Data* out) -> Result {
             std::string key_name = in->get("key").toString();
             if (key_name.empty()) {
                 if (auto current = ros::defaultBackend())
@@ -161,20 +161,20 @@ private:
             return Result::ok();
         });
 
-        command::reg("ros.parser.list", [](Node*, Node* out) -> Result {
+        command::reg("ros.parser.list", [](Data*, Data* out) -> Result {
             ros::parserInfoList(out);
             return Result::ok();
         });
 
-        command::reg("ros.env", [](Node*, Node* out) -> Result {
+        command::reg("ros.env", [](Data*, Data* out) -> Result {
             ros::envInfo(out);
             return Result::ok();
         });
 
-        command::reg("ros.node.list", [](Node* in, Node* out) -> Result {
+        command::reg("ros.node.list", [](Data* in, Data* out) -> Result {
             auto result = ros::listNodes(in->get("filter").toString());
-            auto* mirror = n("ve/ros/nodes");
-            schema::VarS::toNode(mirror, Var(result), Node::COPY_STRICT);
+            auto* mirror = d("ve/ros/nodes");
+            schema::VarS::toData(mirror, Var(result), Data::COPY_STRICT);
             Var::ListV names;
             for (const auto& item : result) {
                 if (item.isDict())
@@ -182,14 +182,14 @@ private:
                 else
                     names.push_back(item);
             }
-            schema::VarS::toNode(out, Var(std::move(names)));
+            schema::VarS::toData(out, Var(std::move(names)));
             return Result::ok();
         });
 
-        command::reg("ros.topic.list", [](Node* in, Node* out) -> Result {
+        command::reg("ros.topic.list", [](Data* in, Data* out) -> Result {
             auto result = ros::listTopics(in->get("filter").toString());
-            auto* mirror = n("ve/ros/topics");
-            schema::VarS::toNode(mirror, Var(result), Node::COPY_STRICT);
+            auto* mirror = d("ve/ros/topics");
+            schema::VarS::toData(mirror, Var(result), Data::COPY_STRICT);
             Var::ListV names;
             for (const auto& item : result) {
                 if (item.isDict())
@@ -197,17 +197,17 @@ private:
                 else
                     names.push_back(item);
             }
-            schema::VarS::toNode(out, Var(std::move(names)));
+            schema::VarS::toData(out, Var(std::move(names)));
             return Result::ok();
         });
 
-        command::reg("ros.topic.info", [](Node* in, Node* out) -> Result {
+        command::reg("ros.topic.info", [](Data* in, Data* out) -> Result {
             auto name = in->get("name").toString();
             if (name.empty()) return Result::fail("topic name required");
             return ros::topicInfo(name, out);
         });
 
-        command::reg("ros.topic.subscribe", [](Node* in, Node* out) -> Result {
+        command::reg("ros.topic.subscribe", [](Data* in, Data* out) -> Result {
             ros::TopicSubscriptionConfig config;
             config.name = in->get("name").toString();
             config.topic = in->get("topic").toString();
@@ -219,20 +219,20 @@ private:
                 return Result::fail("name/topic required");
             auto r = ros::subscribeTopic(config, out);
             if (!r) return r;
-            n("ve/ros/subscriptions/" + config.name)->copy(out);
+            d("ve/ros/subscriptions/" + config.name)->copy(out);
             return Result::ok();
         });
 
-        command::reg("ros.topic.unsubscribe", [](Node* in, Node* out) -> Result {
+        command::reg("ros.topic.unsubscribe", [](Data* in, Data* out) -> Result {
             auto name = in->get("name").toString();
             if (name.empty()) return Result::fail("name required");
             auto r = ros::unsubscribeTopic(name, out);
             if (!r) return r;
-            n("ve/ros")->erase("subscriptions/" + name);
+            d("ve/ros")->erase("subscriptions/" + name);
             return Result::ok();
         });
 
-        command::reg("ros.topic.publish", [](Node* in, Node* out) -> Result {
+        command::reg("ros.topic.publish", [](Data* in, Data* out) -> Result {
             ros::TopicPublishRequest request;
             request.topic = in->get("topic").toString();
             request.type = in->get("type").toString();
@@ -243,11 +243,11 @@ private:
                 return Result::fail("topic/payload required");
             auto r = ros::publishTopic(request, out);
             if (!r) return r;
-            n("ve/ros/publications/last")->copy(out);
+            d("ve/ros/publications/last")->copy(out);
             return Result::ok();
         });
 
-        command::reg("ros.topic.once", [](Node* in, Node* out) -> Result {
+        command::reg("ros.topic.once", [](Data* in, Data* out) -> Result {
             ros::TopicOnceRequest request;
             request.topic = in->get("topic").toString();
             request.target_node = in->get("target_node").toString();
@@ -281,14 +281,14 @@ private:
 
             auto r = ros::onceTopic(request, out);
             if (!r) return r;
-            n("ve/ros/once/last")->copy(out);
+            d("ve/ros/once/last")->copy(out);
             return Result::ok();
         });
 
-        command::reg("ros.service.list", [](Node* in, Node* out) -> Result {
+        command::reg("ros.service.list", [](Data* in, Data* out) -> Result {
             auto result = ros::listServices(in->get("filter").toString());
-            auto* mirror = n("ve/ros/services");
-            schema::VarS::toNode(mirror, Var(result), Node::COPY_STRICT);
+            auto* mirror = d("ve/ros/services");
+            schema::VarS::toData(mirror, Var(result), Data::COPY_STRICT);
             Var::ListV names;
             for (const auto& item : result) {
                 if (item.isDict())
@@ -296,17 +296,17 @@ private:
                 else
                     names.push_back(item);
             }
-            schema::VarS::toNode(out, Var(std::move(names)));
+            schema::VarS::toData(out, Var(std::move(names)));
             return Result::ok();
         });
 
-        command::reg("ros.service.info", [](Node* in, Node* out) -> Result {
+        command::reg("ros.service.info", [](Data* in, Data* out) -> Result {
             auto name = in->get("name").toString();
             if (name.empty()) return Result::fail("service name required");
             return ros::serviceInfo(name, out);
         });
 
-        command::reg("ros.service.call", [](Node* in, Node* out) -> Result {
+        command::reg("ros.service.call", [](Data* in, Data* out) -> Result {
             ros::ServiceCallRequest request;
             request.service = in->get("service").toString();
             request.type = in->get("type").toString();
@@ -318,17 +318,17 @@ private:
                 return Result::fail("service/type/request required");
             auto r = ros::callService(request, out);
             if (!r) return r;
-            n("ve/ros/service_calls/last")->copy(out);
+            d("ve/ros/service_calls/last")->copy(out);
             return Result::ok();
         });
 
-        command::reg("ros.param.list", [](Node* in, Node* out) -> Result {
+        command::reg("ros.param.list", [](Data* in, Data* out) -> Result {
             auto node_filter = in->get("node").toString();
-            Node temp("temp");
+            Data temp("temp");
             auto r = ros::listParams(node_filter, &temp);
             if (!r) return r;
 
-            auto* params_root = n("ve/ros/params");
+            auto* params_root = d("ve/ros/params");
 
             if (node_filter.empty()) {
                 auto* nodes = temp.find("nodes");
@@ -339,28 +339,28 @@ private:
                         params_root->at(stripLeadingSlashes(s));
                         out_list.push_back(Var(std::move(s)));
                     }
-                    schema::VarS::toNode(out, Var(std::move(out_list)));
+                    schema::VarS::toData(out, Var(std::move(out_list)));
                 }
                 return Result::ok();
             }
 
             auto nn = temp.get("node").toString();
             auto key = stripLeadingSlashes(nn);
-            auto* node_n = params_root->at(key);
+            auto* node_d = params_root->at(key);
 
             if (auto* values = temp.find("values"))
-                node_n->copy(values);
+                node_d->copy(values);
 
             Var::ListV names;
             if (auto* params = temp.find("params")) {
                 for (const auto& pname : params->toStrings())
                     names.push_back(Var(nn + "/" + pname));
             }
-            schema::VarS::toNode(out, Var(std::move(names)));
+            schema::VarS::toData(out, Var(std::move(names)));
             return Result::ok();
         });
 
-        command::reg("ros.param.get", [](Node* in, Node* out) -> Result {
+        command::reg("ros.param.get", [](Data* in, Data* out) -> Result {
             auto node_name = in->get("node").toString();
             auto param_name = in->get("name").toString();
             if (node_name.empty() || param_name.empty())
@@ -369,11 +369,11 @@ private:
             if (!r) return r;
             auto nn = out->get("node").toString();
             if (nn.empty()) nn = node_name;
-            n("ve/ros/params/" + stripLeadingSlashes(nn) + "/" + param_name)->set(out->get("value"));
+            d("ve/ros/params/" + stripLeadingSlashes(nn) + "/" + param_name)->set(out->get("value"));
             return Result::ok();
         });
 
-        command::reg("ros.param.set", [](Node* in, Node* out) -> Result {
+        command::reg("ros.param.set", [](Data* in, Data* out) -> Result {
             auto node_name = in->get("node").toString();
             auto param_name = in->get("name").toString();
             Var value = in->get("value");
@@ -385,44 +385,44 @@ private:
             if (!r) return r;
             auto nn = out->get("node").toString();
             if (nn.empty()) nn = node_name;
-            n("ve/ros/params/" + stripLeadingSlashes(nn) + "/" + param_name)->set(value);
+            d("ve/ros/params/" + stripLeadingSlashes(nn) + "/" + param_name)->set(value);
             return Result::ok();
         });
 
-        command::reg("ros.runtime.refresh", [](Node*, Node* out) -> Result {
+        command::reg("ros.runtime.refresh", [](Data*, Data* out) -> Result {
             std::string error;
-            if (!ros::refreshRuntime(n("ve/ros"), error))
+            if (!ros::refreshRuntime(d("ve/ros"), error))
                 return Result::fail(error);
             return ros::runtimeInfo(out);
         });
     }
 
-    void buildInfo(Node* out) const
+    void buildInfo(Data* out) const
     {
-        out->set("state", n("ve/ros")->get("state"));
-        out->set("domain_id", Var(static_cast<int64_t>(node()->get("config/domain_id").toInt(0))));
-        out->set("service_prefix", Var(node()->get("config/service_prefix").toString("ve")));
-        out->set("backend_requested", Var(node()->get("config/backend").toString()));
+        out->set("state", d("ve/ros")->get("state"));
+        out->set("domain_id", Var(static_cast<int64_t>(data()->get("config/domain_id").toInt(0))));
+        out->set("service_prefix", Var(data()->get("config/service_prefix").toString("ve")));
+        out->set("backend_requested", Var(data()->get("config/backend").toString()));
         out->set("backend_active", Var(active_backend_));
         if (auto current = ros::backend(active_backend_))
             current->info(out->at("backend_active_info"));
         ros::backendInfoList(out->at("backends"));
         ros::parserInfoList(out->at("parsers"));
         ros::envInfo(out->at("env"));
-        out->at("nodes")->copy(n("ve/ros/nodes"));
-        out->at("topics")->copy(n("ve/ros/topics"));
-        out->at("services")->copy(n("ve/ros/services"));
-        out->at("params")->copy(n("ve/ros/params"));
-        out->set("note", Var(node()->get("config/note").toString()));
+        out->at("nodes")->copy(d("ve/ros/nodes"));
+        out->at("topics")->copy(d("ve/ros/topics"));
+        out->at("services")->copy(d("ve/ros/services"));
+        out->at("params")->copy(d("ve/ros/params"));
+        out->set("note", Var(data()->get("config/note").toString()));
     }
 
     void syncRuntimeState(const std::string& state)
     {
-        auto* root = n("ve/ros");
+        auto* root = d("ve/ros");
         root->set("state", Var(state));
-        root->set("domain_id", Var(static_cast<int64_t>(node()->get("config/domain_id").toInt(0))));
-        root->set("service_prefix", Var(node()->get("config/service_prefix").toString("ve")));
-        root->set("backend_requested", Var(node()->get("config/backend").toString()));
+        root->set("domain_id", Var(static_cast<int64_t>(data()->get("config/domain_id").toInt(0))));
+        root->set("service_prefix", Var(data()->get("config/service_prefix").toString("ve")));
+        root->set("backend_requested", Var(data()->get("config/backend").toString()));
         root->set("backend_active", Var(active_backend_));
 
         ros::backendInfoList(root->at("backends"));

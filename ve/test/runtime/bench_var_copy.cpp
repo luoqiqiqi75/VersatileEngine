@@ -1,4 +1,4 @@
-// Release benchmark for Var ownership operations, independent of Node locking.
+// Release benchmark for Var ownership operations, independent of Data locking.
 // Each case has one warmup and seven measured runs. Threads copy one shared,
 // immutable source; the source itself is never concurrently changed.
 // Optional arguments select one operation and byte size for isolated runs.

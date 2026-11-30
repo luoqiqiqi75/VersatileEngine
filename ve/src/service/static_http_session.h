@@ -1,4 +1,4 @@
-// Streaming HTTP transport used only by StaticServer. Node HTTP keeps its own
+// Streaming HTTP transport used only by StaticServer. Data HTTP keeps its own
 // message-based transport; upload bodies never enter postHttpRequest().
 #pragma once
 

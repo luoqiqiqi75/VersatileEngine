@@ -1,14 +1,14 @@
 import { ConfigProvider, Layout, theme } from 'antd';
-import { NodeTreePanel } from './components/NodeTreePanel';
-import { NodeInspector } from './components/NodeInspector';
+import { DataTreePanel } from './components/DataTreePanel';
+import { DataInspector } from './components/DataInspector';
 import { PathBar } from './components/PathBar';
 import { StatusBar } from './components/StatusBar';
-import { useNodeTree } from './hooks/useNodeTree';
+import { useDataTree } from './hooks/useDataTree';
 
 const { Header, Sider, Content } = Layout;
 
 export default function App() {
-  const tree = useNodeTree();
+  const tree = useDataTree();
 
   return (
     <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
@@ -30,7 +30,7 @@ export default function App() {
 
         <Layout>
           <Sider width={320} style={{ overflow: 'auto' }}>
-            <NodeTreePanel
+            <DataTreePanel
               nodes={tree.nodes}
               selectedPath={tree.selectedPath}
               onSelect={tree.selectNode}
@@ -40,7 +40,7 @@ export default function App() {
           </Sider>
 
           <Content style={{ overflow: 'auto', padding: 16 }}>
-            <NodeInspector
+            <DataInspector
               selectedPath={tree.selectedPath}
               selectedNode={tree.selectedNode}
               treeJson={tree.treeJson}

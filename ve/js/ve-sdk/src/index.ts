@@ -30,5 +30,5 @@ export type {
   CommandInfo,
   CommandRunResponse,
   CommandDescription,
-  NodeChangedEvent,
+  DataChangedEvent,
 } from './types';

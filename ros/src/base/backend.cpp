@@ -54,7 +54,7 @@ public:
     }
 
     bool isAvailable() const override { return false; }
-    bool start(Node*, std::string& error) override
+    bool start(Data*, std::string& error) override
     {
         error = "Fast DDS backend is not available in this build";
         return false;
@@ -64,17 +64,17 @@ public:
 
     Var::ListV listNodes(const std::string&) const override { return {}; }
     Var::ListV listTopics(const std::string&) const override { return {}; }
-    Result topicInfo(const std::string&, Node*) const override { return Result::fail("placeholder backend"); }
-    Result subscribeTopic(const TopicSubscriptionConfig&, Node*) override { return Result::fail("placeholder backend"); }
-    Result unsubscribeTopic(const std::string&, Node*) override { return Result::fail("placeholder backend"); }
-    Result publishTopic(const TopicPublishRequest&, Node*) override { return Result::fail("placeholder backend"); }
-    Result onceTopic(const TopicOnceRequest&, Node*) override { return Result::fail("placeholder backend"); }
+    Result topicInfo(const std::string&, Data*) const override { return Result::fail("placeholder backend"); }
+    Result subscribeTopic(const TopicSubscriptionConfig&, Data*) override { return Result::fail("placeholder backend"); }
+    Result unsubscribeTopic(const std::string&, Data*) override { return Result::fail("placeholder backend"); }
+    Result publishTopic(const TopicPublishRequest&, Data*) override { return Result::fail("placeholder backend"); }
+    Result onceTopic(const TopicOnceRequest&, Data*) override { return Result::fail("placeholder backend"); }
     Var::ListV listServices(const std::string&) const override { return {}; }
-    Result serviceInfo(const std::string&, Node*) const override { return Result::fail("placeholder backend"); }
-    Result callService(const ServiceCallRequest&, Node*) override { return Result::fail("placeholder backend"); }
-    Result listParams(const std::string&, Node*) const override { return Result::fail("placeholder backend"); }
-    Result getParam(const std::string&, const std::string&, Node*) const override { return Result::fail("placeholder backend"); }
-    Result setParam(const std::string&, const std::string&, const Var&, Node*) const override { return Result::fail("placeholder backend"); }
+    Result serviceInfo(const std::string&, Data*) const override { return Result::fail("placeholder backend"); }
+    Result callService(const ServiceCallRequest&, Data*) override { return Result::fail("placeholder backend"); }
+    Result listParams(const std::string&, Data*) const override { return Result::fail("placeholder backend"); }
+    Result getParam(const std::string&, const std::string&, Data*) const override { return Result::fail("placeholder backend"); }
+    Result setParam(const std::string&, const std::string&, const Var&, Data*) const override { return Result::fail("placeholder backend"); }
 };
 
 void registerBuiltins()
@@ -91,7 +91,7 @@ void registerBuiltins()
 
 Backend::~Backend() = default;
 
-void Backend::info(Node* out) const
+void Backend::info(Data* out) const
 {
     out->set("key", Var(key()));
     out->set("display_name", Var(displayName()));
@@ -101,7 +101,7 @@ void Backend::info(Node* out) const
     out->set("started", Var(isStarted()));
     out->set("priority", Var(static_cast<int64_t>(priority())));
     out->set("summary", Var(summary()));
-    schema::VarS::toNode(out->at("details"), Var(details()), Node::COPY_STRICT);
+    schema::VarS::toData(out->at("details"), Var(details()), Data::COPY_STRICT);
 }
 
 void registerBackend(BackendPtr backend_ptr)
@@ -149,7 +149,7 @@ BackendPtr defaultBackend()
     return best;
 }
 
-void backendInfoList(Node* out)
+void backendInfoList(Data* out)
 {
     registerBuiltins();
     std::lock_guard<std::mutex> lock(registry().mu);
@@ -182,7 +182,7 @@ std::string env(const std::string& name, const std::string& def)
     return value ? std::string(value) : def;
 }
 
-void envInfo(Node* out)
+void envInfo(Data* out)
 {
     out->set("ROS_DOMAIN_ID", Var(env("ROS_DOMAIN_ID", "0")));
     out->set("RMW_IMPLEMENTATION", Var(env("RMW_IMPLEMENTATION")));

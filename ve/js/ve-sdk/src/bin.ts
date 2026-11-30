@@ -16,7 +16,7 @@
  * Response payload (Dict): { id, code, ?data, ?message }
  * Notify payload (Dict):   { path, value }
  *
- * Requires Node.js `net` module — this client is for server-side (Node / Bun / Deno) use.
+ * Requires Node.js `net` module — this client is for server-side (Data / Bun / Deno) use.
  * Browser environments should use VeWsClient instead.
  *
  * @example
@@ -460,7 +460,7 @@ export class VeBinTcpClient {
   }
 
   // -------------------------------------------------------------------------
-  // Node operations
+  // Data operations
   // -------------------------------------------------------------------------
 
   async get(path: string): Promise<VarValue> {
@@ -614,7 +614,7 @@ export class VeBinTcpClient {
       const frameType = flag & FLAG_TYPE_MASK;
 
       if (frameType === FLAG_NOTIFY) {
-        if (msg.event === 'node.changed') {
+        if (msg.event === 'data.changed') {
           const path = String(msg.path ?? '');
           const data = msg.data as VarValue;
           const handlers = this.notifyHandlers.get(path);

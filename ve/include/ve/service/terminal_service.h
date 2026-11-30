@@ -1,11 +1,11 @@
-// terminal_service.h — TCP text REPL (remote shell) over the Node tree
+// terminal_service.h — TCP text REPL (remote shell) over the Data tree
 #pragma once
 
 #include "ve/global.h"
 
 namespace ve {
 
-class Node;
+class Data;
 
 namespace service {
 
@@ -20,7 +20,7 @@ public:
         Options() : banner(true), title(true), prompt_color(true), use_current(true) {}
     };
 
-    explicit TerminalReplServer(const Node* config_n);
+    explicit TerminalReplServer(const Data* config_d);
     ~TerminalReplServer();
 
     bool     start();
@@ -29,7 +29,7 @@ public:
     int      connectionCount() const;
     uint16_t port() const;
 
-    static std::string nodeToJson(const Node* node, int indent = 2);
+    static std::string dataToJson(const Data* data, int indent = 2);
 
 private:
     VE_DECLARE_UNIQUE_PRIVATE
@@ -37,7 +37,7 @@ private:
 
 struct VE_API TerminalStdioClient
 {
-    explicit TerminalStdioClient(Node* root = nullptr);
+    explicit TerminalStdioClient(Data* root = nullptr);
     ~TerminalStdioClient();
 
     // Run the stdio REPL:
@@ -54,7 +54,7 @@ private:
 class VE_API TerminalTcpClient
 {
 public:
-    explicit TerminalTcpClient(const Node* config_n);
+    explicit TerminalTcpClient(const Data* config_d);
     ~TerminalTcpClient();
 
     // Connect to the remote terminal, forward local console input, and block

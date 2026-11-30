@@ -1,6 +1,6 @@
 # VersatileEngine Service Reference
 
-VE provides multiple network services for accessing the same shared `ve::Node` tree. Different transports expose different ergonomics, but the core semantics are unified.
+VE provides multiple network services for accessing the same shared `ve::Data` tree. Different transports expose different ergonomics, but the core semantics are unified.
 
 ## Port numbering
 
@@ -10,10 +10,10 @@ Default listen ports use **five-digit decimal** values. The **first three digits
 |-------------------|---------------|---------|
 | `100` | 10000–10099 | Terminal REPL (TCP) |
 | `110` | 11000–11099 | Bin TCP |
-| `120` | 12000–12099 | Node HTTP |
-| `121` | 12100–12199 | Node WebSocket |
-| `122` | 12200–12299 | Node TCP |
-| `123` | 12300–12399 | Node UDP |
+| `120` | 12000–12099 | Data HTTP |
+| `121` | 12100–12199 | Data WebSocket |
+| `122` | 12200–12299 | Data TCP |
+| `123` | 12300–12399 | Data UDP |
 | `124` | 12400–12499 | Static file server |
 
 Always read `runtime/port` from the node tree if the configured base port might have fallen back.
@@ -22,10 +22,10 @@ Always read `runtime/port` from the node tree if the configured base port might 
 
 | Service | Transport | Port | Protocol | Subscribe | Use Case |
 |---------|-----------|------|----------|-----------|----------|
-| NodeHttpServer | HTTP | 12000 | `/at` + `/cmd` + `/ve` | No | Browser, curl, service integration |
-| NodeWsServer | WebSocket | 12100 | JSON envelope | Yes | Real-time web apps |
-| NodeTcpServer | TCP | 12200 | JSON envelope + newline | Yes | Scripts, embedded tools |
-| NodeUdpServer | UDP | 12300 | JSON envelope datagram | No | Fire-and-forget |
+| DataHttpServer | HTTP | 12000 | `/at` + `/cmd` + `/ve` | No | Browser, curl, service integration |
+| DataWsServer | WebSocket | 12100 | JSON envelope | Yes | Real-time web apps |
+| DataTcpServer | TCP | 12200 | JSON envelope + newline | Yes | Scripts, embedded tools |
+| DataUdpServer | UDP | 12300 | JSON envelope datagram | No | Fire-and-forget |
 | BinTcpServer | TCP | 11000 | MessagePack envelope frames | Yes | High-performance IPC |
 | TerminalReplServer | TCP | 10000 | Text commands | No | Interactive debugging |
 | StaticServer | HTTP | 12400 | Static files + proxy | No | Frontend dist hosting |
@@ -87,7 +87,7 @@ Run only the async connection shutdown regressions with
 
 ---
 
-## NodeHttpServer
+## DataHttpServer
 
 Port `12000`. This server has **four** API surfaces:
 
@@ -186,7 +186,7 @@ Request:
 {
   "op": "export",
   "id": 1,
-  "params": { "path": "ve/server/node/http", "depth": 1 }
+  "params": { "path": "ve/server/data/http", "depth": 1 }
 }
 ```
 
@@ -209,15 +209,15 @@ Common operations (all arguments go in `params`):
 | `set` | `path`, `value` | Set raw node value |
 | `export` | `path`, `depth?`, `format?` | Export subtree or format text (`depth`: negative full, `0` value only, `N` levels) |
 | `import` | `path`, `tree`, `flags?` | Import subtree (`flags` `9` merge / `11` replace) |
-| `meta` | `path` | Node `type` and child `count`, no value |
+| `meta` | `path` | Data `type` and child `count`, no value |
 | `children` | `path`, `offset?`, `limit?`, `value?`, `meta?` | Direct children keys in insertion order |
 | `erase` | `path` | Remove node |
-| `trigger` | `path` | Fire `NODE_CHANGED` without changing value |
+| `trigger` | `path` | Fire `DATA_CHANGED` without changing value |
 | `commands` | none | List registered commands |
 | `subscribe` | `path`, `depth?`, `once?`, `immediate?` | Stateful transports only |
 | `unsubscribe` | `path` | Stateful transports only |
 
-`import.flags` uses `Node::CopyFlag` bits: insert `1`, remove `2`, update `4`,
+`import.flags` uses `Data::CopyFlag` bits: insert `1`, remove `2`, update `4`,
 replace `8`. When present, it takes precedence over the legacy boolean options
 `insert`, `replace`, `remove`, and `update`. Without `flags`, those options default
 to `true`, `true`, `false`, and `false`, respectively (mask `9`). An explicit `0`
@@ -258,7 +258,7 @@ Examples:
 ```bash
 curl -X POST http://localhost:12000/ve \
   -H "Content-Type: application/json" \
-  -d '{"op":"get","id":1,"params":{"path":"ve/server/node/http/runtime/port"}}'
+  -d '{"op":"get","id":1,"params":{"path":"ve/server/data/http/runtime/port"}}'
 
 curl -X POST http://localhost:12000/ve \
   -H "Content-Type: application/json" \
@@ -279,7 +279,7 @@ curl -X POST http://localhost:12000/ve \
 
 ---
 
-## NodeWsServer
+## DataWsServer
 
 Port `12100`. WebSocket transport for the same VE envelope.
 
@@ -288,7 +288,7 @@ Requests:
 ```json
 {"op":"export","id":1,"params":{"path":"ve/server","depth":-1}}
 {"cmd":"save","id":2,"params":{"format":"json","path":"/config"}}
-{"op":"subscribe","id":3,"params":{"path":"ve/server/node/http/runtime/port","depth":0}}
+{"op":"subscribe","id":3,"params":{"path":"ve/server/data/http/runtime/port","depth":0}}
 ```
 
 **Subscribe parameters:**
@@ -311,17 +311,17 @@ Immediate replies:
 Push events (no `id`; `data` carries value or subtree depending on `depth`):
 
 ```json
-{"event":"node.changed","path":"ve/server/node/http/runtime/port","data":12000}
-{"event":"node.changed","path":"ve/server","data":{"node":{"http":{"runtime":{"port":12000}}}}}
+{"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}
+{"event":"data.changed","path":"ve/server","data":{"node":{"http":{"runtime":{"port":12000}}}}}
 ```
 
 **Push event behavior:**
-- `depth=0`: `{"event":"node.changed","path":"ve/server/node/http/runtime/port","data":12000}` (scalar value)
-- `depth=-1` (default): `{"event":"node.changed","path":"ve/server","data":{"node":{"http":{"runtime":{"port":12000}}}}}` (subtree as Var dict)
+- `depth=0`: `{"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}` (scalar value)
+- `depth=-1` (default): `{"event":"data.changed","path":"ve/server","data":{"node":{"http":{"runtime":{"port":12000}}}}}` (subtree as Var dict)
 
 ---
 
-## NodeTcpServer
+## DataTcpServer
 
 Port `12200`. Same JSON envelope as WebSocket, but newline-delimited over TCP.
 
@@ -331,15 +331,15 @@ Example session:
 {"op":"get","id":1,"params":{"path":"ve/server"}}
 {"id":1,"code":0,"data":{"value":null}}
 
-{"op":"subscribe","id":2,"params":{"path":"ve/server/node/http/runtime/port","depth":0}}
+{"op":"subscribe","id":2,"params":{"path":"ve/server/data/http/runtime/port","depth":0}}
 {"id":2,"code":0}
 
-{"event":"node.changed","path":"ve/server/node/http/runtime/port","data":12000}
+{"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}
 ```
 
 ---
 
-## NodeUdpServer
+## DataUdpServer
 
 Port `12300`. JSON envelope, one datagram per request. Each peer endpoint has
 its own execution loop until its session expires.
@@ -380,7 +380,7 @@ Examples:
 ```text
 REQUEST: {"op":"get","id":1,"params":{"path":"ve/server"}}
 RESPONSE: {"id":1,"code":0,"data":{"value":null}}
-NOTIFY: {"event":"node.changed","path":"ve/server/node/http/runtime/port","data":12000}
+NOTIFY: {"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}
 ```
 
 ---
@@ -475,9 +475,9 @@ Headers are forwarded with hop-by-hop headers stripped. HTTPS proxy requires `AS
 `static.config.max_request_body_bytes` sets the maximum decoded request body size
 in bytes, for both Content-Length and chunked requests. The default is `67108864`
 (64 MiB); `0` allows only empty bodies. This limit also applies to non-proxy
-requests on the static server. It does not change the Node HTTP server.
+requests on the static server. It does not change the Data HTTP server.
 
-`StaticServer` takes a `const Node*` configuration node, like the other VE servers.
+`StaticServer` takes a `const Data*` configuration node, like the other VE servers.
 It reads `port`, `max_request_body_bytes`, `mounts` and each proxy's `timeout_ms`
 from that node; these settings do not need separate C++ setters or overloads.
 
@@ -539,7 +539,7 @@ HEAD, static files, live target updates and shutdown during active transfers.
 
 ### Dynamic proxy target
 
-Proxy targets support live updates via the node tree. When `ServerModule` starts the static server, it connects `NODE_CHANGED` signals on each proxy rule's `target` node. Changing the target value at runtime updates the cached proxy destination immediately, no restart needed.
+Proxy targets support live updates via the node tree. When `ServerModule` starts the static server, it connects `DATA_CHANGED` signals on each proxy rule's `target` node. Changing the target value at runtime updates the cached proxy destination immediately, no restart needed.
 
 ```bash
 # Terminal - switch API backend on the fly
@@ -567,9 +567,9 @@ Setting target to an empty string disables the proxy rule (requests fall through
 
 ## Subscription System
 
-NodeWsServer, NodeTcpServer, and BinTcpServer support subscriptions through `SubscribeService`.
+DataWsServer, DataTcpServer, and BinTcpServer support subscriptions through `SubscribeService`.
 
-Matching is exact-path — only the subscribed node's own `NODE_CHANGED` fires a
+Matching is exact-path — only the subscribed node's own `DATA_CHANGED` fires a
 push; descendant changes do not bubble to a parent subscription. To notify on a
 subtree, `trigger` the parent node after updating its children.
 
@@ -593,7 +593,7 @@ The Python client lives in `ve/py`.
 from ve_client import VeClient
 
 client = VeClient("http://localhost:12000", transport="http")
-client.get("ve/server/node/http/runtime/port")
+client.get("ve/server/data/http/runtime/port")
 client.tree("ve/server")
 
 client = VeClient("tcp://localhost:12200")
@@ -608,17 +608,17 @@ client = VeClient("tcp://localhost:11000", transport="msgpack")
 |------|---------|----------|
 | 10000 | TerminalReplServer | Text REPL |
 | 11000 | BinTcpServer | MessagePack envelope |
-| 12000 | NodeHttpServer | `/at` + `/cmd` + `/ve` |
-| 12100 | NodeWsServer | WebSocket envelope |
-| 12200 | NodeTcpServer | TCP JSON envelope |
-| 12300 | NodeUdpServer | UDP JSON envelope |
+| 12000 | DataHttpServer | `/at` + `/cmd` + `/ve` |
+| 12100 | DataWsServer | WebSocket envelope |
+| 12200 | DataTcpServer | TCP JSON envelope |
+| 12300 | DataUdpServer | UDP JSON envelope |
 | 12400 | StaticServer | Static files + reverse proxy |
 
 ---
 
 ## File I/O Commands
 
-VE provides `save` and `load` commands for persisting Node trees to files. These commands support multiple formats and are accessible via all service endpoints.
+VE provides `save` and `load` commands for persisting Data trees to files. These commands support multiple formats and are accessible via all service endpoints.
 
 ### Supported Formats
 
@@ -626,7 +626,7 @@ VE provides `save` and `load` commands for persisting Node trees to files. These
 |--------|-----------|-------------|----------|
 | `json` | `.json` | JSON tree export (schema-oriented, ignores repeated names) | Configuration, human-readable data |
 | `xml` | `.xml` | XML tree export (attributes as `@key` children) | Legacy systems, XML-based protocols |
-| `md` | `.md` | Markdown export (headings → Node hierarchy) | AI-friendly docs, RAG retrieval |
+| `md` | `.md` | Markdown export (headings → Data hierarchy) | AI-friendly docs, RAG retrieval |
 | `bin` | `.bin` | Binary export (CBS-compatible, preserves full tree) | High-performance IPC, snapshots |
 | `var` | `.json` | Var-based export (JSON-stringified Var tree) | Internal serialization |
 
@@ -645,7 +645,7 @@ load [--file <file>] [--path <path>] [--format <format>]
 | Argument | Meaning | Default |
 |----------|---------|---------|
 | `file` / `--file` | File to write or read | `<target node name>.<format>`; `root.<format>` for an unnamed node |
-| `path` / `--path` | Node to export or import into | Session's current node, falling back to its root; required when no session is present |
+| `path` / `--path` | Data to export or import into | Session's current node, falling back to its root; required when no session is present |
 | `format` / `--format` | Schema serialization format | Explicit format wins; otherwise the supplied file's extension; otherwise `json` |
 
 Relative node paths start at the current node, and `/` starts at the session root. Without a session, explicit node paths start at the global root. `load` creates missing target nodes. `save` requires an existing source node and creates missing file parent directories. `load` requires an existing input file.
@@ -692,7 +692,7 @@ format's `depth`; negative (default) exports the full tree.
 Markdown format provides AI-friendly document storage with hierarchical retrieval.
 
 **Mapping Rules**:
-- MD heading → Node (name=cleaned title, value=content after heading)
+- MD heading → Data (name=cleaned title, value=content after heading)
 - Original title → `_title` child (only if name was cleaned due to special chars)
 - Heading level → `_level` child (only if level jumped, stores actual level)
 - Special chars (`/`, `*`, `#`) → replaced with space in name
@@ -711,7 +711,7 @@ Production MySQL settings
 Deep content
 ```
 
-**Converts to Node tree**:
+**Converts to Data tree**:
 ```
 /Database Configuration (value: "Main database configuration")
   /MySQL (value: "Production MySQL settings")

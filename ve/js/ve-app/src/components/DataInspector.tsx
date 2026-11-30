@@ -46,7 +46,7 @@ function parseInputValue(text: string): VarValue {
   }
 }
 
-export function NodeInspector({ selectedPath, selectedNode, treeJson, onSetValue, onImportTree }: Props) {
+export function DataInspector({ selectedPath, selectedNode, treeJson, onSetValue, onImportTree }: Props) {
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
   const [importOpen, setImportOpen] = useState(false);

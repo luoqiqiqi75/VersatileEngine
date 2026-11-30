@@ -48,7 +48,7 @@ class VeClient:
         value = client.val("/config/port")     # Get single value
         client.val("/test", 42)                # Set single value
         client.set("/config", {"port": 8080})  # Set tree structure
-        client.trigger("/test")                # Trigger NODE_CHANGED
+        client.trigger("/test")                # Trigger DATA_CHANGED
         client.list("/")                       # List children
 
         # Subscribe (TCP JSON and MsgPack only)
@@ -108,7 +108,7 @@ class VeClient:
         return self._transport.val(path, value)
 
     def trigger(self, path: str) -> bool:
-        """Trigger NODE_CHANGED on node (re-fire signal without changing value)."""
+        """Trigger DATA_CHANGED on node (re-fire signal without changing value)."""
         return self._transport.trigger(path)
 
     def rm(self, path: str) -> bool:
@@ -161,7 +161,7 @@ class VeClient:
                   immediate: bool = False) -> Callable[[], None]:
         """Subscribe to node changes. Returns an unsubscribe function.
 
-        callback(path: str, data: Any) is called on each NODE_CHANGED event.
+        callback(path: str, data: Any) is called on each DATA_CHANGED event.
         depth controls push payload: -1 full subtree, 0 value only, N levels.
         once auto-unsubscribes after the first push; immediate returns the
         current state in the subscribe reply.

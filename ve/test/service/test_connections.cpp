@@ -6,7 +6,7 @@
 #include <ve/service/bin_service.h>
 #include <asio2/asio2.hpp>
 
-#include "../../src/service/node_server_util.h"
+#include "../../src/service/data_server_util.h"
 #include "../../src/service/terminal_session.h"
 
 #include <chrono>
@@ -100,9 +100,9 @@ class Peer
             uint8_t flag;
             Var value;
             while (service::bin::tryPopFrame(_frames, flag, value)) {
-                Node node;
-                schema::toNode<schema::VarS>(&node, value);
-                _received += schema::fromNode<schema::JsonS>(&node, schema::JsonS::compact()) + "\n";
+                Data node;
+                schema::toData<schema::VarS>(&node, value);
+                _received += schema::fromData<schema::JsonS>(&node, schema::JsonS::compact()) + "\n";
             }
         } else {
             _received.append(data);
@@ -139,14 +139,14 @@ public:
             request.prepare_payload();
             _client.async_send(std::move(request));
         } else if constexpr (Format == Wire::Binary) {
-            Node node;
-            schema::toNode<schema::JsonS>(&node, json);
+            Data node;
+            schema::toData<schema::JsonS>(&node, json);
             auto frame = service::bin::encodeFrame(service::bin::FLAG_REQUEST,
-                                                   schema::fromNode<schema::VarS>(&node));
+                                                   schema::fromData<schema::VarS>(&node));
             _client.async_send(std::string(frame.begin(), frame.end()));
         } else if constexpr (Format == Wire::Repl) {
-            Node node;
-            schema::toNode<schema::JsonS>(&node, json);
+            Data node;
+            schema::toData<schema::JsonS>(&node, json);
             auto command = node.get("cmd").toString();
             if (command.empty()) command = "get /probe";
             if (node.get("async").toBool(false)) command = "async " + command;
@@ -197,22 +197,22 @@ void checkAsyncBatchShutdown(bool push_result)
     execution.reset();
     AsioLoop worker("test.shutdown.worker");
     worker.start();
-    Node root;
-    service::ConnectionLoops<service::NodeConnection> connections("test.shutdown.connection");
-    auto state = std::make_shared<service::NodeConnection>();
+    Data root;
+    service::ConnectionLoops<service::DataConnection> connections("test.shutdown.connection");
+    auto state = std::make_shared<service::DataConnection>();
     state->session = std::make_shared<service::Session>(&root, &root);
     require(connections.add(1, state), "connection loop failed to start");
-    std::weak_ptr<service::NodeConnection> weak_state = state;
+    std::weak_ptr<service::DataConnection> weak_state = state;
     std::atomic<int> completed{0};
     std::atomic<int> replies{0};
     std::atomic<bool> wrong_loop{false};
     const std::string prefix = push_result ? "_test.shutdown.reply" : "_test.shutdown.http";
-    auto bound = command::reg(prefix + ".bound", [&](Node*, Node*, Node*) {
+    auto bound = command::reg(prefix + ".bound", [&](Data*, Data*, Data*) {
         execution.enter();
         return Result::ok();
     });
     bound->set("loop", Var::ptr(static_cast<Loop*>(&worker)));
-    command::reg(prefix + ".default", [&](Node* ctx, Node*, Node*) {
+    command::reg(prefix + ".default", [&](Data* ctx, Data*, Data*) {
         if (loop::current() != state->loop.get()
             || ctx->get("_session").as<service::Session*>() != state->session.get()) wrong_loop = true;
         ++completed;
@@ -220,8 +220,8 @@ void checkAsyncBatchShutdown(bool push_result)
     });
     // Keep the public handle alive after completion; it must not delay shutdown.
     Pipeline pipe;
-    pipe.contextNode()->set("async", true);
-    auto batch = pipe.contextNode()->at("batch");
+    pipe.contextData()->set("async", true);
+    auto batch = pipe.contextData()->at("batch");
     batch->append()->set("cmd", prefix + ".bound");
     batch->append()->set("cmd", prefix + ".default");
     ReleaseGate release_registration{registration};
@@ -229,7 +229,7 @@ void checkAsyncBatchShutdown(bool push_result)
     state->loop->post([&] {
         // Disconnect while the current request has not registered its async work.
         registration.enter();
-        service::executeNodeRequest(pipe, state->session, [&](const Node&) { ++replies; }, push_result);
+        service::executeDataRequest(pipe, state->session, [&](const Data&) { ++replies; }, push_result);
     });
     registration.waitStarted(1);
     connections.remove(1);
@@ -260,7 +260,7 @@ void checkReplAsyncShutdown()
     };
     Gate registration;
     registration.reset();
-    Node root;
+    Data root;
     service::ConnectionLoops<ReplConnection> connections("test.shutdown.repl");
     auto state = std::make_shared<ReplConnection>();
     state->session = std::make_unique<service::TerminalSession>(&root);
@@ -268,7 +268,7 @@ void checkReplAsyncShutdown()
     std::weak_ptr<ReplConnection> weak_state = state;
     std::atomic<int> completed{0};
     std::atomic<int> outputs{0};
-    command::reg("_test.shutdown.repl", [&](Node*, Node*, Node*) {
+    command::reg("_test.shutdown.repl", [&](Data*, Data*, Data*) {
         ++completed;
         return Result::ok();
     });
@@ -456,20 +456,20 @@ void checkEntryShutdown()
         return new LifecycleProbe(main_loop, late_deinit_dispatched, running_in_destructor,
                                   execution, shutdown_started);
     }));
-    module::factory().node("ve.shutdown_test", '.')->set("priority", 60);
+    module::factory().data("ve.shutdown_test", '.')->set("priority", 60);
 
-    Node options;
+    Data options;
     options.set("config_file", "__ve_service_test_absent.json");
     options.set("log/level", "error");
     options.set("modules/ve/core/config/rescue/enabled", false);
     options.set("modules/ve/client/terminal/stdio/enabled", false);
     options.set("modules/ve/client/terminal/tcp/enabled", false);
-    const char* paths[] = {"node/ws", "node/tcp", "node/udp", "bin/tcp", "terminal/repl", "terminal/ai", "static"};
+    const char* paths[] = {"data/ws", "data/tcp", "data/udp", "bin/tcp", "terminal/repl", "terminal/ai", "static"};
     for (const char* path : paths) options.set("modules/ve/server/" + std::string(path) + "/enable", false);
     const auto port = unusedPort();
-    options.set("modules/ve/server/node/http/enable", true);
-    options.set("modules/ve/server/node/http/config/port", port);
-    options.set("modules/ve/server/node/http/config/max_retry", 0);
+    options.set("modules/ve/server/data/http/enable", true);
+    options.set("modules/ve/server/data/http/config/port", port);
+    options.set("modules/ve/server/data/http/config/max_retry", 0);
     entry::setup(&options);
     entry::init();
     main_loop = loop::main();
@@ -477,17 +477,17 @@ void checkEntryShutdown()
     const auto main_thread = std::this_thread::get_id();
     bool on_main = false;
     bool completed = false;
-    command::reg("_test.entry.slow", [&](Node*, Node*, Node*) {
+    command::reg("_test.entry.slow", [&](Data*, Data*, Data*) {
         execution.enter();
         return Result::ok();
     });
-    auto bound = command::reg("_test.entry.main", [&](Node*, Node*, Node*) {
+    auto bound = command::reg("_test.entry.main", [&](Data*, Data*, Data*) {
         on_main = loop::current() == main_loop && std::this_thread::get_id() == main_thread
             && main_loop->isRunning() && shutdown_started;
         return Result::ok();
     });
     bound->set("loop", Var::ptr(main_loop));
-    command::reg("_test.entry.finish", [&](Node*, Node*, Node*) {
+    command::reg("_test.entry.finish", [&](Data*, Data*, Data*) {
         completed = true;
         return Result::ok();
     });
@@ -545,14 +545,14 @@ int main(int argc, char** argv)
     Gate gate;
     AsioLoop command_loop("test.service.command");
     command_loop.start();
-    Node options;
+    Data options;
     options.set("config_file", "__ve_service_test_absent.json");
     options.set("log/level", "error");
     options.set("modules/ve/core/config/rescue/enabled", false);
     options.set("modules/ve/client/terminal/stdio/enabled", false);
     options.set("modules/ve/client/terminal/tcp/enabled", false);
     options.set("modules/ve/server/terminal/repl/enable", false);
-    const char* paths[] = {"node/http", "node/ws", "node/tcp", "node/udp", "bin/tcp", "terminal/ai"};
+    const char* paths[] = {"data/http", "data/ws", "data/tcp", "data/udp", "bin/tcp", "terminal/ai"};
     std::vector<uint16_t> ports;
     for (const char* path : paths) {
         ports.push_back(unusedPort());
@@ -578,23 +578,23 @@ int main(int argc, char** argv)
     proxy->set("target", "http://127.0.0.1:" + std::to_string(ports[0]) + "/cmd/_test.service.slow");
     entry::setup(&options);
     entry::init();
-    n("probe")->set(424242);
-    Node* read_probe = n("read_probe");
+    d("probe")->set(424242);
+    Data* read_probe = d("read_probe");
     read_probe->append("item")->set("first");
     read_probe->append("item")->set("second");
     read_probe->append()->set("anonymous");
     read_probe->child(0)->append("nested")->set(42);
     std::atomic<bool> wrong_loop{false};
-    auto execute = [&](Node* out) {
+    auto execute = [&](Data* out) {
         gate.enter();
         out->set("finished", true);
         return Result::ok();
     };
-    command::reg("_test.service.slow", [&](Node*, Node*, Node* out) {
+    command::reg("_test.service.slow", [&](Data*, Data*, Data* out) {
         if (!loop::current() || loop::current() == &command_loop) wrong_loop = true;
         return execute(out);
     });
-    auto bound = command::reg("_test.service.bound", [&](Node*, Node*, Node* out) {
+    auto bound = command::reg("_test.service.bound", [&](Data*, Data*, Data* out) {
         if (loop::current() != &command_loop) wrong_loop = true;
         return execute(out);
     });

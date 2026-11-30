@@ -23,7 +23,7 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 enum class LogLevel
 {
@@ -141,7 +141,7 @@ template<int N = 10> inline void blank() { line<N, '\n'>(); }
 // --- configure ---
 // Apply the complete app/log snapshot before producers start. Missing fields
 // use built-in defaults; failure leaves the current loggers intact.
-VE_API bool configure(Node* config);
+VE_API bool configure(Data* config);
 
 // --- flush control ---
 // In async mode flush() queues a request. Reconfiguration and normal process

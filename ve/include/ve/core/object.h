@@ -109,7 +109,7 @@ public:
 
     // Typed connect (compile-time signal): any callable → auto-wrap into ActionT
     //   connect<S>(obs, [](int a, string b) { ... })     multi-arg unpack
-    //   connect<S>(obs, [](Node* p) { ... })              single-arg unpack
+    //   connect<S>(obs, [](Data* p) { ... })              single-arg unpack
     //   connect<S>(obs, []() { ... })                     ignore data
     template<SignalT S, typename Fn,
         std::enable_if_t<!std::is_convertible_v<Fn, ActionT>, int> = 0>
@@ -201,7 +201,7 @@ public:
 
 protected:
     // Runtime-signal connect/trigger — prefer compile-time template versions above.
-    // Protected so derived classes (e.g. Node::activate) can still use them directly.
+    // Protected so derived classes (e.g. Data::activate) can still use them directly.
     void connect(SignalT signal, const Object* observer, const ActionT& action, Loop* loop = nullptr);
     void once(SignalT signal, const Object* observer, const ActionT& action, Loop* loop = nullptr);
     void trigger(SignalT signal, const Var& data = {});

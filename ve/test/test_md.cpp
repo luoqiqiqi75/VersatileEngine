@@ -1,6 +1,6 @@
 // test_md.cpp - Markdown Schema (MdS) export/import tests
 #include "ve_test.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/schema.h"
 #include "ve/core/impl/md.h"
 
@@ -12,11 +12,11 @@ using namespace ve;
 
 VE_TEST(md_import_single_heading) {
     std::string md = "# Hello World\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
     VE_ASSERT_EQ(root.count(), 1);
 
-    Node* h = root.child("Hello World");
+    Data* h = root.child("Hello World");
     VE_ASSERT(h != nullptr);
     // No _level for first-level heading (no jump)
     VE_ASSERT(h->find("_level") == nullptr);
@@ -27,10 +27,10 @@ VE_TEST(md_import_heading_with_content) {
         "# Section\n"
         "Some content here.\n"
         "More content.\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
-    Node* s = root.child("Section");
+    Data* s = root.child("Section");
     VE_ASSERT(s != nullptr);
     // Content is in value, not _content
     std::string content = s->get().toString();
@@ -43,21 +43,21 @@ VE_TEST(md_import_nested_headings) {
         "# Level 1\n"
         "## Level 2\n"
         "### Level 3\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
     VE_ASSERT_EQ(root.count(), 1);
-    Node* l1 = root.child("Level 1");
+    Data* l1 = root.child("Level 1");
     VE_ASSERT(l1 != nullptr);
     // No _level (no jump from root to level 1)
     VE_ASSERT(l1->find("_level") == nullptr);
 
-    Node* l2 = l1->child("Level 2");
+    Data* l2 = l1->child("Level 2");
     VE_ASSERT(l2 != nullptr);
     // No _level (expected 2, got 2)
     VE_ASSERT(l2->find("_level") == nullptr);
 
-    Node* l3 = l2->child("Level 3");
+    Data* l3 = l2->child("Level 3");
     VE_ASSERT(l3 != nullptr);
     // No _level (expected 3, got 3)
     VE_ASSERT(l3->find("_level") == nullptr);
@@ -73,7 +73,7 @@ VE_TEST(md_import_same_name) {
         "First\n"
         "# Feature\n"
         "Second\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
     VE_ASSERT_EQ(root.count("Feature"), 2);
@@ -90,16 +90,16 @@ VE_TEST(md_import_level_jump) {
         "# A\n"
         "### B\n"
         "Content B\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
-    Node* a = root.child("A");
+    Data* a = root.child("A");
     VE_ASSERT(a != nullptr);
     // No _level for A (no jump)
     VE_ASSERT(a->find("_level") == nullptr);
 
     // B should be child of A despite level jump
-    Node* b = a->child("B");
+    Data* b = a->child("B");
     VE_ASSERT(b != nullptr);
     // _level exists because jumped (expected 2, got 3)
     VE_ASSERT(b->find("_level") != nullptr);
@@ -117,13 +117,13 @@ VE_TEST(md_import_preamble) {
         "\n"
         "# Section\n"
         "Content\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
     // Preamble goes to root's value
     VE_ASSERT(root.get().toString().find("preamble") != std::string::npos);
 
-    Node* s = root.child("Section");
+    Data* s = root.child("Section");
     VE_ASSERT(s != nullptr);
 }
 
@@ -139,11 +139,11 @@ VE_TEST(md_import_code_fence) {
         "## Also not\n"
         "```\n"
         "After code\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
     VE_ASSERT_EQ(root.count(), 1);
-    Node* h = root.child("Real Heading");
+    Data* h = root.child("Real Heading");
     VE_ASSERT(h != nullptr);
     std::string content = h->get().toString();
     VE_ASSERT(content.find("# Not a heading") != std::string::npos);
@@ -156,10 +156,10 @@ VE_TEST(md_import_code_fence) {
 
 VE_TEST(md_import_strip_formatting) {
     std::string md = "# **Important** Feature\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
-    Node* h = root.child("Important Feature");
+    Data* h = root.child("Important Feature");
     VE_ASSERT(h != nullptr);
     // _title stores original because name was cleaned
     VE_ASSERT(h->find("_title") != nullptr);
@@ -168,10 +168,10 @@ VE_TEST(md_import_strip_formatting) {
 
 VE_TEST(md_import_slash_in_heading) {
     std::string md = "# TCP/IP Stack\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
-    Node* h = root.child("TCP IP Stack");
+    Data* h = root.child("TCP IP Stack");
     VE_ASSERT(h != nullptr);
     // _title stores original because name was cleaned (/ → space)
     VE_ASSERT(h->find("_title") != nullptr);
@@ -186,7 +186,7 @@ VE_TEST(md_import_empty_heading) {
     std::string md =
         "#\n"
         "Content under empty heading\n";
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
     // Empty heading -> anonymous node
@@ -198,11 +198,11 @@ VE_TEST(md_import_empty_heading) {
 // ============================================================================
 
 VE_TEST(md_export_basic) {
-    Node root("root");
-    Node* s1 = root.append("Section1");
+    Data root("root");
+    Data* s1 = root.append("Section1");
     s1->set(Var("Content 1"));
 
-    Node* s2 = s1->append("Sub1");
+    Data* s2 = s1->append("Sub1");
     s2->set(Var("Content 1.1"));
 
     std::string md = impl::md::exportTree(&root);
@@ -213,10 +213,10 @@ VE_TEST(md_export_basic) {
 }
 
 VE_TEST(md_export_preserves_level) {
-    Node root("root");
-    Node* a = root.append("A");
+    Data root("root");
+    Data* a = root.append("A");
 
-    Node* b = a->append("B");
+    Data* b = a->append("B");
     b->append("_level")->set(Var(3));  // Jump from 1 to 3
 
     std::string md = impl::md::exportTree(&root);
@@ -225,7 +225,7 @@ VE_TEST(md_export_preserves_level) {
 }
 
 // ============================================================================
-// Roundtrip: MD -> Node -> MD -> Node
+// Roundtrip: MD -> Data -> MD -> Data
 // ============================================================================
 
 VE_TEST(md_roundtrip) {
@@ -239,20 +239,20 @@ VE_TEST(md_roundtrip) {
         "# Feature 2\n"
         "Description 2\n";
 
-    Node root1("root1");
+    Data root1("root1");
     VE_ASSERT(impl::md::importTree(&root1, md1));
 
     std::string md2 = impl::md::exportTree(&root1);
 
-    Node root2("root2");
+    Data root2("root2");
     VE_ASSERT(impl::md::importTree(&root2, md2));
 
     // Structure should match
     VE_ASSERT_EQ(root1.count("Feature 1"), root2.count("Feature 1"));
     VE_ASSERT_EQ(root1.count("Feature 2"), root2.count("Feature 2"));
 
-    Node* f1a = root1.child("Feature 1");
-    Node* f1b = root2.child("Feature 1");
+    Data* f1a = root1.child("Feature 1");
+    Data* f1b = root2.child("Feature 1");
     VE_ASSERT(f1a != nullptr);
     VE_ASSERT(f1b != nullptr);
     VE_ASSERT_EQ(f1a->get().toString(), f1b->get().toString());
@@ -267,13 +267,13 @@ VE_TEST(md_schema_traits) {
         "# Test\n"
         "Content\n";
 
-    Node root("root");
-    VE_ASSERT(schema::toNode<schema::MdS>(&root, md));
+    Data root("root");
+    VE_ASSERT(schema::toData<schema::MdS>(&root, md));
 
-    Node* t = root.child("Test");
+    Data* t = root.child("Test");
     VE_ASSERT(t != nullptr);
 
-    std::string exported = schema::fromNode<schema::MdS>(&root);
+    std::string exported = schema::fromData<schema::MdS>(&root);
     VE_ASSERT(exported.find("# Test") != std::string::npos);
     VE_ASSERT(exported.find("Content") != std::string::npos);
 }
@@ -287,7 +287,7 @@ VE_TEST(md_import_complex_doc) {
         "# VE HTTP Service Enhancement Plan\n"
         "\n"
         "## Context\n"
-        "VersatileEngine provides basic Node tree access.\n"
+        "VersatileEngine provides basic Data tree access.\n"
         "\n"
         "## Design Principles\n"
         "\n"
@@ -305,22 +305,22 @@ VE_TEST(md_import_complex_doc) {
         "### Feature 2\n"
         "Tree depth control.\n";
 
-    Node root("root");
+    Data root("root");
     VE_ASSERT(impl::md::importTree(&root, md));
 
-    Node* plan = root.child("VE HTTP Service Enhancement Plan");
+    Data* plan = root.child("VE HTTP Service Enhancement Plan");
     VE_ASSERT(plan != nullptr);
 
-    Node* ctx = plan->child("Context");
+    Data* ctx = plan->child("Context");
     VE_ASSERT(ctx != nullptr);
-    VE_ASSERT(ctx->get().toString().find("basic Node tree") != std::string::npos);
+    VE_ASSERT(ctx->get().toString().find("basic Data tree") != std::string::npos);
 
-    Node* principles = plan->child("Design Principles");
+    Data* principles = plan->child("Design Principles");
     VE_ASSERT(principles != nullptr);
     VE_ASSERT(principles->child("URL Parameters") != nullptr);
     VE_ASSERT(principles->child("Search Complexity") != nullptr);
 
-    Node* features = plan->child("Features");
+    Data* features = plan->child("Features");
     VE_ASSERT(features != nullptr);
     VE_ASSERT(features->child("Feature 1") != nullptr);
     VE_ASSERT(features->child("Feature 2") != nullptr);

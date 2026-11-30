@@ -1,6 +1,6 @@
-// test_node_signal.cpp — Node signal tests (NODE_CHILD_ADDED, NODE_CHILD_REMOVED, NODE_ACTIVATED, bubbling)
+// test_data_signal.cpp — Data signal tests (DATA_ADDED, DATA_REMOVED, DATA_ACTIVATED, bubbling)
 #include "ve_test.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 
 using namespace ve;
 
@@ -8,12 +8,12 @@ using namespace ve;
 // NODE_CHILD_ADDED — single insert
 // ============================================================================
 
-VE_TEST(node_signal_insert_fires_added) {
-    Node root("root");
+VE_TEST(data_signal_insert_fires_added) {
+    Data root("root");
     int fired = 0;
     std::string key;
     int overlap = -1;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string& k, int ov) {
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string& k, int ov) {
         key = k; overlap = ov; ++fired;
     });
     root.append("child");
@@ -22,32 +22,32 @@ VE_TEST(node_signal_insert_fires_added) {
     VE_ASSERT_EQ(overlap, 0);  // single insert → overlap 0
 }
 
-VE_TEST(node_signal_insert_anon_fires_added) {
-    Node root("root");
+VE_TEST(data_signal_insert_anon_fires_added) {
+    Data root("root");
     std::string key;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string& k, int) { key = k; });
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string& k, int) { key = k; });
     root.append("");
     VE_ASSERT_EQ(key, "#0");  // first anon child → global index 0
 }
 
-VE_TEST(node_signal_insert_at_fires_key) {
-    Node root("root");
+VE_TEST(data_signal_insert_at_fires_key) {
+    Data root("root");
     root.append("a");
     root.append("b");
 
     std::string key;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string& k, int) { key = k; });
-    root.insert(new Node("mid"), 1);  // insert at index 1
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string& k, int) { key = k; });
+    root.insert(new Data("mid"), 1);  // insert at index 1
 
     VE_ASSERT_EQ(key, "mid");
 }
 
-VE_TEST(node_signal_insert_overlap_key) {
-    Node root("root");
+VE_TEST(data_signal_insert_overlap_key) {
+    Data root("root");
     root.append("item");
 
     std::string key;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string& k, int) { key = k; });
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string& k, int) { key = k; });
     root.append("item");  // second "item" → "item#1"
 
     VE_ASSERT_EQ(key, "item#1");
@@ -57,17 +57,17 @@ VE_TEST(node_signal_insert_overlap_key) {
 // NODE_CHILD_ADDED — batch insert
 // ============================================================================
 
-VE_TEST(node_signal_batch_insert_fires_once) {
-    Node root("root");
+VE_TEST(data_signal_batch_insert_fires_once) {
+    Data root("root");
     int fired = 0;
     std::string key;
     int overlap = -1;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string& k, int ov) {
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string& k, int ov) {
         key = k; overlap = ov; ++fired;
     });
 
-    Node::Nodes batch;
-    for (int i = 0; i < 5; ++i) batch.push_back(new Node("n" + std::to_string(i)));
+    Data::Datas batch;
+    for (int i = 0; i < 5; ++i) batch.push_back(new Data("n" + std::to_string(i)));
     root.insert(batch);
 
     VE_ASSERT_EQ(fired, 1);       // fires once for the whole batch
@@ -75,14 +75,14 @@ VE_TEST(node_signal_batch_insert_fires_once) {
     VE_ASSERT_EQ(overlap, 4);     // 5 children → overlap = 4
 }
 
-VE_TEST(node_signal_batch_insert_anon) {
-    Node root("root");
+VE_TEST(data_signal_batch_insert_anon) {
+    Data root("root");
     std::string key;
     int overlap = -1;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string& k, int ov) { key = k; overlap = ov; });
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string& k, int ov) { key = k; overlap = ov; });
 
-    Node::Nodes batch;
-    for (int i = 0; i < 3; ++i) batch.push_back(new Node(""));
+    Data::Datas batch;
+    for (int i = 0; i < 3; ++i) batch.push_back(new Data(""));
     root.insert(batch);
 
     VE_ASSERT_EQ(key, "#0");
@@ -93,13 +93,13 @@ VE_TEST(node_signal_batch_insert_anon) {
 // NODE_CHILD_REMOVED — take / remove
 // ============================================================================
 
-VE_TEST(node_signal_take_fires_removed) {
-    Node root("root");
+VE_TEST(data_signal_take_fires_removed) {
+    Data root("root");
     auto* c = root.append("child");
     int fired = 0;
     std::string key;
     int overlap = -1;
-    root.connect(Node::NODE_REMOVED, &root, [&](const std::string& k, int ov) {
+    root.connect(Data::DATA_REMOVED, &root, [&](const std::string& k, int ov) {
         key = k; overlap = ov; ++fired;
     });
     auto* taken = root.take(c);
@@ -110,27 +110,27 @@ VE_TEST(node_signal_take_fires_removed) {
     delete taken;
 }
 
-VE_TEST(node_signal_remove_overlap_key) {
-    Node root("root");
+VE_TEST(data_signal_remove_overlap_key) {
+    Data root("root");
     root.append("item");
     auto* second = root.append("item");  // item#1
     root.append("item");                 // item#2
 
     std::string key;
-    root.connect(Node::NODE_REMOVED, &root, [&](const std::string& k, int) { key = k; });
+    root.connect(Data::DATA_REMOVED, &root, [&](const std::string& k, int) { key = k; });
     root.take(second);
 
     VE_ASSERT_EQ(key, "item#1");
     delete second;
 }
 
-VE_TEST(node_signal_remove_anon) {
-    Node root("root");
+VE_TEST(data_signal_remove_anon) {
+    Data root("root");
     root.append("");
     auto* c = root.append("");
 
     std::string key;
-    root.connect(Node::NODE_REMOVED, &root, [&](const std::string& k, int) { key = k; });
+    root.connect(Data::DATA_REMOVED, &root, [&](const std::string& k, int) { key = k; });
     root.take(c);
 
     VE_ASSERT_EQ(key, "#1");
@@ -141,14 +141,14 @@ VE_TEST(node_signal_remove_anon) {
 // NODE_CHILD_REMOVED — clear
 // ============================================================================
 
-VE_TEST(node_signal_clear_fires_removed) {
-    Node root("root");
+VE_TEST(data_signal_clear_fires_removed) {
+    Data root("root");
     for (int i = 0; i < 10; ++i) root.append("n" + std::to_string(i));
 
     int fired = 0;
     std::string key;
     int overlap = -1;
-    root.connect(Node::NODE_REMOVED, &root, [&](const std::string& k, int ov) {
+    root.connect(Data::DATA_REMOVED, &root, [&](const std::string& k, int ov) {
         key = k; overlap = ov; ++fired;
     });
     root.clear();
@@ -158,10 +158,10 @@ VE_TEST(node_signal_clear_fires_removed) {
     VE_ASSERT_EQ(overlap, 9);     // 10 children → overlap = 9
 }
 
-VE_TEST(node_signal_clear_empty_no_fire) {
-    Node root("root");
+VE_TEST(data_signal_clear_empty_no_fire) {
+    Data root("root");
     int fired = 0;
-    root.connect(Node::NODE_REMOVED, &root, [&](const std::string&, int) { ++fired; });
+    root.connect(Data::DATA_REMOVED, &root, [&](const std::string&, int) { ++fired; });
     root.clear();
     VE_ASSERT_EQ(fired, 0);  // no children → no signal
 }
@@ -170,10 +170,10 @@ VE_TEST(node_signal_clear_empty_no_fire) {
 // SILENT flag — suppress signals
 // ============================================================================
 
-VE_TEST(node_signal_silent_suppresses_added) {
-    Node root("root");
+VE_TEST(data_signal_silent_suppresses_added) {
+    Data root("root");
     int fired = 0;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string&, int) { ++fired; });
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string&, int) { ++fired; });
     root.silent(true);
     root.append("x");
     VE_ASSERT_EQ(fired, 0);  // signal suppressed
@@ -183,11 +183,11 @@ VE_TEST(node_signal_silent_suppresses_added) {
     VE_ASSERT_EQ(fired, 1);  // signal fires again
 }
 
-VE_TEST(node_signal_silent_suppresses_removed) {
-    Node root("root");
+VE_TEST(data_signal_silent_suppresses_removed) {
+    Data root("root");
     auto* c = root.append("x");
     int fired = 0;
-    root.connect(Node::NODE_REMOVED, &root, [&](const std::string&, int) { ++fired; });
+    root.connect(Data::DATA_REMOVED, &root, [&](const std::string&, int) { ++fired; });
     root.silent(true);
     root.remove(c);
     VE_ASSERT_EQ(fired, 0);
@@ -199,14 +199,14 @@ VE_TEST(node_signal_silent_suppresses_removed) {
 }
 
 // ============================================================================
-// NODE_ACTIVATED — signal bubbling
+// DATA_ACTIVATED — signal bubbling
 // ============================================================================
 
-VE_TEST(node_signal_activate_fires_locally) {
-    Node root("root");
+VE_TEST(data_signal_activate_fires_locally) {
+    Data root("root");
     int64_t sig = -1;
     void* src_ptr = nullptr;
-    root.connect(Node::NODE_ACTIVATED, &root, [&](int64_t s, void* p) {
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int64_t s, void* p) {
         sig = s; src_ptr = p;
     });
     root.activate(42, &root);
@@ -215,14 +215,14 @@ VE_TEST(node_signal_activate_fires_locally) {
     VE_ASSERT(src_ptr == &root);
 }
 
-VE_TEST(node_signal_activate_bubbles_up) {
-    Node root("root");
+VE_TEST(data_signal_activate_bubbles_up) {
+    Data root("root");
     root.watch(true);
     auto* child = root.append("child");
 
     int64_t root_sig = -1;
     void* root_src = nullptr;
-    root.connect(Node::NODE_ACTIVATED, &root, [&](int64_t s, void* p) {
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int64_t s, void* p) {
         root_sig = s; root_src = p;
     });
 
@@ -232,33 +232,33 @@ VE_TEST(node_signal_activate_bubbles_up) {
     VE_ASSERT(root_src == child);       // source is child
 }
 
-VE_TEST(node_signal_activate_not_watching_stops_bubble) {
-    Node root("root");
+VE_TEST(data_signal_activate_not_watching_stops_bubble) {
+    Data root("root");
     // NOT watching → bubble should stop
     auto* child = root.append("child");
 
     int fired = 0;
-    root.connect(Node::NODE_ACTIVATED, &root, [&](int, void*) { ++fired; });
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int, void*) { ++fired; });
     child->activate(1, child);
 
     VE_ASSERT_EQ(fired, 0);  // root not watching → no bubble received
 }
 
-VE_TEST(node_signal_activate_silent_stops_bubble) {
-    Node root("root");
+VE_TEST(data_signal_activate_silent_stops_bubble) {
+    Data root("root");
     root.watch(true);
     auto* child = root.append("child");
     child->silent(true);
 
     int fired = 0;
-    root.connect(Node::NODE_ACTIVATED, &root, [&](int, void*) { ++fired; });
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int, void*) { ++fired; });
     child->activate(1, child);
 
     VE_ASSERT_EQ(fired, 0);  // child is silent → stops emission + bubbling
 }
 
-VE_TEST(node_signal_activate_deep_chain) {
-    Node root("root");
+VE_TEST(data_signal_activate_deep_chain) {
+    Data root("root");
     root.watch(true);
     auto* a = root.append("a");
     a->watch(true);
@@ -267,11 +267,11 @@ VE_TEST(node_signal_activate_deep_chain) {
     auto* c = b->append("c");
 
     int root_count = 0;
-    root.connect(Node::NODE_ACTIVATED, &root, [&](int, void*) { ++root_count; });
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int, void*) { ++root_count; });
     int a_count = 0;
-    a->connect(Node::NODE_ACTIVATED, a, [&](int, void*) { ++a_count; });
+    a->connect(Data::DATA_ACTIVATED, a, [&](int, void*) { ++a_count; });
     int b_count = 0;
-    b->connect(Node::NODE_ACTIVATED, b, [&](int, void*) { ++b_count; });
+    b->connect(Data::DATA_ACTIVATED, b, [&](int, void*) { ++b_count; });
 
     c->activate(7, c);  // c → b → a → root
 
@@ -281,30 +281,30 @@ VE_TEST(node_signal_activate_deep_chain) {
 }
 
 // ============================================================================
-// NODE_ACTIVATED — triggered by insert/remove
+// DATA_ACTIVATED — triggered by insert/remove
 // ============================================================================
 
-VE_TEST(node_signal_insert_triggers_activate) {
-    Node root("root");
+VE_TEST(data_signal_insert_triggers_activate) {
+    Data root("root");
     root.watch(true);
 
     int activated = 0;
-    root.connect(Node::NODE_ACTIVATED, &root, [&](int64_t sig, void*) {
-        if (sig == Node::NODE_ADDED) ++activated;
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int64_t sig, void*) {
+        if (sig == Data::DATA_ADDED) ++activated;
     });
 
     root.append("test");
     VE_ASSERT_EQ(activated, 1);
 }
 
-VE_TEST(node_signal_remove_triggers_activate) {
-    Node root("root");
+VE_TEST(data_signal_remove_triggers_activate) {
+    Data root("root");
     root.watch(true);
     auto* c = root.append("test");
 
     int activated = 0;
-    root.connect(Node::NODE_ACTIVATED, &root, [&](int64_t sig, void*) {
-        if (sig == Node::NODE_REMOVED) ++activated;
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int64_t sig, void*) {
+        if (sig == Data::DATA_REMOVED) ++activated;
     });
 
     root.remove(c);
@@ -315,12 +315,12 @@ VE_TEST(node_signal_remove_triggers_activate) {
 // Multiple signals — connect count tracking
 // ============================================================================
 
-VE_TEST(node_signal_copy_triggers_added_and_removed) {
-    Node src("src");
+VE_TEST(data_signal_copy_triggers_added_and_removed) {
+    Data src("src");
     src.append("head");
     src.append("tail");
 
-    Node dst("dst");
+    Data dst("dst");
     dst.append("tail");
     dst.append("extra");
 
@@ -332,20 +332,20 @@ VE_TEST(node_signal_copy_triggers_added_and_removed) {
     int removed_overlap = -1;
     Vector<std::string> events;
 
-    dst.connect(Node::NODE_ADDED, &dst, [&](const std::string& key, int overlap) {
+    dst.connect(Data::DATA_ADDED, &dst, [&](const std::string& key, int overlap) {
         ++added;
         added_key = key;
         added_overlap = overlap;
         events.push_back("added:" + key);
     });
-    dst.connect(Node::NODE_REMOVED, &dst, [&](const std::string& key, int overlap) {
+    dst.connect(Data::DATA_REMOVED, &dst, [&](const std::string& key, int overlap) {
         ++removed;
         removed_key = key;
         removed_overlap = overlap;
         events.push_back("removed:" + key);
     });
 
-    dst.copy(&src, Node::COPY_STRICT);
+    dst.copy(&src, Data::COPY_STRICT);
 
     VE_ASSERT_EQ(added, 1);
     VE_ASSERT_EQ(added_key, "head");
@@ -358,11 +358,11 @@ VE_TEST(node_signal_copy_triggers_added_and_removed) {
     VE_ASSERT_EQ(events[1], "added:head");
 }
 
-VE_TEST(node_signal_multiple_inserts_fires) {
-    Node root("root");
+VE_TEST(data_signal_multiple_inserts_fires) {
+    Data root("root");
     int fires = 0;
     int last_overlap = -1;
-    root.connect(Node::NODE_ADDED, &root, [&](const std::string&, int ov) {
+    root.connect(Data::DATA_ADDED, &root, [&](const std::string&, int ov) {
         last_overlap = ov; ++fires;
     });
 
@@ -375,16 +375,16 @@ VE_TEST(node_signal_multiple_inserts_fires) {
     VE_ASSERT_EQ(last_overlap, 0);  // each single insert → overlap 0
 }
 
-VE_TEST(node_signal_disconnect_stops_delivery) {
-    Node root("root");
+VE_TEST(data_signal_disconnect_stops_delivery) {
+    Data root("root");
     Object obs("obs");
     int fired = 0;
-    root.connect(Node::NODE_ADDED, &obs, [&](const std::string&, int) { ++fired; });
+    root.connect(Data::DATA_ADDED, &obs, [&](const std::string&, int) { ++fired; });
 
     root.append("a");
     VE_ASSERT_EQ(fired, 1);
 
-    root.disconnect(Node::NODE_ADDED, &obs);
+    root.disconnect(Data::DATA_ADDED, &obs);
     root.append("b");
     VE_ASSERT_EQ(fired, 1);  // disconnected, no more signals
 }

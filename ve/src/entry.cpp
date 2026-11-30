@@ -144,7 +144,7 @@ namespace entry {
 
 namespace {
 
-bool parseArgs(int argc, char** argv, Node* opts_n)
+bool parseArgs(int argc, char** argv, Data* opts_d)
 {
     auto& g = G();
     g.argc = argc;
@@ -157,9 +157,9 @@ bool parseArgs(int argc, char** argv, Node* opts_n)
     }
 
     // Every token, verbatim — VE-consumed or not.
-    Node* argv_n = opts_n->at("argv");
+    Data* argv_d = opts_d->at("argv");
     for (int i = 0; i < argc; ++i) {
-        if (argv[i]) argv_n->append("")->set(Var(std::string(argv[i])));
+        if (argv[i]) argv_d->append("")->set(Var(std::string(argv[i])));
     }
 
     bool terminal = false;
@@ -170,9 +170,9 @@ bool parseArgs(int argc, char** argv, Node* opts_n)
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if ((arg == "--config" || arg == "-c") && i + 1 < argc) {
-            opts_n->at("config_file")->set(Var(std::string(argv[++i])));
+            opts_d->at("config_file")->set(Var(std::string(argv[++i])));
         } else if (arg == "--verbose" || arg == "-v") {
-            opts_n->at("verbose")->set(Var(true));
+            opts_d->at("verbose")->set(Var(true));
         } else if (arg == "--terminal" || arg == "--local-terminal" || arg == "-t") {
             terminal = true;
         } else if (arg == "--remote" || arg == "--remote-terminal" || arg == "-r") {
@@ -201,9 +201,9 @@ bool parseArgs(int argc, char** argv, Node* opts_n)
             }
         } else if (arg[0] != '-') {
             if (isPluginPath(arg)) {
-                opts_n->at("plugins")->append("")->at("path")->set(Var(arg));
-            } else if (endsWith(arg, ".json") && !opts_n->find("config_file")) {
-                opts_n->at("config_file")->set(Var(arg));
+                opts_d->at("plugins")->append("")->at("path")->set(Var(arg));
+            } else if (endsWith(arg, ".json") && !opts_d->find("config_file")) {
+                opts_d->at("config_file")->set(Var(arg));
             }
         }
         // Anything else: not ours. It is already in the argv subtree.
@@ -214,14 +214,14 @@ bool parseArgs(int argc, char** argv, Node* opts_n)
         return false;
     }
     if (terminal) {
-        opts_n->at("modules/ve/client/terminal/stdio/enabled")->set(Var(true));
+        opts_d->at("modules/ve/client/terminal/stdio/enabled")->set(Var(true));
     }
     if (remote_terminal) {
         // A CLI remote terminal is a thin client.  Remember that distinction
         // explicitly so init() does not construct the application's drivers,
         // inference engines, and servers before attempting the TCP connection.
-        opts_n->at("remote_client")->set(Var(true));
-        Node* tcp = opts_n->at("modules/ve/client/terminal/tcp");
+        opts_d->at("remote_client")->set(Var(true));
+        Data* tcp = opts_d->at("modules/ve/client/terminal/tcp");
         tcp->at("enabled")->set(Var(true));
         tcp->at("config/host")->set(Var(remote_host));
         tcp->at("config/port")->set(Var(remote_port));
@@ -230,19 +230,19 @@ bool parseArgs(int argc, char** argv, Node* opts_n)
 }
 
 // Startup settings are applied after the file/caller overlay, before modules.
-bool applyRuntimeSettings(Node* entry_n)
+bool applyRuntimeSettings(Data* entry_d)
 {
-    std::string app = entry_n->get("app").toString();
+    std::string app = entry_d->get("app").toString();
     if (!app.empty()) G().app_name = app;
-    else if (!G().app_name.empty()) entry_n->set("app", G().app_name);
-    return log::configure(entry_n);
+    else if (!G().app_name.empty()) entry_d->set("app", G().app_name);
+    return log::configure(entry_d);
 }
 
 } // anon
 
 // --- setup -----------------------------------------------------------------
 
-bool setup(Node* options_n)
+bool setup(Data* options_d)
 {
     auto& g = G();
 
@@ -254,15 +254,15 @@ bool setup(Node* options_n)
     bool config_missing = false;
     bool verbose = false;
     bool verbose_overridden = false;
-    if (options_n) {
-        config_file = options_n->get("config_file").toString();
-        verbose_overridden = options_n->find("verbose") != nullptr;
-        verbose = options_n->get("verbose").toBool(false);
-        g.app_name = options_n->get("app").toString(g.app_name);
+    if (options_d) {
+        config_file = options_d->get("config_file").toString();
+        verbose_overridden = options_d->find("verbose") != nullptr;
+        verbose = options_d->get("verbose").toBool(false);
+        g.app_name = options_d->get("app").toString(g.app_name);
     }
     g.verbose = verbose;
 
-    Node* entry_n = n("ve/entry");
+    Data* entry_d = d("ve/entry");
 
     // 2. Load the single startup config file. A missing file is not an error —
     //    every setting has a built-in default.
@@ -275,13 +275,13 @@ bool setup(Node* options_n)
         std::string content = readFile(config_file);
         if (content.empty()) {
             config_missing = true;
-        } else if (!schema::toNode<schema::JsonS>(entry_n, content)) {
+        } else if (!schema::toData<schema::JsonS>(entry_d, content)) {
             veLogE << "[ve/entry] Config parse failed: " << config_file;
             return false;
         } else {
             config_loaded = true;
             if (!verbose_overridden) {
-                verbose = entry_n->get("verbose").toBool(false);
+                verbose = entry_d->get("verbose").toBool(false);
                 g.verbose = verbose;
             }
         }
@@ -289,7 +289,7 @@ bool setup(Node* options_n)
 
     // 3. Refuse a config that asks for a newer VE rather than silently
     //    ignoring the parts this build does not understand.
-    int required = entry_n->get("version").toInt(0);
+    int required = entry_d->get("version").toInt(0);
     if (required > VE_ENTRY_VERSION) {
         veLogE << "[ve/entry] Config requires VE version " << required
                << ", this build supports " << VE_ENTRY_VERSION;
@@ -301,25 +301,25 @@ bool setup(Node* options_n)
     // the CLI's first element onto the file's first element and silently
     // replace it. Keep the documented load order instead: file entries first,
     // then positional .so/.dll/.dylib arguments.
-    if (options_n) {
-        if (Node* cli_plugins = options_n->find("plugins")) {
-            Node* file_plugins = entry_n->at("plugins");
-            for (Node* spec : *cli_plugins) {
-                file_plugins->append("")->copy(spec, Node::COPY_STRICT);
+    if (options_d) {
+        if (Data* cli_plugins = options_d->find("plugins")) {
+            Data* file_plugins = entry_d->at("plugins");
+            for (Data* spec : *cli_plugins) {
+                file_plugins->append("")->copy(spec, Data::COPY_STRICT);
             }
             // The list has already been merged above; exclude it from the
             // ordinary CLI overlay below.
-            options_n->erase("plugins");
+            options_d->erase("plugins");
         }
     }
 
     // 5. Overlay caller options — CLI wins over the file.
-    entry_n->copy(options_n);
+    entry_d->copy(options_d);
 
     // 6. Apply log settings before module resources are created.
-    if (!applyRuntimeSettings(entry_n)) return false;
+    if (!applyRuntimeSettings(entry_d)) return false;
 
-    g.verbose = entry_n->get("verbose").toBool(false);
+    g.verbose = entry_d->get("verbose").toBool(false);
     if (g.verbose) {
         if (config_missing) veLogW << "[ve/entry] Config file empty or missing: " << config_file;
         if (config_loaded) veLogI << "[ve/entry] Config loaded: " << config_file;
@@ -330,7 +330,7 @@ bool setup(Node* options_n)
 
 bool setup(int argc, char** argv)
 {
-    Node opts("options");
+    Data opts("options");
     if (!parseArgs(argc, argv, &opts)) {
         return false;
     }
@@ -339,7 +339,7 @@ bool setup(int argc, char** argv)
 
 bool setup(const std::string& config_file)
 {
-    Node opts("options");
+    Data opts("options");
     opts.at("config_file")->set(Var(config_file));
     return setup(&opts);
 }
@@ -351,15 +351,15 @@ void init()
     auto& g = G();
     g.deinitializing = false;
     const bool verbose = g.verbose;
-    Node* entry_n = n("ve/entry");
+    Data* entry_d = d("ve/entry");
 
     // Load configured plugins in declaration order.
-    if (Node* plugins = entry_n->find("plugins")) {
-        auto load_plugin = [verbose](Node* spec) {
-            Node* path_node = spec->find("path");
-            if (!path_node || !spec->get("enabled").toBool(true)) return;
+    if (Data* plugins = entry_d->find("plugins")) {
+        auto load_plugin = [verbose](Data* spec) {
+            Data* path_d = spec->find("path");
+            if (!path_d || !spec->get("enabled").toBool(true)) return;
 
-            std::string path = path_node->getString();
+            std::string path = path_d->getString();
             if (path.empty() || !plugin::load(path, verbose)) return;
 
             int min_api = spec->get("min_api").toInt(0);
@@ -376,17 +376,17 @@ void init()
         if (plugins->find("path")) {
             load_plugin(plugins);
         } else {
-            for (Node* spec : plugins->children()) load_plugin(spec);
+            for (Data* spec : plugins->children()) load_plugin(spec);
         }
     }
 
     auto& module_factory = module::factory();
-    Node* modules_config = entry_n->at("modules");
-    const bool remote_client = entry_n->get("remote_client").toBool(false);
+    Data* modules_config = entry_d->at("modules");
+    const bool remote_client = entry_d->get("remote_client").toBool(false);
 
     Vector<std::string> blacklist;
-    if (Node* black = entry_n->find("blacklist")) {
-        for (Node* item : black->children()) blacklist.push_back(item->getString());
+    if (Data* black = entry_d->find("blacklist")) {
+        for (Data* item : black->children()) blacklist.push_back(item->getString());
     }
 
     struct Candidate {
@@ -421,8 +421,8 @@ void init()
         }
 
         int priority = 100;
-        if (Node* factory_node = module_factory.node(key, VE_FACTORY_KEY_SEP)) {
-            priority = factory_node->get("priority").toInt(100);
+        if (Data* factory_d = module_factory.data(key, VE_FACTORY_KEY_SEP)) {
+            priority = factory_d->get("priority").toInt(100);
         }
         selected[key] = 1;
         module_tree[parentKey(key)].push_back(Candidate{key, priority});
@@ -458,16 +458,16 @@ void init()
     // Materialize nodes and slots in the selected hierarchy/priority order.
     g.modules.clear();
     g.modules.reserve(keys.size());
-    Node* root = node::root();
+    Data* root = data::root();
     for (const auto& key : keys) {
         std::string path = keyToPath(key);
-        Node* module_node = root->atPath(path);
-        if (Node* config = modules_config->find(path)) module_node->copy(config);
+        Data* module_d = root->atPath(path);
+        if (Data* config = modules_config->find(path)) module_d->copy(config);
 
         ModuleSlot slot;
         slot.key = key;
-        if (Node* factory_node = module_factory.node(key, VE_FACTORY_KEY_SEP)) {
-            slot.priority = factory_node->get("priority").toInt(100);
+        if (Data* factory_d = module_factory.data(key, VE_FACTORY_KEY_SEP)) {
+            slot.priority = factory_d->get("priority").toInt(100);
         }
         g.modules.push_back(std::move(slot));
     }
@@ -495,11 +495,11 @@ void init()
     }
 
     for (int i = 0; i < module_count; ++i) {
-        Node* module_node = root->find(keyToPath(g.modules[i].key));
-        Node* dependencies = module_node ? module_node->find("depends") : nullptr;
+        Data* module_d = root->find(keyToPath(g.modules[i].key));
+        Data* dependencies = module_d ? module_d->find("depends") : nullptr;
         if (!dependencies) continue;
 
-        for (Node* dependency : *dependencies) {
+        for (Data* dependency : *dependencies) {
             std::string dependency_key = dependency->getString();
             auto dependency_it = key_to_index.find(dependency_key);
             if (dependency_it == key_to_index.end()) {
@@ -547,12 +547,12 @@ void init()
         if (verbose) veLogI << "[ve/entry] Creating module: " << slot.key;
         try {
             const auto& const_factory = module_factory;
-            Node* factory_node = const_factory.node(slot.key, VE_FACTORY_KEY_SEP);
-            slot.instance = (factory_node && factory_node->get().isCallable())
-                ? static_cast<Module*>(factory_node->get().invoke().toPointer())
+            Data* factory_d = const_factory.data(slot.key, VE_FACTORY_KEY_SEP);
+            slot.instance = (factory_d && factory_d->get().isCallable())
+                ? static_cast<Module*>(factory_d->get().invoke().toPointer())
                 : nullptr;
-            if (slot.instance && factory_node) {
-                factory_node->at("instance")->set(Var(static_cast<void*>(slot.instance)));
+            if (slot.instance && factory_d) {
+                factory_d->at("instance")->set(Var(static_cast<void*>(slot.instance)));
             }
         } catch (const std::exception& e) {
             veLogE << "[ve/entry] Module create failed (" << slot.key << "): " << e.what();

@@ -2,7 +2,7 @@
 // schema.cpp — Schema::build + format export/import implementations
 // ----------------------------------------------------------------------------
 #include "ve/core/schema.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/impl/json.h"
 #include "ve/core/impl/bin.h"
 #include "ve/core/impl/xml.h"
@@ -14,11 +14,12 @@ namespace ve {
 // Schema::build
 // ============================================================================
 
-void Schema::build(Node* node) const
+void Schema::build(Data* d) const
 {
-    if (!node) return;
+    if (!d) return;
+    d->reserve(static_cast<int>(fields.size()));
     for (auto& f : fields) {
-        if (f.sub) f.sub->build(node->append(f.name));
+        if (f.sub) f.sub->build(d->append(f.name));
     }
 }
 
@@ -28,7 +29,7 @@ void Schema::build(Node* node) const
 
 namespace schema {
 
-JsonS::ExportOptions JsonS::ExportOptions::fromNode(const Node* opts)
+JsonS::ExportOptions JsonS::ExportOptions::fromData(const Data* opts)
 {
     ExportOptions o;
     if (!opts) return o;
@@ -42,14 +43,14 @@ JsonS::ExportOptions JsonS::ExportOptions::fromNode(const Node* opts)
     return o;
 }
 
-std::string JsonS::fromNode(const Node* node, int indent)
+std::string JsonS::fromData(const Data* d, int indent)
 {
     ExportOptions o;
     o.indent = indent;
-    return fromNode(node, o);
+    return fromData(d, o);
 }
 
-std::string JsonS::fromNode(const Node* node, const JsonS::ExportOptions& options)
+std::string JsonS::fromData(const Data* d, const JsonS::ExportOptions& options)
 {
     impl::json::ExportOpts o;
     o.indent      = options.indent;
@@ -59,48 +60,48 @@ std::string JsonS::fromNode(const Node* node, const JsonS::ExportOptions& option
     o.depth       = options.depth;
     o.decimal_places = options.decimal_places;
     o.zero_epsilon = options.zero_epsilon;
-    return impl::json::exportTree(node, o);
+    return impl::json::exportTree(d, o);
 }
 
-bool JsonS::toNode(Node* node, const std::string& data)
+bool JsonS::toData(Data* d, const std::string& data)
 {
-    return impl::json::importTree(node, data);
+    return impl::json::importTree(d, data);
 }
 
-bool JsonS::toNode(Node* node, const std::string& data, int copy_flags)
+bool JsonS::toData(Data* d, const std::string& data, int copy_flags)
 {
-    return impl::json::importTree(node, data, copy_flags);
+    return impl::json::importTree(d, data, copy_flags);
 }
 
 // ============================================================================
 // BinS
 // ============================================================================
 
-Bytes BinS::fromNode(const Node* node)
+Bytes BinS::fromData(const Data* d)
 {
-    return impl::bin::exportTree(node);
+    return impl::bin::exportTree(d);
 }
 
-Bytes BinS::fromNode(const Node* node, const BinS::ExportOptions& options)
+Bytes BinS::fromData(const Data* d, const BinS::ExportOptions& options)
 {
-    return impl::bin::exportTree(node, options.auto_ignore);
+    return impl::bin::exportTree(d, options.auto_ignore);
 }
 
-bool BinS::toNode(Node* node, const uint8_t* data, size_t len)
+bool BinS::toData(Data* d, const uint8_t* data, size_t len)
 {
-    return impl::bin::importTree(node, data, len);
+    return impl::bin::importTree(d, data, len);
 }
 
-bool BinS::toNode(Node* node, const uint8_t* data, size_t len, int copy_flags)
+bool BinS::toData(Data* d, const uint8_t* data, size_t len, int copy_flags)
 {
-    return impl::bin::importTree(node, data, len, copy_flags);
+    return impl::bin::importTree(d, data, len, copy_flags);
 }
 
 // ============================================================================
 // XmlS
 // ============================================================================
 
-XmlS::ExportOptions XmlS::ExportOptions::fromNode(const Node* opts)
+XmlS::ExportOptions XmlS::ExportOptions::fromData(const Data* opts)
 {
     ExportOptions o;
     if (!opts) return o;
@@ -112,14 +113,14 @@ XmlS::ExportOptions XmlS::ExportOptions::fromNode(const Node* opts)
     return o;
 }
 
-std::string XmlS::fromNode(const Node* node, int indent)
+std::string XmlS::fromData(const Data* d, int indent)
 {
     ExportOptions o;
     o.indent = indent;
-    return fromNode(node, o);
+    return fromData(d, o);
 }
 
-std::string XmlS::fromNode(const Node* node, const XmlS::ExportOptions& options)
+std::string XmlS::fromData(const Data* d, const XmlS::ExportOptions& options)
 {
     impl::xml::ExportOpts o;
     o.indent      = options.indent;
@@ -127,29 +128,29 @@ std::string XmlS::fromNode(const Node* node, const XmlS::ExportOptions& options)
     o.newline     = options.newline;
     o.tail        = options.tail;
     o.depth       = options.depth;
-    return impl::xml::exportTree(node, o);
+    return impl::xml::exportTree(d, o);
 }
 
-bool XmlS::toNode(Node* node, const std::string& data)
+bool XmlS::toData(Data* d, const std::string& data)
 {
-    return impl::xml::importTree(node, data);
+    return impl::xml::importTree(d, data);
 }
 
-bool XmlS::toNode(Node* node, const std::string& data, int copy_flags)
+bool XmlS::toData(Data* d, const std::string& data, int copy_flags)
 {
-    return impl::xml::importTree(node, data, copy_flags);
+    return impl::xml::importTree(d, data, copy_flags);
 }
 
 // ============================================================================
 // VarS
 // ============================================================================
 
-static Var nodeToVarImpl(const Node* node, const VarS::ExportOptions& options)
+static Var dataToVarImpl(const Data* d, const VarS::ExportOptions& options)
 {
-    if (!node) return Var();
+    if (!d) return Var();
 
-    auto all_children = node->children();
-    Vector<const Node*> visible_children;
+    auto all_children = d->children();
+    Vector<const Data*> visible_children;
     visible_children.reserve(all_children.sizeAsInt());
     for (auto* child : all_children) {
         if (options.auto_ignore && child && !child->name().empty() && child->name()[0] == '_') {
@@ -160,7 +161,7 @@ static Var nodeToVarImpl(const Node* node, const VarS::ExportOptions& options)
 
     const int nch = visible_children.sizeAsInt();
     if (nch == 0) {
-        return node->get();
+        return d->get();
     }
 
     // First child has empty name => List
@@ -168,22 +169,22 @@ static Var nodeToVarImpl(const Node* node, const VarS::ExportOptions& options)
         Var::ListV list;
         list.reserve(nch);
         for (auto* c : visible_children) {
-            list.push_back(nodeToVarImpl(c, options));
+            list.push_back(dataToVarImpl(c, options));
         }
         return Var(std::move(list));
     }
 
     // Otherwise => Dict
     Var::DictV dict;
-    const bool hasVal = !node->get().isNull();
+    const bool hasVal = !d->get().isNull();
     
     if (hasVal) {
-        dict["_value"] = node->get();
+        dict["_value"] = d->get();
     }
 
     Strings names;
-    Hash<Vector<const Node*>> named_groups;
-    Vector<const Node*> anonymous_children;
+    Hash<Vector<const Data*>> named_groups;
+    Vector<const Data*> anonymous_children;
     Hash<char> seen;
     for (auto* child : visible_children) {
         if (child->name().empty()) {
@@ -199,14 +200,14 @@ static Var nodeToVarImpl(const Node* node, const VarS::ExportOptions& options)
 
     for (auto& nm : names) {
         auto& group = named_groups[nm];
-        dict[nm] = nodeToVarImpl(group[0], options);
+        dict[nm] = dataToVarImpl(group[0], options);
     }
 
     if (!anonymous_children.empty()) {
         Var::ListV list;
         list.reserve(anonymous_children.size());
         for (auto* c : anonymous_children) {
-            list.push_back(nodeToVarImpl(c, options));
+            list.push_back(dataToVarImpl(c, options));
         }
         dict[""] = Var(std::move(list));
     }
@@ -214,99 +215,99 @@ static Var nodeToVarImpl(const Node* node, const VarS::ExportOptions& options)
     return Var(std::move(dict));
 }
 
-Var VarS::fromNode(const Node* node)
+Var VarS::fromData(const Data* d)
 {
-    return fromNode(node, VarS::ExportOptions{});
+    return fromData(d, VarS::ExportOptions{});
 }
 
-Var VarS::fromNode(const Node* node, const VarS::ExportOptions& options)
+Var VarS::fromData(const Data* d, const VarS::ExportOptions& options)
 {
-    return nodeToVarImpl(node, options);
+    return dataToVarImpl(d, options);
 }
 
-static void resetNodeContent(Node* node)
+static void resetDataContent(Data* d)
 {
-    if (!node) return;
-    node->clear();
-    node->set(Var());
+    if (!d) return;
+    d->clear();
+    d->set(Var());
 }
 
-static void clearAnonymousChildren(Node* node)
+static void clearAnonymousChildren(Data* d)
 {
-    if (!node) return;
-    for (int i = node->count() - 1; i >= 0; --i) {
-        auto* child = node->child(i);
+    if (!d) return;
+    for (int i = d->count() - 1; i >= 0; --i) {
+        auto* child = d->child(i);
         if (child && child->name().empty())
-            node->remove(child);
+            d->remove(child);
     }
 }
 
-static Node* ensureSchemaChild(Node* node, const std::string& key)
+static Data* ensureSchemaChild(Data* d, const std::string& key)
 {
-    if (!node) return nullptr;
+    if (!d) return nullptr;
 
-    while (node->count(key) > 1)
-        node->remove(key, node->count(key) - 1);
+    while (d->count(key) > 1)
+        d->remove(key, d->count(key) - 1);
 
-    if (auto* child = node->child(key)) {
-        resetNodeContent(child);
+    if (auto* child = d->child(key)) {
+        resetDataContent(child);
         return child;
     }
-    return node->append(key);
+    return d->append(key);
 }
 
-static void varToNodeImpl(const Var& var, Node* node)
+static void varToDataImpl(const Var& var, Data* d)
 {
-    if (!node) return;
+    if (!d) return;
 
     if (var.type() == Var::DICT) {
         auto& dict = var.toDict();
         for (auto& kv : dict) {
             if (kv.first == "_value") {
-                node->set(kv.second);
+                d->set(kv.second);
             } else if (kv.first.empty()) {
                 // Anonymous children list
-                clearAnonymousChildren(node);
+                clearAnonymousChildren(d);
                 if (kv.second.type() == Var::LIST) {
                     for (auto& elem : kv.second.toList()) {
-                        varToNodeImpl(elem, node->append());
+                        varToDataImpl(elem, d->append());
                     }
                 }
             } else {
                 // Named child
-                Node* c = ensureSchemaChild(node, kv.first);
+                Data* c = ensureSchemaChild(d, kv.first);
                 if (!c) continue;
                 
                 if (kv.second.type() == Var::LIST) {
                     for (auto& elem : kv.second.toList()) {
-                        varToNodeImpl(elem, c->append());
+                        varToDataImpl(elem, c->append());
                     }
                 } else {
-                    varToNodeImpl(kv.second, c);
+                    varToDataImpl(kv.second, c);
                 }
             }
         }
     } else if (var.type() == Var::LIST) {
         auto& list = var.toList();
         for (auto& elem : list) {
-            varToNodeImpl(elem, node->append());
+            varToDataImpl(elem, d->append());
         }
     } else {
-        node->set(var);
+        d->set(var);
     }
 }
 
-bool VarS::toNode(Node* node, const Var& data)
+bool VarS::toData(Data* d, const Var& data)
 {
-    return toNode(node, data, Node::COPY_DEFAULT);
+    return toData(d, data, Data::COPY_DEFAULT);
 }
 
-bool VarS::toNode(Node* node, const Var& data, int copy_flags)
+bool VarS::toData(Data* d, const Var& data, int copy_flags)
 {
-    if (!node) return false;
-    Node parsed("var_import");
-    varToNodeImpl(data, &parsed);
-    node->copy(&parsed, copy_flags);
+    if (!d) return false;
+    Data parsed("var_import");
+    varToDataImpl(data, &parsed);
+    d->copy(&parsed, copy_flags);
     return true;
 }
 
@@ -314,7 +315,7 @@ bool VarS::toNode(Node* node, const Var& data, int copy_flags)
 // MdS
 // ============================================================================
 
-MdS::ExportOptions MdS::ExportOptions::fromNode(const Node* opts)
+MdS::ExportOptions MdS::ExportOptions::fromData(const Data* opts)
 {
     ExportOptions o;
     if (!opts) return o;
@@ -323,24 +324,24 @@ MdS::ExportOptions MdS::ExportOptions::fromNode(const Node* opts)
     return o;
 }
 
-std::string MdS::fromNode(const Node* node)
+std::string MdS::fromData(const Data* d)
 {
-    return fromNode(node, ExportOptions{});
+    return fromData(d, ExportOptions{});
 }
 
-std::string MdS::fromNode(const Node* node, const MdS::ExportOptions& options)
+std::string MdS::fromData(const Data* d, const MdS::ExportOptions& options)
 {
-    return impl::md::exportTree(node, options.auto_ignore, options.depth);
+    return impl::md::exportTree(d, options.auto_ignore, options.depth);
 }
 
-bool MdS::toNode(Node* node, const std::string& data)
+bool MdS::toData(Data* d, const std::string& data)
 {
-    return impl::md::importTree(node, data);
+    return impl::md::importTree(d, data);
 }
 
-bool MdS::toNode(Node* node, const std::string& data, int copy_flags)
+bool MdS::toData(Data* d, const std::string& data, int copy_flags)
 {
-    return impl::md::importTree(node, data, copy_flags);
+    return impl::md::importTree(d, data, copy_flags);
 }
 
 // ============================================================================
@@ -358,30 +359,30 @@ static struct BuiltinFormatRegistrar {
     BuiltinFormatRegistrar() {
         // json
         registerSchemaFormat("json", {
-            [](const Node* n, const Node* o) { return JsonS::fromNode(n, JsonS::ExportOptions::fromNode(o)); },
-            [](Node* n, const std::string& d) { return impl::json::importTree(n, d); }
+            [](const Data* n, const Data* o) { return JsonS::fromData(n, JsonS::ExportOptions::fromData(o)); },
+            [](Data* n, const std::string& d) { return impl::json::importTree(n, d); }
         });
         // xml
         registerSchemaFormat("xml", {
-            [](const Node* n, const Node* o) { return XmlS::fromNode(n, XmlS::ExportOptions::fromNode(o)); },
-            [](Node* n, const std::string& d) { return impl::xml::importTree(n, d); }
+            [](const Data* n, const Data* o) { return XmlS::fromData(n, XmlS::ExportOptions::fromData(o)); },
+            [](Data* n, const std::string& d) { return impl::xml::importTree(n, d); }
         });
         // md
         registerSchemaFormat("md", {
-            [](const Node* n, const Node* o) { return MdS::fromNode(n, MdS::ExportOptions::fromNode(o)); },
-            [](Node* n, const std::string& d) { return impl::md::importTree(n, d); }
+            [](const Data* n, const Data* o) { return MdS::fromData(n, MdS::ExportOptions::fromData(o)); },
+            [](Data* n, const std::string& d) { return impl::md::importTree(n, d); }
         });
         registerSchemaFormat("dump", {
-            [](const Node* n, const Node* o) { return n->dump(o ? o->get("depth").toInt(-1) : -1); },
+            [](const Data* n, const Data* o) { return n->dump(o ? o->get("depth").toInt(-1) : -1); },
             {}
         });
         // bin: raw bytes in std::string both ways
         registerSchemaFormat("bin", {
-            [](const Node* n, const Node*) {
+            [](const Data* n, const Data*) {
                 auto bytes = impl::bin::exportTree(n);
                 return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
             },
-            [](Node* n, const std::string& d) {
+            [](Data* n, const std::string& d) {
                 return impl::bin::importTree(n, reinterpret_cast<const uint8_t*>(d.data()), d.size());
             }
         });
@@ -406,18 +407,18 @@ std::vector<std::string> schemaFormatNames()
     return names;
 }
 
-std::string schemaFromNode(const std::string& name, const Node* node, const Node* opts)
+std::string schemaFromData(const std::string& name, const Data* d, const Data* opts)
 {
     auto& reg = formatRegistry();
     auto it = reg.find(name);
-    return it == reg.end() ? std::string() : it->second.fromNodeFn(node, opts);
+    return it == reg.end() ? std::string() : it->second.fromDataFn(d, opts);
 }
 
-bool schemaToNode(const std::string& name, Node* node, const std::string& data)
+bool schemaToData(const std::string& name, Data* d, const std::string& data)
 {
     auto& reg = formatRegistry();
     auto it = reg.find(name);
-    return it != reg.end() && it->second.toNodeFn && it->second.toNodeFn(node, data);
+    return it != reg.end() && it->second.toDataFn && it->second.toDataFn(d, data);
 }
 
 } // namespace schema

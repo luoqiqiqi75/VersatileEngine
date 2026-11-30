@@ -13,7 +13,7 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 namespace detail {
 
@@ -299,7 +299,7 @@ public:
     friend std::ostream& operator<<(std::ostream& os, const Var& v);
 
 private:
-    friend class Node;
+    friend class Data;
 
     template<typename T> struct SharedData;
 

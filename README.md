@@ -21,14 +21,14 @@ VersatileEngine (**VE**, aka **VeryEasy**) is a pure C++17 core plus a set of ad
 VE is not meant to replace Qt, ROS, DDS, web stacks, or your application framework.
 It is meant to connect them through one inspectable model.
 
-The nickname **VeryEasy** reflects the design philosophy: **99% configuration through JSON → Node tree, minimal C++ code**.
+The nickname **VeryEasy** reflects the design philosophy: **99% configuration through JSON → Data tree, minimal C++ code**.
 Modules focus on business logic, not configuration plumbing. `ve.exe + config.json` gets you running without writing a single line of C++.
 
 Detailed design lineage is in [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Why VE
 
-- **Data tree as system bus**: `ve::Node` is both state storage and observation surface.
+- **Data tree as system bus**: `ve::Data` is both state storage and observation surface.
 - **Glue layer, not forced rewrite**: adapters translate existing systems into the node tree instead of imposing a new business framework.
 - **Same model for local and remote access**: C++, Terminal, HTTP, WebSocket, binary IPC, and DDS all talk to the same tree.
 - **Runtime-first debugging**: production processes can be inspected with terminal commands, HTTP, or WebSocket without custom debug tooling.
@@ -44,7 +44,7 @@ Detailed design lineage is in [docs/HISTORY.md](docs/HISTORY.md).
 |  Terminal REPL | HTTP API | WebSocket push | TCP Binary IPC     |
 +-----------------------------------------------------------------+
 |  Core Layer                              ve/ (pure C++17)       |
-|  Node | Var | Object | Command | Module | Entry | Loop          |
+|  Data | Var | Object | Command | Module | Entry | Loop          |
 +-----------------------------------------------------------------+
 ```
 
@@ -76,7 +76,7 @@ The VE layer exists to map those worlds into one shared tree and one consistent 
 
 The same process can expose:
 
-- direct in-process C++ access through `ve::n()`
+- direct in-process C++ access through `ve::d()`
 - terminal REPL on TCP port `10100` (bare output, default for scripts & AI agents)
 - terminal REPL on TCP port `10000` (banner/title/color, human-only)
 - HTTP node inspection on port `12000`
@@ -138,7 +138,7 @@ cmake --build build_test --target ve_test --config Debug
 | `VE_BUILD_DDS` | ON | Build `ros/` -> `libvedds` (needs FastDDS) |
 | `VE_BUILD_RTT` | ON | Build `rtt/` -> `libvertt` (pure C++) |
 | `VE_INSTALL` | OFF | Install VE library, headers and CMake config |
-| `VE_SANITIZE_THREAD` | OFF | Build libve and tests with ThreadSanitizer (GCC/Clang only); skips `test_node_bench.cpp`. If TSan aborts with "unexpected memory mapping", run under `setarch $(uname -m) -R` |
+| `VE_SANITIZE_THREAD` | OFF | Build libve and tests with ThreadSanitizer (GCC/Clang only); skips `test_data_bench.cpp`. If TSan aborts with "unexpected memory mapping", run under `setarch $(uname -m) -R` |
 
 Local per-developer overrides go in `cmake/_local.cmake` (gitignored):
 
@@ -178,29 +178,29 @@ target_link_libraries(myapp PRIVATE VersatileEngine::ve)
 ### Data Tree Operations (Pure C++)
 
 ```cpp
-#include <ve/core/node.h>
+#include <ve/core/data.h>
 
 // Access nodes by slash path (auto-created)
-auto* power = ve::n("/robot/state/power");
+auto* power = ve::d("/robot/state/power");
 power->set(1);                       // implicit Var construction — no ve::Var(...) needed
 
 // Read value (get("path") returns a Var; getInt/getDouble/getString read typed)
-int val = ve::n("/robot/state/power")->getInt();
+int val = ve::d("/robot/state/power")->getInt();
 
 // Listen for value changes
-power->connect(ve::Node::NODE_CHANGED, myObj, [](const ve::Var& args) {
+power->connect(ve::Data::DATA_CHANGED, myObj, [](const ve::Var& args) {
     // args is {new_value, old_value}
 });
 
 // Subtree watching (bubbling)
-auto* state = ve::n("/robot/state");
+auto* state = ve::d("/robot/state");
 state->watch(true);
-state->connect(ve::Node::NODE_ACTIVATED, myObj, [](const ve::Var& args) {
+state->connect(ve::Data::DATA_ACTIVATED, myObj, [](const ve::Var& args) {
     // triggered when any descendant changes
 });
 
 // Slash-path accessor (shorthand)
-auto* speed = ve::n("robot/config/speed");
+auto* speed = ve::d("robot/config/speed");
 speed->set(1.5);
 ```
 
@@ -212,7 +212,7 @@ speed->set(1.5);
 class MyModule : public ve::Module
 {
     void init() override {
-        ve::n("/robot/state/power")->set(0);
+        ve::d("/robot/state/power")->set(0);
     }
 
     void prepare() override {
@@ -324,19 +324,19 @@ VE is designed for real-time systems with minimal overhead:
 
 | Operation | Performance | Notes |
 |-----------|-------------|-------|
-| Node creation | ~50ns | Pool-allocated, inline storage |
+| Data creation | ~50ns | Pool-allocated, inline storage |
 | Value set + signal | ~200ns | Includes observer dispatch |
-| Path lookup (`ve::n()`) | ~100ns/segment | Hash-based, cached |
+| Path lookup (`ve::d()`) | ~100ns/segment | Hash-based, cached |
 | JSON export (10K nodes) | ~5ms | simdjson backend |
 | Binary export (10K nodes) | ~2ms | Zero-copy MessagePack |
 | MD import (667 lines) | <10ms | Lightweight heading parser |
 | WebSocket push latency | <1ms | Direct observer → socket |
 
-Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/test/test_node_bench.cpp` for reproducible tests.
+Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/test/test_data_bench.cpp` for reproducible tests.
 
 **Comparison with alternatives**:
 
-| Feature | VE | Qt QObject | ROS2 Node | JSON-RPC |
+| Feature | VE | Qt QObject | ROS2 Data | JSON-RPC |
 |---------|----|-----------|-----------| ---------|
 | Tree structure | ✅ Native | ❌ Manual | ❌ Manual | ❌ Manual |
 | Change observation | ✅ Signals | ✅ Signals | ✅ Topics | ❌ Polling |
@@ -347,12 +347,12 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 
 ## Core API Quick Reference
 
-### Node Navigation
+### Data Navigation
 
 | Method | Description | Example |
 |--------|-------------|---------|
-| `ve::n("path")` | Global slash-path accessor that creates missing nodes | `ve::n("robot/state/power")` |
-| `node::root()` | Global root node | `ve::node::root()` |
+| `ve::d("path")` | Global slash-path accessor that creates missing nodes | `ve::d("robot/state/power")` |
+| `data::root()` | Global root node | `ve::data::root()` |
 | `find(path)` | Read-only path lookup | `node->find("state/power")` |
 | `at(path)` | Path lookup with creation | `node->at("state/power")` |
 | `child(name, overlap)` | Get named child by overlap index | `node->child("item", 1)` |
@@ -362,14 +362,14 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 | `copy(other)` | Sync value and subtree from another node | `node->copy(template_node)` |
 | `path()` | Full path from root | `node->path()` |
 
-### Node Signals
+### Data Signals
 
 | Signal | Description |
 |--------|-------------|
-| `NODE_CHANGED` | Node's own value changed |
-| `NODE_ACTIVATED` | Any descendant changed (requires `watch(true)`) |
-| `NODE_ADDED` | Direct child node added |
-| `NODE_REMOVED` | Direct child node removed |
+| `DATA_CHANGED` | Data's own value changed |
+| `DATA_ACTIVATED` | Any descendant changed (requires `watch(true)`) |
+| `DATA_ADDED` | Direct child node added |
+| `DATA_REMOVED` | Direct child node removed |
 
 ### Var Types
 
@@ -395,7 +395,7 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 | Terminal (human) | 10000 | TCP text | REPL with banner/title/color. Human interactive only. |
 | Binary TCP | 11000 | MessagePack | High-performance IPC |
 | HTTP | 12000 | HTTP | `/at` + `/ve` + `/cmd` |
-| WebSocket | 12100 | WS JSON | Real-time Node change push |
+| WebSocket | 12100 | WS JSON | Real-time Data change push |
 | TCP | 12200 | JSON newline | Scripts, embedded tools |
 | UDP | 12300 | JSON datagram | Fire-and-forget |
 | Static | 12400 | HTTP | Frontend dist hosting |
@@ -406,7 +406,7 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 |--------|---------|-------------|
 | `json` | `schema json /path` | Schema-oriented JSON |
 | `xml` | `schema xml /path` | pugixml-based XML |
-| `md` | `schema md /path` | Markdown (headings → Node hierarchy) |
+| `md` | `schema md /path` | Markdown (headings → Data hierarchy) |
 | `dump` | `schema dump /path` | Structural debug text (export only) |
 | `bin` | `schema bin /path` | CBS-compatible binary |
 | `var` | `schema var /path` | Var tree as JSON |

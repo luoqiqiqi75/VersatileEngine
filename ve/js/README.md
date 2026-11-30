@@ -19,7 +19,7 @@ This directory contains JavaScript / TypeScript clients and tools for the VE run
 
 ## HTTP Endpoints
 
-NodeHttpServer exposes the following endpoints:
+DataHttpServer exposes the following endpoints:
 
 - `GET /health`
 - `GET/POST/PUT/DELETE /at/<path>`
@@ -84,7 +84,7 @@ The `POST /ve` request body uses a shared envelope:
 {
   "op": "get",
   "id": 1,
-  "params": { "path": "ve/server/node/http" }
+  "params": { "path": "ve/server/data/http" }
 }
 ```
 
@@ -190,7 +190,7 @@ Request examples:
 Push notification examples:
 
 ```json
-{ "event": "node.changed", "path": "config/value", "data": 12000 }
+{ "event": "data.changed", "path": "config/value", "data": 12000 }
 ```
 
 TypeScript example:
@@ -257,12 +257,12 @@ import { VeBinTcpClient } from '@ve/sdk';
 const client = new VeBinTcpClient({ host: '127.0.0.1', port: 11000 });
 await client.connect();
 
-const port = await client.get('ve/server/node/http/runtime/port');
+const port = await client.get('ve/server/data/http/runtime/port');
 await client.set('test/value', 42);
 
 const run = await client.run('save', { file: 'config.json', path: 'config' });
 
-const unsub = await client.subscribe('ve/server/node/http/runtime/port', (path, value) => {
+const unsub = await client.subscribe('ve/server/data/http/runtime/port', (path, value) => {
   console.log(path, value);
 });
 ```
@@ -277,7 +277,7 @@ Include the script directly in the page:
 <script>
   var _ve_ws_url = 'ws://127.0.0.1:12100';
   function veServiceCallback(svc) {
-    svc.get('ve/server/node/ws/runtime/port').then(console.log);
+    svc.get('ve/server/data/ws/runtime/port').then(console.log);
   }
 </script>
 <script src="path/to/veservice.js"></script>

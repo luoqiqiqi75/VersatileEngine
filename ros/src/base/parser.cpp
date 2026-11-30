@@ -86,48 +86,48 @@ Var yamlNodeToVar(const YAML::Node& node)
     return Var(std::move(dict));
 }
 
-void yamlToTree(const YAML::Node& yaml, Node* node)
+void yamlToTree(const YAML::Node& yaml, Data* d)
 {
-    if (!node)
+    if (!d)
         return;
 
-    node->clear();
-    node->set(Var());
+    d->clear();
+    d->set(Var());
 
     if (!yaml || yaml.IsNull()) {
-        node->set(Var());
+        d->set(Var());
         return;
     }
 
     if (yaml.IsScalar()) {
-        node->set(yamlNodeToVar(yaml));
+        d->set(yamlNodeToVar(yaml));
         return;
     }
 
     if (yaml.IsSequence()) {
         for (std::size_t i = 0; i < yaml.size(); ++i)
-            yamlToTree(yaml[i], node->at(static_cast<int>(i)));
+            yamlToTree(yaml[i], d->at(static_cast<int>(i)));
         return;
     }
 
     for (const auto& kv : yaml) {
         const std::string key = kv.first.as<std::string>("");
         if (!key.empty())
-            yamlToTree(kv.second, node->at(key));
+            yamlToTree(kv.second, d->at(key));
     }
 }
 
-bool applySchemaJson(const std::string& json_text, Node* target, Node* schema_node)
+bool applySchemaJson(const std::string& json_text, Data* target, Data* schema_d)
 {
     if (!target)
         return false;
 
-    if (schema_node)
-        target->copy(schema_node, Node::COPY_STRICT);
+    if (schema_d)
+        target->copy(schema_d, Data::COPY_STRICT);
 
-    int copy_flags = Node::COPY_UPDATE | Node::COPY_REPLACE
-                   | (schema_node == nullptr ? Node::COPY_INSERT : 0);
-    return schema::toNode<schema::JsonS>(target, json_text, copy_flags);
+    int copy_flags = Data::COPY_UPDATE | Data::COPY_REPLACE
+                   | (schema_d == nullptr ? Data::COPY_INSERT : 0);
+    return schema::toData<schema::JsonS>(target, json_text, copy_flags);
 }
 
 void insertParserLocked(const ParserDescriptor& parser)
@@ -275,8 +275,8 @@ bool hasParser(const std::string& key)
 
 bool parsePayload(const std::string& key,
                   const std::string& payload,
-                  Node* target,
-                  Node* schema,
+                  Data* target,
+                  Data* schema,
                   std::string& error)
 {
     registerBuiltins();
@@ -295,7 +295,7 @@ bool parsePayload(const std::string& key,
     return fn(ParseRequest{payload, target, schema}, error);
 }
 
-void parserInfoList(Node* out)
+void parserInfoList(Data* out)
 {
     registerBuiltins();
     std::lock_guard<std::mutex> lock(registry().mu);
@@ -307,7 +307,7 @@ void parserInfoList(Node* out)
         Var::ListV aliases;
         for (const auto& alias : parser.aliases)
             aliases.push_back(Var(alias));
-        schema::VarS::toNode(child->at("aliases"), Var(std::move(aliases)));
+        schema::VarS::toData(child->at("aliases"), Var(std::move(aliases)));
     }
 }
 

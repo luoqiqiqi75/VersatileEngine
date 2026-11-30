@@ -9,8 +9,8 @@ namespace {
 const bool qt_schema_formats_registered = []() {
     // "qjson" — QJsonS via QJsonDocument string serialization (for runtime string-based registry)
     registerSchemaFormat("qjson", {
-        [](const Node* node, const Node*) -> std::string {
-            const QJsonValue jv = fromNode<QJsonS>(node);
+        [](const Data* d, const Data*) -> std::string {
+            const QJsonValue jv = fromData<QJsonS>(d);
             QJsonDocument doc;
             if (jv.isObject()) {
                 doc = QJsonDocument(jv.toObject());
@@ -20,7 +20,7 @@ const bool qt_schema_formats_registered = []() {
             const QByteArray ba = doc.toJson(QJsonDocument::Indented);
             return std::string(ba.constData(), static_cast<std::size_t>(ba.size()));
         },
-        [](Node* node, const std::string& data) -> bool {
+        [](Data* d, const std::string& data) -> bool {
             const QJsonDocument doc = QJsonDocument::fromJson(
                 QByteArray::fromRawData(data.data(), static_cast<int>(data.size())));
             QJsonValue jv;
@@ -29,18 +29,18 @@ const bool qt_schema_formats_registered = []() {
             } else if (doc.isArray()) {
                 jv = doc.array();
             }
-            return toNode<QJsonS>(node, jv);
+            return toData<QJsonS>(d, jv);
         }
     });
 
     // "qvariant" — QVariantS via JSON string for runtime registry
     registerSchemaFormat("qvariant", {
-        [](const Node* node, const Node*) -> std::string {
+        [](const Data* d, const Data*) -> std::string {
             // Export as JSON string (QVariant has no canonical string form)
-            return fromNode<JsonS>(node);
+            return fromData<JsonS>(d);
         },
-        [](Node* node, const std::string& data) -> bool {
-            return toNode<JsonS>(node, data);
+        [](Data* d, const std::string& data) -> bool {
+            return toData<JsonS>(d, data);
         }
     });
 

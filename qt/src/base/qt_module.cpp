@@ -4,7 +4,7 @@
 #include "ve/entry.h"
 #include "ve/core/log.h"
 #include "ve/core/module.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -38,9 +38,9 @@ namespace ve::qt {
 
 namespace {
 
-Node* qtConfigNode()
+Data* qtConfigNode()
 {
-    Node* r = node::root();
+    Data* r = data::root();
     if (!r) {
         return nullptr;
     }
@@ -91,11 +91,11 @@ protected:
     }
 };
 
-static void installQtMessageHandlerIfNeeded(Node* cfg)
+static void installQtMessageHandlerIfNeeded(Data* cfg)
 {
     bool on = true;
     if (cfg) {
-        if (Node* n = cfg->find("log/install_qt_message_handler")) {
+        if (Data* n = cfg->find("log/install_qt_message_handler")) {
             on = n->getBool(true);
         }
     }
@@ -158,15 +158,15 @@ static void installQtMessageHandlerIfNeeded(Node* cfg)
 
 void applyEarlySettings()
 {
-    Node* cfg = qtConfigNode();
+    Data* cfg = qtConfigNode();
 
     bool share_gl = true;
     bool use_96 = QCoreApplication::testAttribute(Qt::AA_Use96Dpi);
     if (cfg) {
-        if (Node* n = cfg->find("attr/ShareOpenGLContexts")) {
+        if (Data* n = cfg->find("attr/ShareOpenGLContexts")) {
             share_gl = n->getBool(true);
         }
-        if (Node* n = cfg->find("attr/Use96Dpi")) {
+        if (Data* n = cfg->find("attr/Use96Dpi")) {
             use_96 = n->getBool(QCoreApplication::testAttribute(Qt::AA_Use96Dpi));
         }
     }
@@ -177,8 +177,8 @@ void applyEarlySettings()
         return;
     }
 
-    if (Node* env = cfg->find("env")) {
-        for (Node* ch : *env) {
+    if (Data* env = cfg->find("env")) {
+        for (Data* ch : *env) {
             const std::string& k = ch->name();
             if (k.empty()) {
                 continue;
@@ -188,7 +188,7 @@ void applyEarlySettings()
         }
     }
 
-    if (Node* prep_root = cfg->find("path/prepend")) {
+    if (Data* prep_root = cfg->find("path/prepend")) {
 #if defined(Q_OS_WIN)
         const char* env_key = "PATH";
         const char sep = ';';
@@ -198,8 +198,8 @@ void applyEarlySettings()
 #endif
         QString full = QString::fromLocal8Bit(qgetenv(env_key));
         QString current_dir = QDir().absolutePath();
-        for (Node* path_n : *prep_root) {
-            QString env_path = QString::fromStdString(path_n->getString(""));
+        for (Data* path_d : *prep_root) {
+            QString env_path = QString::fromStdString(path_d->getString(""));
             if (env_path.startsWith('.')) {
                 env_path.replace(0, 1, current_dir);
             }
@@ -550,11 +550,11 @@ public:
 protected:
     void init() override
     {
-        Node* cfg = node()->find("config");
+        Data* cfg = data()->find("config");
 
         std::string app_type = "gui";
         if (cfg) {
-            if (Node* atn = cfg->find("app_type")) {
+            if (Data* atn = cfg->find("app_type")) {
                 app_type = atn->getString("gui");
             }
         }
@@ -583,7 +583,7 @@ protected:
 
     void prepare() override
     {
-        Node* cfg = node()->find("config");
+        Data* cfg = data()->find("config");
 
         // Wire up cross-module log/event bridges once peers are constructed
         // (qInstallMessageHandler is process-global; imol bridges connect to
@@ -593,7 +593,7 @@ protected:
 #ifdef VE_QT_HAS_IMOL
         bool bridge_signals = true;
         if (cfg) {
-            if (Node* n = cfg->find("log/bridge_imol_log_signals")) {
+            if (Data* n = cfg->find("log/bridge_imol_log_signals")) {
                 bridge_signals = n->getBool(true);
             }
         }
@@ -610,7 +610,7 @@ protected:
 
         bool bridge_export = true;
         if (cfg) {
-            if (Node* n = cfg->find("log/bridge_imol_log_export")) {
+            if (Data* n = cfg->find("log/bridge_imol_log_export")) {
                 bridge_export = n->getBool(true);
             }
         }
@@ -644,7 +644,7 @@ protected:
             });
 #else
         if (cfg && qApp) {
-            if (Node* n = cfg->find("rescue/record_ui_events")) {
+            if (Data* n = cfg->find("rescue/record_ui_events")) {
                 if (n->getBool(false)) {
                     static QtOperationRecorder r2(nullptr);
                     qApp->installEventFilter(&r2);

@@ -111,7 +111,7 @@ static bool extractJsonBody(const std::string& line, size_t commandWordCount,
     return !body.empty();
 }
 
-static std::vector<std::string> completeNodePath(Node* root, Node* cur, const std::string& token)
+static std::vector<std::string> completeNodePath(Data* root, Data* cur, const std::string& token)
 {
     if (!root || !cur) return {};
     bool absolute = !token.empty() && token[0] == '/';
@@ -119,7 +119,7 @@ static std::vector<std::string> completeNodePath(Node* root, Node* cur, const st
     std::string parentPath, leafPrefix;
     if (slash == std::string::npos) leafPrefix = token;
     else { parentPath = token.substr(0, slash); leafPrefix = token.substr(slash + 1); }
-    Node* base = absolute ? root : cur;
+    Data* base = absolute ? root : cur;
     if (!parentPath.empty()) {
         if (absolute) {
             std::string rel = parentPath;
@@ -140,7 +140,7 @@ static std::vector<std::string> completeNodePath(Node* root, Node* cur, const st
     return matches;
 }
 
-static std::pair<Node*, size_t> resolveFactoryCommand(const Factory& factory,
+static std::pair<Data*, size_t> resolveFactoryCommand(const Factory& factory,
                                                       const std::vector<std::string>& args)
 {
     for (size_t i = args.size(); i >= 1; --i) {
@@ -149,34 +149,34 @@ static std::pair<Node*, size_t> resolveFactoryCommand(const Factory& factory,
             if (j > 0) candidate += ".";
             candidate += args[j];
         }
-        if (Node* n = factory.node(candidate, VE_FACTORY_KEY_SEP)) {
+        if (Data* n = factory.data(candidate, VE_FACTORY_KEY_SEP)) {
             if (n->get().isCallable()) return {n, i};
         }
     }
     return {nullptr, 0};
 }
 
-static void prepareContext(Node* ctx,
+static void prepareContext(Data* ctx,
                            const std::vector<std::string>& args)
 {
     if (!ctx) return;
-    Node* argv = ctx->at("argv");
+    Data* argv = ctx->at("argv");
     for (const auto& arg : args) {
         argv->append()->set(arg);
     }
 }
 
-static void updateCurrentFromOut(Node*& current, Node* out)
+static void updateCurrentFromOut(Data*& current, Data* out)
 {
     if (!out) return;
-    if (auto* cn = out->find("current")) {
-        if (auto* p = cn->get().toPointer()) {
-            current = static_cast<Node*>(p);
+    if (auto* cd = out->find("current")) {
+        if (auto* p = cd->get().toPointer()) {
+            current = static_cast<Data*>(p);
         }
     }
 }
 
-static std::string renderCommandOutput(Node* out, const Result& r)
+static std::string renderCommandOutput(Data* out, const Result& r)
 {
     if (r.isError()) {
         return r.message().empty() ? std::string("command failed\n") : r.message() + "\n";
@@ -192,7 +192,7 @@ static std::string renderCommandOutput(Node* out, const Result& r)
     return {};
 }
 
-static std::string renderCmdResult(Node* out, const Result& r, bool color = true)
+static std::string renderCmdResult(Data* out, const Result& r, bool color = true)
 {
     const char* red   = color ? "\x1b[31m" : "";
     const char* green = color ? "\x1b[32m" : "";
@@ -236,7 +236,7 @@ static std::string availableSchemaFormatsText()
 // Repl command helpers
 // ============================================================================
 
-static TerminalSession* sess(Node* ctx)
+static TerminalSession* sess(Data* ctx)
 {
     return static_cast<TerminalSession*>(ctx->get("_session").as<Session*>());
 }
@@ -248,23 +248,23 @@ struct C {
     std::string green;
     std::string yellow;
     std::string bold;
-    static C from(Node* ctx) {
+    static C from(Data* ctx) {
         if (!sess(ctx)->useColor()) return {};
         return {"\x1b[0m","\x1b[2m","\x1b[36m","\x1b[32m","\x1b[33m","\x1b[1m"};
     }
 };
 
-static Node* resolveNode(Node* root, Node* cur, const std::string& path)
+static Data* resolveNode(Data* root, Data* cur, const std::string& path)
 {
     if (path.empty() || path == ".") return cur;
     bool absolute = path[0] == '/';
-    Node* base = absolute ? root : cur;
+    Data* base = absolute ? root : cur;
     std::string relPath = absolute ? path.substr(1) : path;
     if (relPath.empty()) return base;
     return base->find(relPath);
 }
 
-static std::vector<std::string> argvFromContext(Node* ctx)
+static std::vector<std::string> argvFromContext(Data* ctx)
 {
     std::vector<std::string> args;
     if (!ctx) return args;
@@ -275,7 +275,7 @@ static std::vector<std::string> argvFromContext(Node* ctx)
     return args;
 }
 
-static Node* targetFromArgs(Node* root, Node* cur, const std::vector<std::string>& args, int argIdx = 1)
+static Data* targetFromArgs(Data* root, Data* cur, const std::vector<std::string>& args, int argIdx = 1)
 {
     if ((int)args.size() > argIdx && !args[argIdx].empty() && args[argIdx][0] != '-') {
         auto* n = resolveNode(root, cur, args[argIdx]);
@@ -284,14 +284,14 @@ static Node* targetFromArgs(Node* root, Node* cur, const std::vector<std::string
     return cur;
 }
 
-static void setCurrentOut(Node* out, Node* cur, Node* root)
+static void setCurrentOut(Data* out, Data* cur, Data* root)
 {
     if (!out || !cur) return;
     out->at("current")->set(Var::ptr(cur));
     if (root) out->at("path")->set(cur->path(root));
 }
 
-static void setTextOut(Node* out, const std::string& text)
+static void setTextOut(Data* out, const std::string& text)
 {
     if (out && !text.empty()) out->at("text")->set(text);
 }
@@ -302,7 +302,7 @@ static void setTextOut(Node* out, const std::string& text)
 
 namespace repl {
 
-static Result cd(Node* ctx, Node* in, Node* out)
+static Result cd(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto args = argvFromContext(ctx);
@@ -320,7 +320,7 @@ static Result cd(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result pwd(Node* ctx, Node*, Node* out)
+static Result pwd(Data* ctx, Data*, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -328,7 +328,7 @@ static Result pwd(Node* ctx, Node*, Node* out)
     return Result::ok();
 }
 
-static Result root(Node* ctx, Node*, Node* out)
+static Result root(Data* ctx, Data*, Data* out)
 {
     auto* s = sess(ctx);
     s->current = s->root;
@@ -336,7 +336,7 @@ static Result root(Node* ctx, Node*, Node* out)
     return Result::ok();
 }
 
-static Result up(Node* ctx, Node* in, Node* out)
+static Result up(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto args = argvFromContext(ctx);
@@ -348,7 +348,7 @@ static Result up(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result first(Node* ctx, Node*, Node* out)
+static Result first(Data* ctx, Data*, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -360,7 +360,7 @@ static Result first(Node* ctx, Node*, Node* out)
     return Result::ok();
 }
 
-static Result last(Node* ctx, Node*, Node* out)
+static Result last(Data* ctx, Data*, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -372,7 +372,7 @@ static Result last(Node* ctx, Node*, Node* out)
     return Result::ok();
 }
 
-static Result prev(Node* ctx, Node*, Node* out)
+static Result prev(Data* ctx, Data*, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -384,7 +384,7 @@ static Result prev(Node* ctx, Node*, Node* out)
     return Result::ok();
 }
 
-static Result next(Node* ctx, Node*, Node* out)
+static Result next(Data* ctx, Data*, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -396,7 +396,7 @@ static Result next(Node* ctx, Node*, Node* out)
     return Result::ok();
 }
 
-static Result sibling(Node* ctx, Node* in, Node* out)
+static Result sibling(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -411,14 +411,14 @@ static Result sibling(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result ls(Node* ctx, Node* in, Node* out)
+static Result ls(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
     auto args = argvFromContext(ctx);
     auto f = parseFlags(args);
     const int lp = f.posCount();
-    Node* t = nullptr;
+    Data* t = nullptr;
     if (lp == 0) {
         t = s->current;
     } else if (lp == 1) {
@@ -475,14 +475,14 @@ static Result ls(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result get(Node* ctx, Node* in, Node* out)
+static Result get(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
     auto args = argvFromContext(ctx);
     auto f = parseFlags(args);
     const int pc = f.posCount();
-    Node* t = nullptr;
+    Data* t = nullptr;
     if (pc == 0) {
         t = s->current;
     } else if (pc == 1) {
@@ -501,7 +501,7 @@ static Result get(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result set(Node* ctx, Node* in, Node* out)
+static Result set(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -510,7 +510,7 @@ static Result set(Node* ctx, Node* in, Node* out)
     const int pc = f.posCount();
 
     if (f.has("null")) {
-        Node* t = nullptr;
+        Data* t = nullptr;
         if (pc == 0) t = s->current;
         else if (pc == 1) {
             t = resolveNode(s->root, s->current, f.pos(0));
@@ -522,20 +522,20 @@ static Result set(Node* ctx, Node* in, Node* out)
     }
 
     if (f.has("trigger", 't')) {
-        Node* t = nullptr;
+        Data* t = nullptr;
         if (pc == 0) t = s->current;
         else if (pc == 1) {
             t = resolveNode(s->root, s->current, f.pos(0));
             if (!t) return Result::fail("not found: " + f.pos(0));
         } else return Result::fail("usage: set [path] --trigger");
         Var value = t->get();
-        t->trigger<Node::NODE_CHANGED>(value, value);
-        if (t->isWatching()) t->activate(Node::NODE_CHANGED, t);
+        t->trigger<Data::DATA_CHANGED>(value, value);
+        if (t->isWatching()) t->activate(Data::DATA_CHANGED, t);
         setTextOut(out, "triggered: " + c.cyan + nodeSummary(t) + c.reset + "\n");
         return Result::ok();
     }
 
-    Node* t = nullptr;
+    Data* t = nullptr;
     std::string valueRaw;
     if (pc == 0) {
         t = s->current;
@@ -557,7 +557,7 @@ static Result set(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result mk(Node* ctx, Node* in, Node* out)
+static Result mk(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -578,7 +578,7 @@ static Result mk(Node* ctx, Node* in, Node* out)
         }
         if (hasAt) {
             int idx = std::stoi(atStr);
-            auto* ch = new Node(name);
+            auto* ch = new Data(name);
             if (t->insert(ch, idx)) setTextOut(out, "inserted " + c.cyan + "'" + name + "'" + c.reset + " at [" + std::to_string(idx) + "]\n");
             else { delete ch; return Result::fail("insert failed"); }
             return Result::ok();
@@ -591,7 +591,7 @@ static Result mk(Node* ctx, Node* in, Node* out)
     auto path = f.pos(0);
     if (path.empty()) return Result::fail("usage: mk <path> | mk -n <name> [-o N] [-a] [--at IDX]");
     bool absolute = path[0] == '/';
-    Node* base = absolute ? s->root : s->current;
+    Data* base = absolute ? s->root : s->current;
     std::string relPath = absolute ? path.substr(1) : path;
     auto* n = base->at(relPath);
     if (n) setTextOut(out, "created: " + c.cyan + "/" + n->path(s->root) + c.reset + "\n");
@@ -599,7 +599,7 @@ static Result mk(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result rm(Node* ctx, Node* in, Node* out)
+static Result rm(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -639,7 +639,7 @@ static Result rm(Node* ctx, Node* in, Node* out)
     auto childPath = f.pos(0);
     if (!childPath.empty()) {
         bool absolute = childPath[0] == '/';
-        Node* base = absolute ? s->root : s->current;
+        Data* base = absolute ? s->root : s->current;
         std::string relPath = absolute ? childPath.substr(1) : childPath;
         if (base->erase(relPath)) setTextOut(out, "removed\n");
         else return Result::fail("not found or is root");
@@ -648,7 +648,7 @@ static Result rm(Node* ctx, Node* in, Node* out)
     return Result::fail("usage: rm [path] | rm -i IDX | rm -n NAME [-o N] | rm --all NAME | rm -c");
 }
 
-static Result mv(Node* ctx, Node* in, Node* out)
+static Result mv(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -674,7 +674,7 @@ static Result mv(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result cp(Node* ctx, Node* in, Node* out)
+static Result cp(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -691,8 +691,8 @@ static Result cp(Node* ctx, Node* in, Node* out)
     if (src->isAncestorOf(dest) || dest->isAncestorOf(src))
         return Result::fail("cannot copy between overlapping subtrees");
     bool ai = !f.has("no-insert", 'I'), ar = f.has("remove", 'r'), au = f.has("update", 'u'), arp = !f.has("no-replace", 'R');
-    int copy_flags = (ai ? Node::COPY_INSERT : 0) | (ar ? Node::COPY_REMOVE : 0)
-                   | (au ? Node::COPY_UPDATE : 0) | (arp ? Node::COPY_REPLACE : 0);
+    int copy_flags = (ai ? Data::COPY_INSERT : 0) | (ar ? Data::COPY_REMOVE : 0)
+                   | (au ? Data::COPY_UPDATE : 0) | (arp ? Data::COPY_REPLACE : 0);
     dest->copy(src, copy_flags);
     setTextOut(out, "copied " + c.cyan + "/" + src->path(s->root) + c.reset + " -> " + c.cyan + "/" + dest->path(s->root) + c.reset
         + "  " + c.dim + "(insert:" + std::string(ai?"on":"off") + ", remove:" + std::string(ar?"on":"off")
@@ -700,7 +700,7 @@ static Result cp(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result schema(Node* ctx, Node* in, Node* out)
+static Result schema(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto args = argvFromContext(ctx);
@@ -729,16 +729,16 @@ static Result schema(Node* ctx, Node* in, Node* out)
         } else {
             return Result::fail("usage: schema " + format + " -i <content> | -i -f <file>");
         }
-        bool ok = schema::schemaToNode(format, t, content);
+        bool ok = schema::schemaToData(format, t, content);
         if (ok) setTextOut(out, file.empty() ? "imported\n" : "imported from " + file + "\n");
         else return Result::fail("import failed: " + format);
         return Result::ok();
     }
 
     if (!schema::hasSchemaFormat(format)) return Result::fail("unknown format: " + format);
-    Node opts;
+    Data opts;
     opts.set("depth", parse::parseValueAs(f.get("depth", 'd', "-1"), Var::INT).toInt(-1));
-    std::string result = schema::schemaFromNode(format, t, &opts);
+    std::string result = schema::schemaFromData(format, t, &opts);
 
     if (!file.empty()) {
         std::ofstream ofs(file, std::ios::binary);
@@ -763,13 +763,13 @@ static Result schema(Node* ctx, Node* in, Node* out)
 
 // --- session commands ---
 
-static Result take(Node* ctx, Node* in, Node* out)
+static Result take(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
     auto args = argvFromContext(ctx);
     if (args.size() < 2) return Result::fail("usage: take <index|path>");
-    Node* taken = nullptr;
+    Data* taken = nullptr;
     if (isInt(args[1])) {
         taken = s->current->take(std::stoi(args[1]));
     } else {
@@ -788,7 +788,7 @@ static Result take(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result orphans(Node* ctx, Node*, Node* out)
+static Result orphans(Data* ctx, Data*, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -802,7 +802,7 @@ static Result orphans(Node* ctx, Node*, Node* out)
     return Result::ok();
 }
 
-static Result adopt(Node* ctx, Node* in, Node* out)
+static Result adopt(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -818,7 +818,7 @@ static Result adopt(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result history(Node* ctx, Node* in, Node* out)
+static Result history(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
     auto c = C::from(ctx);
@@ -844,7 +844,7 @@ static const HelpCategory kCategories[] = {
     {"session", "Session"},
 };
 
-static Result help(Node* ctx, Node* in, Node* out)
+static Result help(Data* ctx, Data* in, Data* out)
 {
     auto args = argvFromContext(ctx);
     auto fl = parseFlags(args);
@@ -864,7 +864,7 @@ static Result help(Node* ctx, Node* in, Node* out)
 
     // --- Single command help ---
     if (!topic.empty()) {
-        Node* instr = command::instruction(replF, topic);
+        Data* instr = command::instruction(replF, topic);
         const Factory* sourceF = &replF;
         if (!instr) { instr = command::instruction(cmdF, topic); sourceF = &cmdF; }
 
@@ -872,11 +872,11 @@ static Result help(Node* ctx, Node* in, Node* out)
             // No instruction subtree — but the command itself may still be a
             // registered callable (e.g. leo.controller.activate). Treat that as
             // an "(empty)" help entry rather than reporting it as unknown.
-            Node* cmd_n = replF.node(topic, VE_FACTORY_KEY_SEP);
-            if (!cmd_n || !cmd_n->get().isCallable()) {
-                cmd_n = cmdF.node(topic, VE_FACTORY_KEY_SEP);
+            Data* cmd_d = replF.data(topic, VE_FACTORY_KEY_SEP);
+            if (!cmd_d || !cmd_d->get().isCallable()) {
+                cmd_d = cmdF.data(topic, VE_FACTORY_KEY_SEP);
             }
-            if (!cmd_n || !cmd_n->get().isCallable()) {
+            if (!cmd_d || !cmd_d->get().isCallable()) {
                 return Result::fail("unknown command: " + topic);
             }
             setTextOut(out, c.bold + topic + c.reset + "\n  " + c.dim + "(empty)" + c.reset + "\n");
@@ -884,10 +884,10 @@ static Result help(Node* ctx, Node* in, Node* out)
         }
 
         if (jsonMode) {
-            Node wrapper;
+            Data wrapper;
             wrapper.set("name", topic);
             wrapper.copy(instr);
-            setTextOut(out, schema::fromNode<schema::JsonS>(&wrapper) + "\n");
+            setTextOut(out, schema::fromData<schema::JsonS>(&wrapper) + "\n");
             return Result::ok();
         }
 
@@ -901,8 +901,8 @@ static Result help(Node* ctx, Node* in, Node* out)
         // structured info — a description-only entry stays a single line.
         // Resolve local $ref (#/definitions/...) so help matches bind.
         std::string explicitUsage = instr->get("usage").toString();
-        Node* schema = command::inputSchema(*sourceF, topic);
-        Node* props = schema ? schema->find("properties") : nullptr;
+        Data* schema = command::inputSchema(*sourceF, topic);
+        Data* props = schema ? schema->find("properties") : nullptr;
         bool hasProps = props && !props->children().empty();
 
         if (!explicitUsage.empty() || hasProps) {
@@ -912,11 +912,11 @@ static Result help(Node* ctx, Node* in, Node* out)
 
         if (hasProps) {
             std::unordered_set<std::string> req;
-            if (Node* r = schema->find("required"))
-                for (Node* ch : r->children()) req.insert(ch->get().toString());
+            if (Data* r = schema->find("required"))
+                for (Data* ch : r->children()) req.insert(ch->get().toString());
 
             bool hasParams = false;
-            for (Node* p : props->children()) {
+            for (Data* p : props->children()) {
                 if (!hasParams) { text += "\n" + c.dim + "Parameters:" + c.reset + "\n"; hasParams = true; }
                 std::string pname = p->name();
                 std::string ptype = p->get("type").toString();
@@ -940,19 +940,19 @@ static Result help(Node* ctx, Node* in, Node* out)
 
     // --- Full command listing ---
     if (jsonMode) {
-        Node listing;
+        Data listing;
         auto addCmds = [&](const Factory& f, const char* source) {
             for (auto& key : f.keys()) {
-                Node* item = listing.at("commands")->append();
+                Data* item = listing.at("commands")->append();
                 item->set("name", key);
                 item->set("source", source);
-                if (Node* instr = command::instruction(f, key))
+                if (Data* instr = command::instruction(f, key))
                     item->copy(instr);
             }
         };
         addCmds(replF, "repl");
         addCmds(cmdF, "cmd");
-        setTextOut(out, schema::fromNode<schema::JsonS>(&listing) + "\n");
+        setTextOut(out, schema::fromData<schema::JsonS>(&listing) + "\n");
         return Result::ok();
     }
 
@@ -962,7 +962,7 @@ static Result help(Node* ctx, Node* in, Node* out)
 
     for (auto& key : replF.keys()) {
         if (key == "g" || key == "s") continue;
-        Node* instr = command::instruction(replF, key);
+        Data* instr = command::instruction(replF, key);
         std::string cat = instr ? instr->get("category").toString() : "";
         if (cat.empty()) uncategorized.push_back(key);
         else groups[cat].push_back(key);
@@ -984,7 +984,7 @@ static Result help(Node* ctx, Node* in, Node* out)
         auto& keys = it->second;
         std::sort(keys.begin(), keys.end());
         for (auto& key : keys) {
-            Node* instr = command::instruction(replF, key);
+            Data* instr = command::instruction(replF, key);
             std::string usage = instr ? instr->get("usage").toString() : "";
             if (usage.empty()) usage = key;
             std::string desc = instr ? instr->get("description").toString() : "";
@@ -1095,14 +1095,14 @@ void registerReplCommands(Factory& f)
 struct TerminalSession::Private
 {
     std::vector<std::string> hist;
-    std::vector<Node*> orphan_pool;
+    std::vector<Data*> orphan_pool;
     TerminalSession::AsyncOutputFn asyncOutput;
     TerminalSession::Options opts;
 
     ~Private() { for (auto* o : orphan_pool) delete o; }
 };
 
-TerminalSession::TerminalSession(Node* root, const Options& opts)
+TerminalSession::TerminalSession(Data* root, const Options& opts)
     : Session(root, root)
     , _p(std::make_unique<Private>())
 {
@@ -1116,7 +1116,7 @@ void TerminalSession::setAsyncOutput(AsyncOutputFn fn)
     _p->asyncOutput = std::move(fn);
 }
 
-std::vector<Node*>& TerminalSession::orphans() { return _p->orphan_pool; }
+std::vector<Data*>& TerminalSession::orphans() { return _p->orphan_pool; }
 const std::vector<std::string>& TerminalSession::history() const { return _p->hist; }
 bool TerminalSession::useColor() const { return _p->opts.prompt_color; }
 
@@ -1141,7 +1141,7 @@ std::string TerminalSession::execute(const std::string& line)
 
     auto [builtinNode, builtinWordCount] = resolveFactoryCommand(factory::at("service/repl"), args);
     auto [cmdNode, cmdWordCount] = resolveFactoryCommand(command::factory(), args);
-    Node* resolvedNode = builtinNode ? builtinNode : cmdNode;
+    Data* resolvedNode = builtinNode ? builtinNode : cmdNode;
     size_t resolvedWordCount = builtinNode ? builtinWordCount : cmdWordCount;
     std::string resolvedName;
     for (size_t i = 0; i < resolvedWordCount; ++i) {
@@ -1156,7 +1156,7 @@ std::string TerminalSession::execute(const std::string& line)
     const bool fullJsonMode = isCmdCmd
         && extractJsonBody(line, originalCommandWordCount, jsonBody);
 
-    auto fillCommand = [&](Node* in, Node* ctx) -> Result {
+    auto fillCommand = [&](Data* in, Data* ctx) -> Result {
         if (isCmdCmd) {
             std::string bindError;
             bool bound = false;
@@ -1176,27 +1176,27 @@ std::string TerminalSession::execute(const std::string& line)
     };
 
     bool color = useColor();
-    auto render = [&](Node* out, const Result& r) {
+    auto render = [&](Data* out, const Result& r) {
         return isCmdCmd ? renderCmdResult(out, r, color) : renderCommandOutput(out, r);
     };
 
     if (resolvedNode) {
         if (asyncMode) {
             Pipeline pipe;
-            Result bindResult = fillCommand(pipe.inputNode(), pipe.contextNode());
+            Result bindResult = fillCommand(pipe.inputData(), pipe.contextData());
             if (bindResult.isError()) {
                 return render(nullptr, bindResult);
             }
             Command* command = pipe.add(Command(resolvedNode));
-            command->setContextNodes(pipe.contextNode(), pipe.inputNode(), pipe.outputNode());
+            command->setContextDatas(pipe.contextData(), pipe.inputData(), pipe.outputData());
             if (!command->loop()) command->setLoop(loop::current());
 
             auto asyncOut = _p->asyncOutput;
             auto token = beginAsync();
             pipe.onFinished(nullptr, [token, asyncOut, resolvedName, isCmdCmd, color](Pipeline& pipe) {
                 std::string text = isCmdCmd
-                    ? renderCmdResult(pipe.outputNode(), pipe.result(), color)
-                    : renderCommandOutput(pipe.outputNode(), pipe.result());
+                    ? renderCmdResult(pipe.outputData(), pipe.result(), color)
+                    : renderCommandOutput(pipe.outputData(), pipe.result());
                 if (asyncOut && !text.empty()) {
                     if (text.back() != '\n') text.push_back('\n');
                     const char* y = color ? "\x1b[33m" : "";
@@ -1209,7 +1209,7 @@ std::string TerminalSession::execute(const std::string& line)
         }
 
         Command command(resolvedNode);
-        Result bindResult = fillCommand(command.inputNode(), command.contextNode());
+        Result bindResult = fillCommand(command.inputData(), command.contextData());
         if (bindResult.isError()) {
             return render(nullptr, bindResult);
         }
@@ -1229,8 +1229,8 @@ std::string TerminalSession::execute(const std::string& line)
         }
 
         Command finished_command = finished.get();
-        updateCurrentFromOut(this->current, finished_command.outputNode());
-        return render(finished_command.outputNode(), finished_command.result());
+        updateCurrentFromOut(this->current, finished_command.outputData());
+        return render(finished_command.outputData(), finished_command.result());
     }
 
     return "unknown: " + cmd + "  (type 'help')\n";
@@ -1243,7 +1243,7 @@ std::string TerminalSession::prompt() const
     std::string prompt_color = "\x1b[32m";
 
     if (_p->opts.prompt_color) {
-        if (Node* cfg = this->root->find("ve/server/terminal/repl/config")) {
+        if (Data* cfg = this->root->find("ve/server/terminal/repl/config")) {
             use_color = cfg->get("prompt_color").toBool(true);
             auto pc = cfg->get("prompt_path_color").toString();
             if (!pc.empty()) path_color = pc;

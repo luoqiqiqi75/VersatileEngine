@@ -18,7 +18,7 @@ except ImportError:
 
 
 class AsyncTransport(ABC):
-    """Abstract async transport for VE Node operations."""
+    """Abstract async transport for VE Data operations."""
 
     @abstractmethod
     async def get(self, path: str, depth: int = -1) -> Any:

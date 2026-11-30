@@ -1,19 +1,19 @@
-// test_node_bench.cpp — stress tests, complex structures, benchmarks
+// test_data_bench.cpp — stress tests, complex structures, benchmarks
 //
-// Optional large JSON roundtrip: configure with -DVE_NODE_BENCH_LARGE=ON (see ve/test/CMakeLists.txt).
+// Optional large JSON roundtrip: configure with -DVE_DATA_BENCH_LARGE=ON (see ve/test/CMakeLists.txt).
 // ASan: configure with -DCMAKE_CXX_FLAGS="-fsanitize=address" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address".
 // Fuzzing importTree/simdjson is not part of this target; use a dedicated harness if needed.
 //
 #include "ve_test.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/var.h"
 #include "ve/core/convert.h"
 #include "ve/core/log.h"
 #include "ve/core/schema.h"
 #include <chrono>
 
-#ifndef VE_NODE_BENCH_LARGE
-#define VE_NODE_BENCH_LARGE 0
+#ifndef VE_DATA_BENCH_LARGE
+#define VE_DATA_BENCH_LARGE 0
 #endif
 
 using namespace ve;
@@ -35,8 +35,8 @@ static double elapsed_ms(std::chrono::steady_clock::time_point t0)
 // Stress tests
 // ============================================================================
 
-VE_TEST(node_stress_10k_anon) {
-    Node root("root");
+VE_TEST(data_stress_10k_anon) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i) root.append("");
 
     VE_ASSERT_EQ(root.count(), 10000);
@@ -50,8 +50,8 @@ VE_TEST(node_stress_10k_anon) {
     VE_ASSERT_EQ(root.count(), 9999);
 }
 
-VE_TEST(node_stress_10k_named) {
-    Node root("root");
+VE_TEST(data_stress_10k_named) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i)
         root.append("n" + std::to_string(i));
 
@@ -65,9 +65,9 @@ VE_TEST(node_stress_10k_named) {
     VE_ASSERT(root.child("n5000") == nullptr);
 }
 
-VE_TEST(node_stress_reparent) {
-    Node p1("p1");
-    Node p2("p2");
+VE_TEST(data_stress_reparent) {
+    Data p1("p1");
+    Data p2("p2");
 
     for (int i = 0; i < 100; ++i)
         p1.append("c" + std::to_string(i));
@@ -93,8 +93,8 @@ VE_TEST(node_stress_reparent) {
 // Complex structure tests
 // ============================================================================
 
-VE_TEST(node_complex_robot) {
-    Node robot("robot");
+VE_TEST(data_complex_robot) {
+    Data robot("robot");
 
     auto* base = robot.append("base_link");
     auto* j1 = base->append("joint");
@@ -124,8 +124,8 @@ VE_TEST(node_complex_robot) {
     VE_ASSERT_EQ(robot.find(p), l2);
 }
 
-VE_TEST(node_complex_xml_list) {
-    Node config("config");
+VE_TEST(data_complex_xml_list) {
+    Data config("config");
 
     auto* settings = config.append("settings");
     settings->append("theme");
@@ -156,9 +156,9 @@ VE_TEST(node_complex_xml_list) {
     veLogI << "item count after ensure: " << items->count("item");
 }
 
-VE_TEST(node_complex_deep_tree) {
-    Node root("root");
-    Node* cur = &root;
+VE_TEST(data_complex_deep_tree) {
+    Data root("root");
+    Data* cur = &root;
     for (int i = 0; i < 100; ++i)
         cur = cur->append("level");
 
@@ -174,8 +174,8 @@ VE_TEST(node_complex_deep_tree) {
     veLogI << "deep tree path length: " << p.size() << " chars";
 }
 
-VE_TEST(node_complex_wide_tree) {
-    Node root("root");
+VE_TEST(data_complex_wide_tree) {
+    Data root("root");
     for (int g = 0; g < 1000; ++g) {
         std::string nm = "g" + std::to_string(g);
         for (int c = 0; c < 3; ++c) root.append(nm);
@@ -198,8 +198,8 @@ VE_TEST(node_complex_wide_tree) {
     veLogI << "wide tree: " << root.childNames().sizeAsInt() << " distinct names";
 }
 
-VE_TEST(node_complex_ensure_erase) {
-    Node root("root");
+VE_TEST(data_complex_ensure_erase) {
+    Data root("root");
 
     auto* leaf = root.at("a/b/c/d/e/f");
     VE_ASSERT(leaf != nullptr);
@@ -225,8 +225,8 @@ VE_TEST(node_complex_ensure_erase) {
 //   (watch root ON)   = silent off, root.watch(true) only (no watchAll; imol uses watch(true,false))
 //   (silent)          = root.silent(true)  |  imol quiet(true)
 
-VE_TEST(node_bench_insert_100k_named_default) {
-    Node root("root");
+VE_TEST(data_bench_insert_100k_named_default) {
+    Data root("root");
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i)
         root.append("n" + std::to_string(i));
@@ -234,8 +234,8 @@ VE_TEST(node_bench_insert_100k_named_default) {
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_insert_100k_named_watch_root) {
-    Node root("root");
+VE_TEST(data_bench_insert_100k_named_watch_root) {
+    Data root("root");
     root.watch(true);
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i)
@@ -244,8 +244,8 @@ VE_TEST(node_bench_insert_100k_named_watch_root) {
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_insert_100k_named_silent) {
-    Node root("root");
+VE_TEST(data_bench_insert_100k_named_silent) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i)
@@ -254,8 +254,8 @@ VE_TEST(node_bench_insert_100k_named_silent) {
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_insert_100k_anon_default) {
-    Node root("root");
+VE_TEST(data_bench_insert_100k_anon_default) {
+    Data root("root");
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i)
         root.append("");
@@ -263,8 +263,8 @@ VE_TEST(node_bench_insert_100k_anon_default) {
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_insert_100k_anon_watch_root) {
-    Node root("root");
+VE_TEST(data_bench_insert_100k_anon_watch_root) {
+    Data root("root");
     root.watch(true);
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i)
@@ -273,8 +273,8 @@ VE_TEST(node_bench_insert_100k_anon_watch_root) {
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_insert_100k_anon_silent) {
-    Node root("root");
+VE_TEST(data_bench_insert_100k_anon_silent) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i)
@@ -287,8 +287,8 @@ VE_TEST(node_bench_insert_100k_anon_silent) {
 // Benchmarks — Large scale (500k / 1M)
 // ============================================================================
 
-VE_TEST(node_bench_insert_500k_named) {
-    Node root("root");
+VE_TEST(data_bench_insert_500k_named) {
+    Data root("root");
     BENCH_BEGIN;
     for (int i = 0; i < 500000; ++i)
         root.append("n" + std::to_string(i));
@@ -296,8 +296,8 @@ VE_TEST(node_bench_insert_500k_named) {
     VE_ASSERT_EQ(root.count(), 500000);
 }
 
-VE_TEST(node_bench_insert_500k_anon) {
-    Node root("root");
+VE_TEST(data_bench_insert_500k_anon) {
+    Data root("root");
     BENCH_BEGIN;
     for (int i = 0; i < 500000; ++i)
         root.append("");
@@ -305,8 +305,8 @@ VE_TEST(node_bench_insert_500k_anon) {
     VE_ASSERT_EQ(root.count(), 500000);
 }
 
-VE_TEST(node_bench_insert_1m_named) {
-    Node root("root");
+VE_TEST(data_bench_insert_1m_named) {
+    Data root("root");
     BENCH_BEGIN;
     for (int i = 0; i < 1000000; ++i)
         root.append("n" + std::to_string(i));
@@ -314,8 +314,8 @@ VE_TEST(node_bench_insert_1m_named) {
     VE_ASSERT_EQ(root.count(), 1000000);
 }
 
-VE_TEST(node_bench_insert_1m_anon) {
-    Node root("root");
+VE_TEST(data_bench_insert_1m_anon) {
+    Data root("root");
     BENCH_BEGIN;
     for (int i = 0; i < 1000000; ++i)
         root.append("");
@@ -327,72 +327,72 @@ VE_TEST(node_bench_insert_1m_anon) {
 // Benchmarks — Batch insert comparison
 // ============================================================================
 
-VE_TEST(node_bench_batch_insert_100k_named) {
-    Node root("root");
-    Node::Nodes batch;
+VE_TEST(data_bench_batch_insert_100k_named) {
+    Data root("root");
+    Data::Datas batch;
     batch.reserve(100000);
     for (int i = 0; i < 100000; ++i)
-        batch.push_back(new Node("n" + std::to_string(i)));
+        batch.push_back(new Data("n" + std::to_string(i)));
     BENCH_BEGIN;
     root.insert(batch);
     BENCH_END("batch insert 100k named");
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_batch_insert_100k_anon) {
-    Node root("root");
-    Node::Nodes batch;
+VE_TEST(data_bench_batch_insert_100k_anon) {
+    Data root("root");
+    Data::Datas batch;
     batch.reserve(100000);
     for (int i = 0; i < 100000; ++i)
-        batch.push_back(new Node(""));
+        batch.push_back(new Data(""));
     BENCH_BEGIN;
     root.insert(batch);
     BENCH_END("batch insert 100k anon");
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_batch_insert_500k_named) {
-    Node root("root");
-    Node::Nodes batch;
+VE_TEST(data_bench_batch_insert_500k_named) {
+    Data root("root");
+    Data::Datas batch;
     batch.reserve(500000);
     for (int i = 0; i < 500000; ++i)
-        batch.push_back(new Node("n" + std::to_string(i)));
+        batch.push_back(new Data("n" + std::to_string(i)));
     BENCH_BEGIN;
     root.insert(batch);
     BENCH_END("batch insert 500k named");
     VE_ASSERT_EQ(root.count(), 500000);
 }
 
-VE_TEST(node_bench_batch_insert_500k_anon) {
-    Node root("root");
-    Node::Nodes batch;
+VE_TEST(data_bench_batch_insert_500k_anon) {
+    Data root("root");
+    Data::Datas batch;
     batch.reserve(500000);
     for (int i = 0; i < 500000; ++i)
-        batch.push_back(new Node(""));
+        batch.push_back(new Data(""));
     BENCH_BEGIN;
     root.insert(batch);
     BENCH_END("batch insert 500k anon");
     VE_ASSERT_EQ(root.count(), 500000);
 }
 
-VE_TEST(node_bench_batch_insert_1m_named) {
-    Node root("root");
-    Node::Nodes batch;
+VE_TEST(data_bench_batch_insert_1m_named) {
+    Data root("root");
+    Data::Datas batch;
     batch.reserve(1000000);
     for (int i = 0; i < 1000000; ++i)
-        batch.push_back(new Node("n" + std::to_string(i)));
+        batch.push_back(new Data("n" + std::to_string(i)));
     BENCH_BEGIN;
     root.insert(batch);
     BENCH_END("batch insert 1M named");
     VE_ASSERT_EQ(root.count(), 1000000);
 }
 
-VE_TEST(node_bench_batch_insert_1m_anon) {
-    Node root("root");
-    Node::Nodes batch;
+VE_TEST(data_bench_batch_insert_1m_anon) {
+    Data root("root");
+    Data::Datas batch;
     batch.reserve(1000000);
     for (int i = 0; i < 1000000; ++i)
-        batch.push_back(new Node(""));
+        batch.push_back(new Data(""));
     BENCH_BEGIN;
     root.insert(batch);
     BENCH_END("batch insert 1M anon");
@@ -403,8 +403,8 @@ VE_TEST(node_bench_batch_insert_1m_anon) {
 // Benchmarks — Lookup
 // ============================================================================
 
-VE_TEST(node_bench_lookup_name) {
-    Node root("root");
+VE_TEST(data_bench_lookup_name) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i)
         root.append("n" + std::to_string(i));
 
@@ -415,8 +415,8 @@ VE_TEST(node_bench_lookup_name) {
     BENCH_END("lookup 10k names x10");
 }
 
-VE_TEST(node_bench_lookup_name_100k) {
-    Node root("root");
+VE_TEST(data_bench_lookup_name_100k) {
+    Data root("root");
     for (int i = 0; i < 100000; ++i)
         root.append("n" + std::to_string(i));
 
@@ -426,8 +426,8 @@ VE_TEST(node_bench_lookup_name_100k) {
     BENCH_END("lookup 100k names x1");
 }
 
-VE_TEST(node_bench_lookup_global) {
-    Node root("root");
+VE_TEST(data_bench_lookup_global) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -437,8 +437,8 @@ VE_TEST(node_bench_lookup_global) {
     BENCH_END("lookup 10k global x100");
 }
 
-VE_TEST(node_bench_lookup_global_100k) {
-    Node root("root");
+VE_TEST(data_bench_lookup_global_100k) {
+    Data root("root");
     for (int i = 0; i < 100000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -447,9 +447,9 @@ VE_TEST(node_bench_lookup_global_100k) {
     BENCH_END("lookup 100k global x1");
 }
 
-VE_TEST(node_bench_resolve_path) {
-    Node root("root");
-    Node* cur = &root;
+VE_TEST(data_bench_resolve_path) {
+    Data root("root");
+    Data* cur = &root;
     for (int i = 0; i < 10; ++i)
         cur = cur->append("l" + std::to_string(i));
 
@@ -463,9 +463,9 @@ VE_TEST(node_bench_resolve_path) {
     VE_ASSERT_EQ(root.find(p), cur);
 }
 
-VE_TEST(node_bench_resolve_path_deep) {
-    Node root("root");
-    Node* cur = &root;
+VE_TEST(data_bench_resolve_path_deep) {
+    Data root("root");
+    Data* cur = &root;
     for (int i = 0; i < 50; ++i)
         cur = cur->append("l" + std::to_string(i));
 
@@ -479,9 +479,9 @@ VE_TEST(node_bench_resolve_path_deep) {
     VE_ASSERT_EQ(root.find(p), cur);
 }
 
-VE_TEST(node_bench_indexOf_global) {
-    Node root("root");
-    Vector<Node*> nodes;
+VE_TEST(data_bench_indexOf_global) {
+    Data root("root");
+    Vector<Data*> nodes;
     for (int i = 0; i < 1000; ++i)
         nodes.push_back(root.append("n" + std::to_string(i)));
 
@@ -492,9 +492,9 @@ VE_TEST(node_bench_indexOf_global) {
     BENCH_END("indexOf<global> 1k nodes x100");
 }
 
-VE_TEST(node_bench_indexOf_local) {
-    Node root("root");
-    Vector<Node*> nodes;
+VE_TEST(data_bench_indexOf_local) {
+    Data root("root");
+    Vector<Data*> nodes;
     for (int i = 0; i < 1000; ++i)
         nodes.push_back(root.append("item"));  // all same name
 
@@ -510,8 +510,8 @@ VE_TEST(node_bench_indexOf_local) {
 // ============================================================================
 
 // --- Scenario: JSON dict (10k unique names) — traverse ---
-VE_TEST(node_bench_next_dict) {
-    Node root("root");
+VE_TEST(data_bench_next_dict) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i)
         root.append("k" + std::to_string(i));
 
@@ -523,8 +523,8 @@ VE_TEST(node_bench_next_dict) {
     VE_ASSERT_EQ(cnt, 10000);
 }
 
-VE_TEST(node_bench_iter_dict) {
-    Node root("root");
+VE_TEST(data_bench_iter_dict) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i)
         root.append("k" + std::to_string(i));
 
@@ -536,8 +536,8 @@ VE_TEST(node_bench_iter_dict) {
     VE_ASSERT_EQ(cnt, 10000);
 }
 
-VE_TEST(node_bench_riter_dict) {
-    Node root("root");
+VE_TEST(data_bench_riter_dict) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i)
         root.append("k" + std::to_string(i));
 
@@ -549,8 +549,8 @@ VE_TEST(node_bench_riter_dict) {
     VE_ASSERT_EQ(cnt, 10000);
 }
 
-VE_TEST(node_bench_iter_100k) {
-    Node root("root");
+VE_TEST(data_bench_iter_100k) {
+    Data root("root");
     for (int i = 0; i < 100000; ++i)
         root.append("k" + std::to_string(i));
 
@@ -562,8 +562,8 @@ VE_TEST(node_bench_iter_100k) {
     VE_ASSERT_EQ(cnt, 100000);
 }
 
-VE_TEST(node_bench_iter_500k) {
-    Node root("root");
+VE_TEST(data_bench_iter_500k) {
+    Data root("root");
     for (int i = 0; i < 500000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -575,8 +575,8 @@ VE_TEST(node_bench_iter_500k) {
 }
 
 // --- Scenario: XML (100 groups x 10 items) — traverse ---
-VE_TEST(node_bench_next_xml) {
-    Node root("root");
+VE_TEST(data_bench_next_xml) {
+    Data root("root");
     for (int g = 0; g < 100; ++g)
         for (int i = 0; i < 10; ++i)
             root.append("tag" + std::to_string(g));
@@ -589,8 +589,8 @@ VE_TEST(node_bench_next_xml) {
     VE_ASSERT_EQ(cnt, 1000);
 }
 
-VE_TEST(node_bench_iter_xml) {
-    Node root("root");
+VE_TEST(data_bench_iter_xml) {
+    Data root("root");
     for (int g = 0; g < 100; ++g)
         for (int i = 0; i < 10; ++i)
             root.append("tag" + std::to_string(g));
@@ -604,8 +604,8 @@ VE_TEST(node_bench_iter_xml) {
 }
 
 // --- Scenario: JSON list (10k anon) — traverse ---
-VE_TEST(node_bench_list_sequential) {
-    Node root("root");
+VE_TEST(data_bench_list_sequential) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -615,8 +615,8 @@ VE_TEST(node_bench_list_sequential) {
     BENCH_END("child(idx) list 10k x10");
 }
 
-VE_TEST(node_bench_iter_list) {
-    Node root("root");
+VE_TEST(data_bench_iter_list) {
+    Data root("root");
     for (int i = 0; i < 10000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -631,8 +631,8 @@ VE_TEST(node_bench_iter_list) {
 // Benchmarks — Structural operations
 // ============================================================================
 
-VE_TEST(node_bench_ensure_deep) {
-    Node root("root");
+VE_TEST(data_bench_ensure_deep) {
+    Data root("root");
 
     BENCH_BEGIN;
     for (int i = 0; i < 1000; ++i) {
@@ -647,8 +647,8 @@ VE_TEST(node_bench_ensure_deep) {
     VE_ASSERT_EQ(e->count(), 1000);
 }
 
-VE_TEST(node_bench_ensure_10k_deep) {
-    Node root("root");
+VE_TEST(data_bench_ensure_10k_deep) {
+    Data root("root");
 
     BENCH_BEGIN;
     for (int i = 0; i < 10000; ++i) {
@@ -662,8 +662,8 @@ VE_TEST(node_bench_ensure_10k_deep) {
     VE_ASSERT_EQ(e->count(), 10000);
 }
 
-VE_TEST(node_bench_clear_100k) {
-    Node root("root");
+VE_TEST(data_bench_clear_100k) {
+    Data root("root");
     for (int i = 0; i < 100000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -673,8 +673,8 @@ VE_TEST(node_bench_clear_100k) {
     VE_ASSERT_EQ(root.count(), 0);
 }
 
-VE_TEST(node_bench_clear_500k) {
-    Node root("root");
+VE_TEST(data_bench_clear_500k) {
+    Data root("root");
     for (int i = 0; i < 500000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -684,8 +684,8 @@ VE_TEST(node_bench_clear_500k) {
     VE_ASSERT_EQ(root.count(), 0);
 }
 
-VE_TEST(node_bench_clear_1m) {
-    Node root("root");
+VE_TEST(data_bench_clear_1m) {
+    Data root("root");
     for (int i = 0; i < 1000000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -695,9 +695,9 @@ VE_TEST(node_bench_clear_1m) {
     VE_ASSERT_EQ(root.count(), 0);
 }
 
-VE_TEST(node_bench_path_build) {
-    Node root("root");
-    Node* cur = &root;
+VE_TEST(data_bench_path_build) {
+    Data root("root");
+    Data* cur = &root;
     for (int i = 0; i < 50; ++i)
         cur = cur->append("level");
 
@@ -707,9 +707,9 @@ VE_TEST(node_bench_path_build) {
     BENCH_END("path() 50-deep x10k");
 }
 
-VE_TEST(node_bench_path_build_100) {
-    Node root("root");
-    Node* cur = &root;
+VE_TEST(data_bench_path_build_100) {
+    Data root("root");
+    Data* cur = &root;
     for (int i = 0; i < 100; ++i)
         cur = cur->append("level");
 
@@ -719,9 +719,9 @@ VE_TEST(node_bench_path_build_100) {
     BENCH_END("path() 100-deep x10k");
 }
 
-VE_TEST(node_bench_keyOf) {
-    Node root("root");
-    Vector<Node*> nodes;
+VE_TEST(data_bench_keyOf) {
+    Data root("root");
+    Vector<Data*> nodes;
     for (int i = 0; i < 100; ++i) {
         nodes.push_back(root.append("item"));
     }
@@ -733,8 +733,8 @@ VE_TEST(node_bench_keyOf) {
     BENCH_END("keyOf 100 dups x10k");
 }
 
-VE_TEST(node_bench_childAt_key) {
-    Node root("root");
+VE_TEST(data_bench_childAt_key) {
+    Data root("root");
     for (int i = 0; i < 100; ++i) root.append("item");
 
     BENCH_BEGIN;
@@ -749,8 +749,8 @@ VE_TEST(node_bench_childAt_key) {
 // Benchmarks — Remove / Take
 // ============================================================================
 
-VE_TEST(node_bench_remove_100k_from_back) {
-    Node root("root");
+VE_TEST(data_bench_remove_100k_from_back) {
+    Data root("root");
     for (int i = 0; i < 100000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -760,8 +760,8 @@ VE_TEST(node_bench_remove_100k_from_back) {
     VE_ASSERT_EQ(root.count(), 0);
 }
 
-VE_TEST(node_bench_remove_100k_from_front) {
-    Node root("root");
+VE_TEST(data_bench_remove_100k_from_front) {
+    Data root("root");
     for (int i = 0; i < 100000; ++i) root.append("");
 
     BENCH_BEGIN;
@@ -775,14 +775,14 @@ VE_TEST(node_bench_remove_100k_from_front) {
 // Benchmarks — Full lifecycle (create + build + destroy)
 // ============================================================================
 
-VE_TEST(node_bench_lifecycle_deep_tree) {
+VE_TEST(data_bench_lifecycle_deep_tree) {
     // Build a deep tree: 10 levels, 10 children per level → ~10^10... too much
     // Use: 5 levels x 10 children = 100,000 leaves (actually 10^5 = 100k)
     BENCH_BEGIN;
     for (int rep = 0; rep < 10; ++rep) {
-        Node root("root");
+        Data root("root");
         // 4 levels, 10 children each → ~10000 nodes
-        std::function<void(Node*, int)> build = [&](Node* parent, int depth) {
+        std::function<void(Data*, int)> build = [&](Data* parent, int depth) {
             if (depth == 0) return;
             for (int i = 0; i < 10; ++i) {
                 auto* c = parent->append("n" + std::to_string(i));
@@ -794,10 +794,10 @@ VE_TEST(node_bench_lifecycle_deep_tree) {
     BENCH_END("lifecycle: build+destroy 11110-node tree x10");
 }
 
-VE_TEST(node_bench_lifecycle_wide_tree) {
+VE_TEST(data_bench_lifecycle_wide_tree) {
     BENCH_BEGIN;
     for (int rep = 0; rep < 10; ++rep) {
-        Node root("root");
+        Data root("root");
         for (int i = 0; i < 100000; ++i)
             root.append("n" + std::to_string(i));
     }
@@ -809,8 +809,8 @@ VE_TEST(node_bench_lifecycle_wide_tree) {
 // ============================================================================
 // Insert 100k with silent root: see node_bench_insert_100k_named_silent / _anon_silent above.
 
-VE_TEST(node_bench_silent_clear_100k) {
-    Node root("root");
+VE_TEST(data_bench_silent_clear_100k) {
+    Data root("root");
     root.silent(true);
     for (int i = 0; i < 100000; ++i) root.append("");
 
@@ -820,10 +820,10 @@ VE_TEST(node_bench_silent_clear_100k) {
     VE_ASSERT_EQ(root.count(), 0);
 }
 
-VE_TEST(node_bench_silent_lifecycle_100k) {
+VE_TEST(data_bench_silent_lifecycle_100k) {
     BENCH_BEGIN;
     for (int rep = 0; rep < 10; ++rep) {
-        Node root("root");
+        Data root("root");
         root.silent(true);
         for (int i = 0; i < 100000; ++i)
             root.append("n" + std::to_string(i));
@@ -835,10 +835,10 @@ VE_TEST(node_bench_silent_lifecycle_100k) {
 // Benchmarks — indexOf with guess
 // ============================================================================
 
-VE_TEST(node_bench_indexOf_guess) {
-    Node root("root");
+VE_TEST(data_bench_indexOf_guess) {
+    Data root("root");
     root.silent(true);
-    Vector<Node*> nodes;
+    Vector<Data*> nodes;
     for (int i = 0; i < 1000; ++i)
         nodes.push_back(root.append(""));
 
@@ -850,10 +850,10 @@ VE_TEST(node_bench_indexOf_guess) {
     BENCH_END("indexOf(guess=exact) 1k anon x100");
 }
 
-VE_TEST(node_bench_indexOf_guess_offset) {
-    Node root("root");
+VE_TEST(data_bench_indexOf_guess_offset) {
+    Data root("root");
     root.silent(true);
-    Vector<Node*> nodes;
+    Vector<Data*> nodes;
     for (int i = 0; i < 1000; ++i)
         nodes.push_back(root.append(""));
 
@@ -865,10 +865,10 @@ VE_TEST(node_bench_indexOf_guess_offset) {
     BENCH_END("indexOf(guess=off5) 1k anon x100");
 }
 
-VE_TEST(node_bench_indexOf_no_guess) {
-    Node root("root");
+VE_TEST(data_bench_indexOf_no_guess) {
+    Data root("root");
     root.silent(true);
-    Vector<Node*> nodes;
+    Vector<Data*> nodes;
     for (int i = 0; i < 1000; ++i)
         nodes.push_back(root.append(""));
 
@@ -886,8 +886,8 @@ VE_TEST(node_bench_indexOf_no_guess) {
 
 // --- Build: JSON dict { "k0": 0, "k1": 1, ... } ---
 
-VE_TEST(node_bench_json_dict_10k) {
-    Node root("root");
+VE_TEST(data_bench_json_dict_10k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 10000; ++i) {
@@ -899,8 +899,8 @@ VE_TEST(node_bench_json_dict_10k) {
     VE_ASSERT_EQ(root.child("k5000")->getInt(), 5000);
 }
 
-VE_TEST(node_bench_json_dict_100k) {
-    Node root("root");
+VE_TEST(data_bench_json_dict_100k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i) {
@@ -911,8 +911,8 @@ VE_TEST(node_bench_json_dict_100k) {
     VE_ASSERT_EQ(root.count(), 100000);
 }
 
-VE_TEST(node_bench_json_dict_str_10k) {
-    Node root("root");
+VE_TEST(data_bench_json_dict_str_10k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 10000; ++i) {
@@ -923,8 +923,8 @@ VE_TEST(node_bench_json_dict_str_10k) {
     VE_ASSERT_EQ(root.count(), 10000);
 }
 
-VE_TEST(node_bench_json_dict_str_100k) {
-    Node root("root");
+VE_TEST(data_bench_json_dict_str_100k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i) {
@@ -937,8 +937,8 @@ VE_TEST(node_bench_json_dict_str_100k) {
 
 // --- Build: JSON array [ 0, 1, 2, ... ] ---
 
-VE_TEST(node_bench_json_array_10k) {
-    Node root("root");
+VE_TEST(data_bench_json_array_10k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 10000; ++i)
@@ -948,8 +948,8 @@ VE_TEST(node_bench_json_array_10k) {
     VE_ASSERT_EQ(root.child(5000)->getInt(), 5000);
 }
 
-VE_TEST(node_bench_json_array_100k) {
-    Node root("root");
+VE_TEST(data_bench_json_array_100k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 100000; ++i)
@@ -960,8 +960,8 @@ VE_TEST(node_bench_json_array_100k) {
 
 // --- Set values only (tree already built) ---
 
-VE_TEST(node_bench_set_int_100k) {
-    Node root("root");
+VE_TEST(data_bench_set_int_100k) {
+    Data root("root");
     root.silent(true);
     for (int i = 0; i < 100000; ++i) root.append("");
 
@@ -972,8 +972,8 @@ VE_TEST(node_bench_set_int_100k) {
     VE_ASSERT_EQ(root.child(50000)->getInt(), 50000);
 }
 
-VE_TEST(node_bench_set_string_100k) {
-    Node root("root");
+VE_TEST(data_bench_set_string_100k) {
+    Data root("root");
     root.silent(true);
     for (int i = 0; i < 100000; ++i) root.append("");
 
@@ -983,8 +983,8 @@ VE_TEST(node_bench_set_string_100k) {
     BENCH_END("set 100k values (string)");
 }
 
-VE_TEST(node_bench_set_double_100k) {
-    Node root("root");
+VE_TEST(data_bench_set_double_100k) {
+    Data root("root");
     root.silent(true);
     for (int i = 0; i < 100000; ++i) root.append("");
 
@@ -996,8 +996,8 @@ VE_TEST(node_bench_set_double_100k) {
 
 // --- Read values (iterate + get) ---
 
-VE_TEST(node_bench_read_int_100k) {
-    Node root("root");
+VE_TEST(data_bench_read_int_100k) {
+    Data root("root");
     root.silent(true);
     for (int i = 0; i < 100000; ++i)
         root.append("")->set(Var(i));
@@ -1009,8 +1009,8 @@ VE_TEST(node_bench_read_int_100k) {
     VE_ASSERT_EQ(sum, (long long)100000 * 99999 / 2);
 }
 
-VE_TEST(node_bench_read_string_100k) {
-    Node root("root");
+VE_TEST(data_bench_read_string_100k) {
+    Data root("root");
     root.silent(true);
     for (int i = 0; i < 100000; ++i)
         root.append("")->set(Var("val_" + std::to_string(i)));
@@ -1024,8 +1024,8 @@ VE_TEST(node_bench_read_string_100k) {
 
 // --- Update values (conditional set, all changed) ---
 
-VE_TEST(node_bench_update_int_100k) {
-    Node root("root");
+VE_TEST(data_bench_update_int_100k) {
+    Data root("root");
     root.silent(true);
     for (int i = 0; i < 100000; ++i)
         root.append("")->set(Var(i));
@@ -1040,8 +1040,8 @@ VE_TEST(node_bench_update_int_100k) {
 // --- Realistic JSON: array of objects ---
 // [ {"id":0, "name":"user_0", "email":"u0@test.com", "score":0.5}, ... ]
 
-VE_TEST(node_bench_json_aoo_1k) {
-    Node root("root");
+VE_TEST(data_bench_json_aoo_1k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 1000; ++i) {
@@ -1056,8 +1056,8 @@ VE_TEST(node_bench_json_aoo_1k) {
     VE_ASSERT_EQ(root.child(500)->child("id")->getInt(), 500);
 }
 
-VE_TEST(node_bench_json_aoo_10k) {
-    Node root("root");
+VE_TEST(data_bench_json_aoo_10k) {
+    Data root("root");
     root.silent(true);
     BENCH_BEGIN;
     for (int i = 0; i < 10000; ++i) {
@@ -1074,10 +1074,10 @@ VE_TEST(node_bench_json_aoo_10k) {
 // --- JSON nested config: 100 groups x 10 fields ---
 // { "group0": { "name": "...", "enabled": true, "count": N, "ratio": 0.1, "items": [0..5] }, ... }
 
-VE_TEST(node_bench_json_config_100g) {
+VE_TEST(data_bench_json_config_100g) {
     BENCH_BEGIN;
     for (int rep = 0; rep < 10; ++rep) {
-        Node root("root");
+        Data root("root");
         root.silent(true);
         for (int g = 0; g < 100; ++g) {
             auto* group = root.append("g" + std::to_string(g));
@@ -1094,10 +1094,10 @@ VE_TEST(node_bench_json_config_100g) {
 
 // --- Full JSON dict lifecycle: build + read + destroy ---
 
-VE_TEST(node_bench_json_lifecycle_dict_10k) {
+VE_TEST(data_bench_json_lifecycle_dict_10k) {
     BENCH_BEGIN;
     for (int rep = 0; rep < 10; ++rep) {
-        Node root("root");
+        Data root("root");
         root.silent(true);
         for (int i = 0; i < 10000; ++i)
             root.append("k" + std::to_string(i))->set(Var("value_" + std::to_string(i)));
@@ -1106,10 +1106,10 @@ VE_TEST(node_bench_json_lifecycle_dict_10k) {
     BENCH_END("json dict 10k lifecycle (build+read+destroy) x10");
 }
 
-VE_TEST(node_bench_json_lifecycle_aoo_1k) {
+VE_TEST(data_bench_json_lifecycle_aoo_1k) {
     BENCH_BEGIN;
     for (int rep = 0; rep < 10; ++rep) {
-        Node root("root");
+        Data root("root");
         root.silent(true);
         for (int i = 0; i < 1000; ++i) {
             auto* obj = root.append("");
@@ -1132,87 +1132,87 @@ VE_TEST(node_bench_json_lifecycle_aoo_1k) {
 // Benchmarks — copy + schema Json/Bin (compare with qt/example/bench veBench)
 // ============================================================================
 
-static void buildWideNamedTree(Node& root, int n)
+static void buildWideNamedTree(Data& root, int n)
 {
     root.silent(true);
     for (int i = 0; i < n; ++i)
         root.append("n" + std::to_string(i))->set(i);
 }
 
-VE_TEST(node_bench_copy_wide_10k) {
-    Node src("src");
+VE_TEST(data_bench_copy_wide_10k) {
+    Data src("src");
     buildWideNamedTree(src, 10000);
-    Node dst("dst");
+    Data dst("dst");
     dst.silent(true);
 
     BENCH_BEGIN;
-    dst.copy(&src, Node::COPY_DEFAULT | Node::COPY_UPDATE);
+    dst.copy(&src, Data::COPY_DEFAULT | Data::COPY_UPDATE);
     BENCH_END("copy: wide 10k named children");
 
     VE_ASSERT_EQ(dst.count(), 10000);
     VE_ASSERT_EQ(dst.child("n5000")->getInt(), 5000);
 }
 
-VE_TEST(node_bench_copy_wide_100k) {
-    Node src("src");
+VE_TEST(data_bench_copy_wide_100k) {
+    Data src("src");
     buildWideNamedTree(src, 100000);
-    Node dst("dst");
+    Data dst("dst");
     dst.silent(true);
 
     BENCH_BEGIN;
-    dst.copy(&src, Node::COPY_DEFAULT | Node::COPY_UPDATE);
+    dst.copy(&src, Data::COPY_DEFAULT | Data::COPY_UPDATE);
     BENCH_END("copy: wide 100k named children");
 
     VE_ASSERT_EQ(dst.count(), 100000);
 }
 
-VE_TEST(node_bench_schema_json_roundtrip_10k) {
-    Node src("src");
+VE_TEST(data_bench_schema_json_roundtrip_10k) {
+    Data src("src");
     buildWideNamedTree(src, 10000);
 
     schema::JsonS::ExportOptions ex;
     ex.indent = 0;
 
     BENCH_BEGIN;
-    std::string json = schema::fromNode<schema::JsonS>(&src, ex);
-    Node        dst("dst");
+    std::string json = schema::fromData<schema::JsonS>(&src, ex);
+    Data        dst("dst");
     dst.silent(true);
-    VE_ASSERT(schema::toNode<schema::JsonS>(&dst, json, Node::COPY_DEFAULT));
+    VE_ASSERT(schema::toData<schema::JsonS>(&dst, json, Data::COPY_DEFAULT));
     BENCH_END("schema: json export+import merge 10k wide");
 
     VE_ASSERT_EQ(dst.count(), 10000);
 }
 
-VE_TEST(node_bench_schema_bin_roundtrip_10k) {
-    Node src("src");
+VE_TEST(data_bench_schema_bin_roundtrip_10k) {
+    Data src("src");
     buildWideNamedTree(src, 10000);
 
     schema::BinS::ExportOptions ex;
 
     BENCH_BEGIN;
-    Bytes       bytes = schema::fromNode<schema::BinS>(&src, ex);
-    Node        dst("dst");
+    Bytes       bytes = schema::fromData<schema::BinS>(&src, ex);
+    Data        dst("dst");
     dst.silent(true);
-    VE_ASSERT(schema::toNode<schema::BinS>(&dst, bytes.data(), bytes.size(), Node::COPY_DEFAULT));
+    VE_ASSERT(schema::toData<schema::BinS>(&dst, bytes.data(), bytes.size(), Data::COPY_DEFAULT));
     BENCH_END("schema: bin export+import merge 10k wide");
 
     VE_ASSERT_EQ(dst.count(), 10000);
 }
 
-#if VE_NODE_BENCH_LARGE
-VE_TEST(node_bench_schema_json_roundtrip_100k) {
-    Node src("src");
+#if VE_DATA_BENCH_LARGE
+VE_TEST(data_bench_schema_json_roundtrip_100k) {
+    Data src("src");
     buildWideNamedTree(src, 100000);
 
     schema::JsonS::ExportOptions ex;
     ex.indent = 0;
 
     BENCH_BEGIN;
-    std::string json = schema::fromNode<schema::JsonS>(&src, ex);
-    Node        dst("dst");
+    std::string json = schema::fromData<schema::JsonS>(&src, ex);
+    Data        dst("dst");
     dst.silent(true);
-    VE_ASSERT(schema::toNode<schema::JsonS>(&dst, json, Node::COPY_DEFAULT));
-    BENCH_END("schema: json export+import merge 100k wide (VE_NODE_BENCH_LARGE)");
+    VE_ASSERT(schema::toData<schema::JsonS>(&dst, json, Data::COPY_DEFAULT));
+    BENCH_END("schema: json export+import merge 100k wide (VE_DATA_BENCH_LARGE)");
 
     VE_ASSERT_EQ(dst.count(), 100000);
 }

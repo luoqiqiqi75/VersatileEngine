@@ -1,12 +1,12 @@
-// node_http_server.cpp - ve::service::NodeHttpServer (per-connection execution)
-#include "ve/service/node_service.h"
+// data_http_server.cpp - ve::service::DataHttpServer (per-connection execution)
+#include "ve/service/data_service.h"
 
 #include "ve/core/command.h"
 #include "ve/core/schema.h"
 #include "ve/core/pipeline.h"
 
-#include "node_commands.h"
-#include "node_server_util.h"
+#include "data_commands.h"
+#include "data_server_util.h"
 
 #ifdef _MSC_VER
 #pragma warning(push, 0)
@@ -27,11 +27,11 @@ struct HttpRep : std::pair<http::status, std::string>
     using std::pair<http::status, std::string>::pair;
     explicit HttpRep() { first = http::status::ok; }
 };
-struct HttpResultRep : std::pair<Result, Node*>
+struct HttpResultRep : std::pair<Result, Data*>
 {
-    using std::pair<Result, Node*>::pair;
+    using std::pair<Result, Data*>::pair;
     explicit HttpResultRep(Result&& r) { first = std::move(r); second = nullptr; }
-    explicit HttpResultRep(Node* n) { first = Result::ok(); second = n; }
+    explicit HttpResultRep(Data* n) { first = Result::ok(); second = n; }
 };
 
 }
@@ -46,26 +46,26 @@ static bool parse(const service::HttpRep& r, http::web_response& rep)
 
 static bool parse(const service::HttpResultRep& r, http::web_response& rep)
 {
-    Node proto_n;
-    parse(r.first, proto_n);
-    proto_n.at("data")->copy(r.second);
+    Data proto_d;
+    parse(r.first, proto_d);
+    proto_d.at("data")->copy(r.second);
     http::status status = r.first.isAccepted() ? http::status::accepted : http::status::ok; // always ok
-    return parse(service::HttpRep { status, schema::fromNode<schema::JsonS>(&proto_n, schema::JsonS::compact()) }, rep);
+    return parse(service::HttpRep { status, schema::fromData<schema::JsonS>(&proto_d, schema::JsonS::compact()) }, rep);
 }
 
 }
 
 namespace service {
 
-struct NodeHttpServer::Private
+struct DataHttpServer::Private
 {
-    Node*    root = nullptr;
+    Data*    root = nullptr;
     uint16_t port = 12000;
 
     asio2::http_server server{serverRuntime().pool()};
 
     std::chrono::steady_clock::time_point startTime;
-    ConnectionLoops<NodeConnection> connections{"node.http"};
+    ConnectionLoops<DataConnection> connections{"node.http"};
 
     template<typename Handler>
     auto route(Handler handler)
@@ -74,7 +74,7 @@ struct NodeHttpServer::Private
             postHttpRequest(connections.get(connectionKey(socket)), socket, req, rep,
                 [handler](auto& req, auto& rep, const auto& state) {
                     if constexpr (std::is_invocable_v<Handler, http::web_request&,
-                                  http::web_response&, const std::shared_ptr<NodeConnection>&>)
+                                  http::web_response&, const std::shared_ptr<DataConnection>&>)
                         handler(req, rep, state);
                     else
                         handler(req, rep);
@@ -90,10 +90,10 @@ struct NodeHttpServer::Private
 
     static void execute(Pipeline pipe, const std::shared_ptr<Session>& session, http::web_response& rep)
     {
-        const bool background = pipe.contextNode()->get("async").toBool(false);
-        Result result = executeNodeRequest(pipe, session, [&rep](const Node& node) {
-            rep.fill_json(schema::fromNode<schema::JsonS>(&node, schema::JsonS::compact()),
-                node.get("accepted").toBool(false) ? http::status::accepted : http::status::ok);
+        const bool background = pipe.contextData()->get("async").toBool(false);
+        Result result = executeDataRequest(pipe, session, [&rep](const Data& data) {
+            rep.fill_json(schema::fromData<schema::JsonS>(&data, schema::JsonS::compact()),
+                data.get("accepted").toBool(false) ? http::status::accepted : http::status::ok);
         }, false);
         if (!background && result.isAccepted())
             convert::parse(HttpRep(http::status::accepted,
@@ -101,20 +101,20 @@ struct NodeHttpServer::Private
     }
 };
 
-NodeHttpServer::NodeHttpServer(const Node* config_n) : _p(std::make_unique<Private>())
+DataHttpServer::DataHttpServer(const Data* config_d) : _p(std::make_unique<Private>())
 {
-    _p->root = ve::n(config_n->get("root").toString("/"));
-    _p->port = config_n->get("port").toInt(0);
+    _p->root = ve::d(config_d->get("root").toString("/"));
+    _p->port = config_d->get("port").toInt(0);
 }
 
-NodeHttpServer::~NodeHttpServer()
+DataHttpServer::~DataHttpServer()
 {
     stop();
 }
 
-bool NodeHttpServer::start()
+bool DataHttpServer::start()
 {
-    bindNodeConnections(_p->server, _p->connections, _p->root, false);
+    bindDataConnections(_p->server, _p->connections, _p->root, false);
 
     { // health protocol
         _p->startTime = std::chrono::steady_clock::now();
@@ -128,21 +128,21 @@ bool NodeHttpServer::start()
     }
 
     { // at protocol
-        auto tar_n_f = [root_n = _p->root] (http::web_request& req, http::web_response& rep) {
+        auto tar_n_f = [root_d = _p->root] (http::web_request& req, http::web_response& rep) {
             auto sv = req.path();
             sv.remove_prefix(4); // /at/
-            Node* tar_n = const_cast<const Node*>(root_n)->atPath(sv, VE_NODE_PATH_SEP, HTTP_KEY_SEP);
-            if (!tar_n) convert::parse(HttpRep{http::status::not_found, "node not found"}, rep);
-            return tar_n;
+            Data* tar_d = const_cast<const Data*>(root_d)->atPath(sv, VE_DATA_PATH_SEP, HTTP_KEY_SEP);
+            if (!tar_d) convert::parse(HttpRep{http::status::not_found, "node not found"}, rep);
+            return tar_d;
         };
 
         // export tree
-        _p->bind<http::verb::get>("/at", [root_n = _p->root] (http::web_request&, http::web_response& rep) {
-            convert::parse(HttpRep(http::status::ok, schema::fromNode<schema::JsonS>(root_n, schema::JsonS::compact())), rep);
+        _p->bind<http::verb::get>("/at", [root_d = _p->root] (http::web_request&, http::web_response& rep) {
+            convert::parse(HttpRep(http::status::ok, schema::fromData<schema::JsonS>(root_d, schema::JsonS::compact())), rep);
         });
         _p->bind<http::verb::get>("/at/*", [=] (http::web_request& req, http::web_response& rep) {
-            if (const auto tar_n = tar_n_f(req, rep)) {
-                convert::parse(HttpRep(http::status::ok, schema::fromNode<schema::JsonS>(tar_n, schema::JsonS::compact())), rep);
+            if (const auto tar_d = tar_n_f(req, rep)) {
+                convert::parse(HttpRep(http::status::ok, schema::fromData<schema::JsonS>(tar_d, schema::JsonS::compact())), rep);
             }
         });
 
@@ -151,8 +151,8 @@ bool NodeHttpServer::start()
         //     convert::parse(HttpResult(http::status::forbidden, "forbid to import whole node tree"), rep);
         // });
         _p->bind<http::verb::put>("/at/*", [tar_n_f] (http::web_request& req, http::web_response& rep) {
-            if (const auto tar_n = tar_n_f(req, rep)) {
-                if (schema::toNode<schema::JsonS>(tar_n, req.body())) { // without deletion
+            if (const auto tar_d = tar_n_f(req, rep)) {
+                if (schema::toData<schema::JsonS>(tar_d, req.body())) { // without deletion
                     convert::parse(HttpRep(), rep);
                 } else {
                     convert::parse(HttpRep(http::status::bad_request, "invalid json"), rep);
@@ -164,8 +164,8 @@ bool NodeHttpServer::start()
         //     convert::parse(HttpResult(http::status::forbidden, "forbid to import whole node tree"), rep);
         // });
         _p->bind<http::verb::post>("/at/*", [tar_n_f] (http::web_request& req, http::web_response& rep) {
-            if (auto const tar_n = tar_n_f(req, rep)) {
-                if (schema::toNode<schema::JsonS>(tar_n, req.body(), Node::COPY_STRICT)) { // with deletion
+            if (auto const tar_d = tar_n_f(req, rep)) {
+                if (schema::toData<schema::JsonS>(tar_d, req.body(), Data::COPY_STRICT)) { // with deletion
                     convert::parse(HttpRep(), rep);
                 } else {
                     convert::parse(HttpRep(http::status::bad_request, "invalid json"), rep);
@@ -174,8 +174,8 @@ bool NodeHttpServer::start()
         });
 
         _p->bind<http::verb::delete_>("/at/*", [tar_n_f] (http::web_request& req, http::web_response& rep) {
-            if (auto const tar_n = tar_n_f(req, rep)) {
-                if (tar_n->parent()->remove(tar_n)) {
+            if (auto const tar_d = tar_n_f(req, rep)) {
+                if (tar_d->parent()->remove(tar_d)) {
                     convert::parse(HttpRep(), rep);
                 } else {
                     convert::parse(HttpRep(http::status::forbidden, "remove failed"), rep);
@@ -186,12 +186,12 @@ bool NodeHttpServer::start()
 
     { // cmd protocol
         _p->bind<http::verb::post>("/cmd/*", [](http::web_request& req, http::web_response& rep,
-                                             const std::shared_ptr<NodeConnection>& state) {
+                                             const std::shared_ptr<DataConnection>& state) {
             Pipeline pipe;
             auto cmd = req.path();
             cmd.remove_prefix(5);
-            pipe.contextNode()->set("cmd", std::string(cmd));
-            if (!schema::toNode<schema::JsonS>(pipe.contextNode()->at("params"), std::string(req.body()))) {
+            pipe.contextData()->set("cmd", std::string(cmd));
+            if (!schema::toData<schema::JsonS>(pipe.contextData()->at("params"), std::string(req.body()))) {
                 convert::parse(HttpResultRep(Result::fail(ERR_INVALID, "bad request")), rep);
                 return;
             }
@@ -203,16 +203,16 @@ bool NodeHttpServer::start()
             while (std::getline(parts, part, '&')) {
                 if (part == "async=1" || part == "async=true") background = true;
             }
-            pipe.contextNode()->set("async", background);
+            pipe.contextData()->set("async", background);
             Private::execute(pipe, state->session, rep);
         });
     }
 
     { // standard protocol with envelope
         _p->bind<http::verb::post>("/ve", [](http::web_request& req, http::web_response& rep,
-                                          const std::shared_ptr<NodeConnection>& state) {
+                                          const std::shared_ptr<DataConnection>& state) {
             Pipeline pipe;
-            if (!schema::toNode<schema::JsonS>(pipe.contextNode(), std::string(req.body()))) {
+            if (!schema::toData<schema::JsonS>(pipe.contextData(), std::string(req.body()))) {
                 convert::parse(HttpResultRep(Result::fail(ERR_INVALID, "invalid JSON")), rep);
                 return;
             }
@@ -230,13 +230,13 @@ bool NodeHttpServer::start()
     return _p->server.start("0.0.0.0", _p->port);
 }
 
-void NodeHttpServer::stop(bool wait)
+void DataHttpServer::stop(bool wait)
 {
     _p->server.stop();
     _p->connections.stop(wait);
 }
 
-bool NodeHttpServer::isRunning() const
+bool DataHttpServer::isRunning() const
 {
     return _p->server.is_started();
 }

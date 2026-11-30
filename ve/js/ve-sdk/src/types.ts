@@ -87,13 +87,13 @@ export interface CommandDescription {
 
 export type CommandRunResponse = VeReply<VarValue>;
 
-export interface NodeChangedEvent {
-  event: 'node.changed';
+export interface DataChangedEvent {
+  event: 'data.changed';
   path: string;
   data: VarValue;
 }
 
-export type WsMessage = NodeChangedEvent | VeReply<VarValue>;
+export type WsMessage = DataChangedEvent | VeReply<VarValue>;
 
 export interface VeSdkConfig {
   httpBase?: string;

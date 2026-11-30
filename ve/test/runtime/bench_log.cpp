@@ -11,15 +11,15 @@ int main()
     using Clock = std::chrono::steady_clock;
     const auto dir = fs::temp_directory_path() / ("ve_log_bench_" + std::to_string(Clock::now().time_since_epoch().count()));
     const std::string payload(256, 'x');
-    ve::Node disabled;
+    ve::Data disabled;
     disabled.set("log/console/enabled", false);
     disabled.set("log/file/enabled", false);
     constexpr int per_thread = 50000;
     std::cout << "mode,producers,messages,producer_ms,total_ms,dropped\n";
     for (unsigned producers : {1u, 4u}) {
         for (int mode = 0; mode < 4; ++mode) {
-            ve::node::root()->erase("ve/entry");
-            ve::Node options;
+            ve::data::root()->erase("ve/entry");
+            ve::Data options;
             options.at("config_file")->set("__ve_bench_missing.json");
             options.at("blacklist")->append("")->set("ve");
             options.at("log/console/enabled")->set(false);

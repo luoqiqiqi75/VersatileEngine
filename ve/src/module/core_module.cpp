@@ -19,7 +19,7 @@ class CoreModule : public Module
 public:
     CoreModule()
     {
-        if (node()->get("config/rescue/enabled").toBool(true)) {
+        if (data()->get("config/rescue/enabled").toBool(true)) {
             if (!service::trySetupRescue()) {
                 std::fputs("[VE] crash reporting could not be installed\n", stderr);
             }

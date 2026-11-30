@@ -181,7 +181,7 @@ test('late events from an old socket cannot affect a replacement connection', as
     const reply = h.service.get('robot/state');
     const id = socket.sent.at(-1).id;
     old.message({ id, code: 0, data: { value: 'stale' } });
-    old.message({ event: 'node.changed', path: 'robot/state', data: 'stale' });
+    old.message({ event: 'data.changed', path: 'robot/state', data: 'stale' });
     old.error();
     old.closed();
     old.open();
@@ -248,7 +248,7 @@ test('reconnect backs off to its limit and restores subscriptions after recovery
     socket.open();
     assert.deepEqual(socket.sent[0].params, { path: 'robot/state', depth: 0, once: true, immediate: true });
     socket.message({ id: socket.sent[0].id, code: 0 });
-    socket.message({ event: 'node.changed', path: 'robot/state', data: 7 });
+    socket.message({ event: 'data.changed', path: 'robot/state', data: 7 });
     assert.deepEqual(values, [[7, 'robot/state']]);
     assert.equal(h.timers.size, 0);
     socket.closed();

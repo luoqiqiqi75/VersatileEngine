@@ -1,5 +1,5 @@
 // ----------------------------------------------------------------------------
-// node_signal_bridge.h — shared Node signal -> Qt thread marshaling
+// data_signal_bridge.h — shared Data signal -> Qt thread marshaling
 // ----------------------------------------------------------------------------
 #pragma once
 
@@ -12,24 +12,24 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
-class VE_API NodeSignalBridge
+class VE_API DataSignalBridge
 {
 public:
     using ChangedFn = std::function<void(const QVariant& newVal, const QVariant& oldVal)>;
     using ChildFn   = std::function<void(const QString& key, int overlap)>;
 
-    explicit NodeSignalBridge(QObject* target,
+    explicit DataSignalBridge(QObject* target,
                               ChangedFn onChanged = {},
                               ChildFn onAdded = {},
                               ChildFn onRemoved = {});
-    ~NodeSignalBridge();
+    ~DataSignalBridge();
 
-    void attach(Node* node);
+    void attach(Data* data);
     void detach();
 
-    Node* node() const;
+    Data* data() const;
 
     ChangedFn onChanged;
     ChildFn   onAdded;

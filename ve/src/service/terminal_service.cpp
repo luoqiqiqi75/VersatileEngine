@@ -5,7 +5,7 @@
 #include "ve/service/terminal_service.h"
 #include "terminal_line_editor.h"
 #include "terminal_session.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/impl/json.h"
 #include "ve/core/log.h"
 #include "server_util.h"
@@ -38,8 +38,8 @@
 namespace ve {
 namespace convert {
 
-// plain overload; const Node* — the config passed in is const
-static bool parse(const Node* n, ve::service::TerminalReplServer::Options& opt) {
+// plain overload; const Data* — the config passed in is const
+static bool parse(const Data* n, ve::service::TerminalReplServer::Options& opt) {
     opt.banner = n->get("banner").toBool();
     opt.title = n->get("title").toBool();
     opt.prompt_color = n->get("prompt_color").toBool();
@@ -238,7 +238,7 @@ struct ConnectionState {
 
 struct TerminalStdioClient::Private
 {
-    Node* root = nullptr;
+    Data* root = nullptr;
     std::unique_ptr<TerminalSession> session;
     std::unique_ptr<TerminalLineEditor> editor;
     bool banner_printed = false;
@@ -337,7 +337,7 @@ struct TerminalTcpClient::Private
 
 struct TerminalReplServer::Private
 {
-    Node*    root = nullptr;
+    Data*    root = nullptr;
     uint16_t port = 10000;
     Options opts;
 
@@ -391,12 +391,12 @@ struct TerminalReplServer::Private
 // TerminalServer
 // ============================================================================
 
-TerminalReplServer::TerminalReplServer(const Node* config_n) : _p(std::make_unique<Private>())
+TerminalReplServer::TerminalReplServer(const Data* config_d) : _p(std::make_unique<Private>())
 {
-    _p->root = ve::n(config_n->get("root").toString("/"));
-    _p->port = config_n->get("port").toInt(0); // default stop
+    _p->root = ve::d(config_d->get("root").toString("/"));
+    _p->port = config_d->get("port").toInt(0); // default stop
 
-    ve::convert::parse(config_n, _p->opts);
+    ve::convert::parse(config_d, _p->opts);
 }
 
 TerminalReplServer::~TerminalReplServer()
@@ -419,7 +419,7 @@ bool TerminalReplServer::start()
         cs->session = std::make_unique<TerminalSession>(_p->root, session_opts);
         cs->use_ansi = _p->opts.prompt_color;  // AI mode: no ANSI escape codes
 
-        if (Node* tcp_cfg = _p->root->find("ve/server/terminal/repl/config/tcp")) {
+        if (Data* tcp_cfg = _p->root->find("ve/server/terminal/repl/config/tcp")) {
             cs->server_controls_input = tcp_cfg->get("server_line_echo").toBool(false);
         }
         cs->editor = std::make_unique<TerminalLineEditor>(
@@ -650,11 +650,11 @@ uint16_t TerminalReplServer::port() const
     return _p->port;
 }
 
-std::string TerminalReplServer::nodeToJson(const Node* node, int indent)
+std::string TerminalReplServer::dataToJson(const Data* data, int indent)
 {
     impl::json::ExportOpts o;
     o.indent = indent;
-    return impl::json::exportTree(node, o);
+    return impl::json::exportTree(data, o);
 }
 
 // ============================================================================
@@ -963,9 +963,9 @@ static int runCookedStdioRoundtrip(State& state)
     return 1;
 }
 
-TerminalStdioClient::TerminalStdioClient(Node* root) : _p(std::make_unique<Private>())
+TerminalStdioClient::TerminalStdioClient(Data* root) : _p(std::make_unique<Private>())
 {
-    _p->root = root ? root : ve::node::root();
+    _p->root = root ? root : ve::data::root();
 }
 
 TerminalStdioClient::~TerminalStdioClient()
@@ -1040,18 +1040,18 @@ void TerminalStdioClient::requestStop()
 // TerminalTcpClient
 // ============================================================================
 
-TerminalTcpClient::TerminalTcpClient(const Node* config_n) : _p(std::make_unique<Private>())
+TerminalTcpClient::TerminalTcpClient(const Data* config_d) : _p(std::make_unique<Private>())
 {
-    _p->host = config_n->get("host").toString("127.0.0.1");
+    _p->host = config_d->get("host").toString("127.0.0.1");
 
-    int port = config_n->get("port").toInt(10000);
+    int port = config_d->get("port").toInt(10000);
     _p->port = static_cast<uint16_t>(port > 0 && port <= 65535 ? port : 10000);
 
     // asio2 defaults both operations to 30 seconds.  Use the configured
     // application limits so Winsock cannot spend its whole SYN retry window
     // on an unreachable -r endpoint.
-    int connect_timeout_ms = config_n->get("connect_timeout_ms").toInt(2000);
-    int disconnect_timeout_ms = config_n->get("disconnect_timeout_ms").toInt(2000);
+    int connect_timeout_ms = config_d->get("connect_timeout_ms").toInt(2000);
+    int disconnect_timeout_ms = config_d->get("disconnect_timeout_ms").toInt(2000);
     if (connect_timeout_ms <= 0) connect_timeout_ms = 2000;
     if (disconnect_timeout_ms <= 0) disconnect_timeout_ms = 2000;
     _p->client.set_connect_timeout(std::chrono::milliseconds(connect_timeout_ms));

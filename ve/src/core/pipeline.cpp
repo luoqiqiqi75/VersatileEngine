@@ -12,11 +12,11 @@ namespace ve {
 
 struct Pipeline::Private
 {
-    Node* ctx_n = nullptr;
-    Node* in_n = nullptr;
-    Node* out_n = nullptr;
+    Data* ctx_d = nullptr;
+    Data* in_d = nullptr;
+    Data* out_d = nullptr;
 
-    Node* pipe_n = nullptr;
+    Data* pipe_d = nullptr;
 
     // IDLE -> RUNNING (async) -> STOPPING (error/cancel) -> IDLE (after cleanup)
     enum State : int { IDLE, RUNNING, STOPPING };
@@ -31,8 +31,8 @@ struct Pipeline::Private
     Result result;
 
 public:
-    Private() { ctx_n = new Node; }
-    ~Private() { delete ctx_n; }
+    Private() { ctx_d = new Data; }
+    ~Private() { delete ctx_d; }
 
     void execute(std::shared_ptr<Private> self);
 };
@@ -51,8 +51,8 @@ void Pipeline::Private::execute(std::shared_ptr<Private> self)
         });
     } else { // stop
         if (state == STOPPING && result.isSuccess()) result.setCode(CANCELED); // stopped without a failing step
-        pipe_n->trigger<FINISHED>();
-        pipe_n->disconnectAll(); // must reconnect if restart
+        pipe_d->trigger<FINISHED>();
+        pipe_d->disconnectAll(); // must reconnect if restart
         commands.clear();
         auto done = std::move(finish);
         state = IDLE;
@@ -60,24 +60,24 @@ void Pipeline::Private::execute(std::shared_ptr<Private> self)
     }
 }
 
-Pipeline::Pipeline(const Node* ctx) : _p(std::make_shared<Private>())
+Pipeline::Pipeline(const Data* ctx) : _p(std::make_shared<Private>())
 {
-    _p->ctx_n->copy(ctx);
+    _p->ctx_d->copy(ctx);
 
-    _p->ctx_n->remove("_pipe");
-    _p->pipe_n = _p->ctx_n->at("_pipe");
+    _p->ctx_d->remove("_pipe");
+    _p->pipe_d = _p->ctx_d->at("_pipe");
 
-    _p->in_n = _p->pipe_n->at("i");
-    _p->out_n = _p->pipe_n->at("o");
+    _p->in_d = _p->pipe_d->at("i");
+    _p->out_d = _p->pipe_d->at("o");
 }
 
 Pipeline::~Pipeline() = default;
 
-Node* Pipeline::contextNode() const { return _p->ctx_n; }
-Node* Pipeline::inputNode() const { return _p->in_n; }
-Node* Pipeline::outputNode() const { return _p->out_n; }
+Data* Pipeline::contextData() const { return _p->ctx_d; }
+Data* Pipeline::inputData() const { return _p->in_d; }
+Data* Pipeline::outputData() const { return _p->out_d; }
 
-Object* Pipeline::object() const { return _p->pipe_n; }
+Object* Pipeline::object() const { return _p->pipe_d; }
 
 const Result& Pipeline::result() const { return _p->result; }
 
@@ -87,7 +87,7 @@ Command* Pipeline::add(Command command)
         veLogW << "<ve::pipeline> commands cannot change while running";
         return nullptr;
     }
-    command.setContextNodes(contextNode(), command.inputNode(), command.outputNode());
+    command.setContextDatas(contextData(), command.inputData(), command.outputData());
     _p->commands.push_back(command);
     return &_p->commands.back();
 }
@@ -98,10 +98,10 @@ Command* Pipeline::addProc(Proc proc, Loop* loop)
         veLogW << "<ve::pipeline> commands cannot change while running";
         return nullptr;
     }
-    Node* fac_n = _p->pipe_n->at("proc")->append();
-    fac_n->set(Var::callable(std::move(proc)));
-    if (loop) fac_n->set("loop", Var::ptr(loop));
-    return add(Command(fac_n));
+    Data* fac_d = _p->pipe_d->at("proc")->append();
+    fac_d->set(Var::callable(std::move(proc)));
+    if (loop) fac_d->set("loop", Var::ptr(loop));
+    return add(Command(fac_d));
 }
 
 void Pipeline::onStarted(Object* observer, Callback cb, Loop* loop) { on<STARTED>(observer, std::move(cb), loop); }
@@ -123,7 +123,7 @@ void Pipeline::async() const
     _p->finish = std::promise<void>();
     _p->finished = _p->finish.get_future().share();
     _p->result = Result::ok();
-    _p->pipe_n->trigger<STARTED>();
+    _p->pipe_d->trigger<STARTED>();
     _p->execute(_p);
 }
 

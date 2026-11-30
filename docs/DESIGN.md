@@ -2,7 +2,7 @@
 
 ## Summary
 
-VersatileEngine is a layered runtime built around one shared `ve::Node` tree.
+VersatileEngine is a layered runtime built around one shared `ve::Data` tree.
 The tree is the system state model, the observation surface, and the control surface.
 
 The core does not try to replace Qt, ROS, DDS, RTT, or web tooling.
@@ -107,7 +107,7 @@ Main types:
 
 - `ve::Var`: compact runtime value container
 - `ve::Object`: signal-capable base object
-- `ve::Node`: ordered reactive tree node
+- `ve::Data`: ordered reactive tree node
 - `ve::Command`, `ve::Pipeline`: command registration, dispatch, and execution pipeline
 - `ve::Module`: runtime module lifecycle
 - `ve::Entry`: process setup, module loading, and shutdown
@@ -172,11 +172,11 @@ They decide:
 - which config file is loaded
 - which main loop is used
 
-## Node Model
+## Data Model
 
 ### Naming and addressing
 
-`ve::Node` uses three related concepts:
+`ve::Data` uses three related concepts:
 
 - **name**: stored child name, may be empty
 - **key**: `name`, `name#N`, or `#N`
@@ -203,7 +203,7 @@ Core structural operations must keep these semantics stable:
 - anonymous children remain list-like
 - `copy()` synchronizes value and subtree into an existing node
 
-`Node::copy` is a sync operation, not a constructor.
+`Data::copy` is a sync operation, not a constructor.
 It updates the destination node from a source node and can optionally insert missing children and remove unmatched children.
 
 ### Signals
@@ -212,12 +212,12 @@ The node tree is reactive by default.
 
 Current direct node signals:
 
-- `NODE_CHANGED`
-- `NODE_ADDED`
-- `NODE_REMOVED`
-- `NODE_ACTIVATED`
+- `DATA_CHANGED`
+- `DATA_ADDED`
+- `DATA_REMOVED`
+- `DATA_ACTIVATED`
 
-`NODE_ACTIVATED` is the subtree-level signal.
+`DATA_ACTIVATED` is the subtree-level signal.
 It is the key reason VE can expose one tree to many tools without hard wiring module-to-module references.
 
 ## Command Model
@@ -231,7 +231,7 @@ The rule below keeps a single implementation valid for all three.
 Every registered command has exactly this signature:
 
 ```cpp
-Result cmd::foo(Node* ctx, Node* in, Node* out);
+Result cmd::foo(Data* ctx, Data* in, Data* out);
 ```
 
 - `ctx` holds session state (`_session`, and REPL `argv` when applicable). Read
@@ -267,7 +267,7 @@ The only place a command consults CLI-style tokens is here, at the top of the
 command, when `params.args` is present (network positional shape):
 
 ```cpp
-if (Node* args_n = in->find("args")) {
+if (Data* args_n = in->find("args")) {
     Strings tokens;
     for (auto* c : args_n->children()) tokens.push_back(c->getString());
     command::bind(command::factory(), "foo", tokens, in);
@@ -301,7 +301,7 @@ Ad-hoc positional / flag parsing inside a command body is a design smell. If
 Return a structured object under `out`, not a bare list or scalar:
 
 ```cpp
-Node* matches = out->at("matches");
+Data* matches = out->at("matches");
 for (auto& p : paths) matches->append()->set(p);
 out->set("count", static_cast<int64_t>(paths.size()));
 ```

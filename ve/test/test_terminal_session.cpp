@@ -34,8 +34,8 @@ struct ComplexCommandCapture
 VE_TEST(terminal_custom_command_accepts_full_complex_json_body)
 {
     auto capture = std::make_shared<ComplexCommandCapture>();
-    Node* commandNode = command::reg("_test.terminal.complex",
-        [capture](Node*, Node* in, Node* out) -> Result {
+    Data* commandNode = command::reg("_test.terminal.complex",
+        [capture](Data*, Data* in, Data* out) -> Result {
             ++capture->calls;
             capture->deviceId = in->get("request/device/id").toInt();
             capture->deviceName = in->get("request/device/name").toString();
@@ -43,21 +43,21 @@ VE_TEST(terminal_custom_command_accepts_full_complex_json_body)
             capture->enabled = in->get("request/options/enabled").toBool();
             capture->threshold = in->get("request/options/threshold").toDouble();
 
-            Node* steps = in->find("steps");
-            Node* firstValues = steps && steps->child(0)
+            Data* steps = in->find("steps");
+            Data* firstValues = steps && steps->child(0)
                 ? steps->child(0)->find("values") : nullptr;
             if (firstValues) capture->thirdValue = firstValues->get(2).toInt();
             if (steps && steps->child(1))
                 capture->secondStepText = steps->child(1)->get("text").toString();
 
-            Node* tags = in->find("tags");
+            Data* tags = in->find("tags");
             if (tags) capture->firstTag = tags->get(0).toString();
             capture->unicode = in->get("unicode").toString();
             out->set("received", true);
             return Result::ok();
         });
 
-    schema::JsonS::toNode(commandNode->at("instruction"), R"({
+    schema::JsonS::toData(commandNode->at("instruction"), R"({
       "description":"Exercise full JSON command input.",
       "input_schema":{
         "type":"object",
@@ -74,7 +74,7 @@ VE_TEST(terminal_custom_command_accepts_full_complex_json_body)
       }
     })");
 
-    Node root("root");
+    Data root("root");
     service::TerminalSession::Options options;
     options.prompt_color = false;
     service::TerminalSession session(&root, options);
@@ -109,14 +109,14 @@ VE_TEST(terminal_foreground_command_honors_registered_loop)
 
     const std::thread::id caller_thread = std::this_thread::get_id();
     auto command_thread = std::make_shared<std::thread::id>();
-    Node* command_node = command::reg("_test.terminal.loop_affinity",
-        [command_thread](Node*, Node*, Node*) -> Result {
+    Data* command_d = command::reg("_test.terminal.loop_affinity",
+        [command_thread](Data*, Data*, Data*) -> Result {
             *command_thread = std::this_thread::get_id();
             return Result::ok();
         });
-    command_node->set("loop", Var::ptr(static_cast<Loop*>(&command_loop)));
+    command_d->set("loop", Var::ptr(static_cast<Loop*>(&command_loop)));
 
-    Node root("root");
+    Data root("root");
     service::TerminalSession::Options options;
     options.prompt_color = false;
     service::TerminalSession session(&root, options);
@@ -126,18 +126,18 @@ VE_TEST(terminal_foreground_command_honors_registered_loop)
     VE_ASSERT(*command_thread != std::thread::id{});
     VE_ASSERT(*command_thread != caller_thread);
 
-    command_node->remove("loop");
+    command_d->remove("loop");
     command_loop.stop();
 }
 
 VE_TEST(terminal_async_unbound_command_executes)
 {
     int calls = 0;
-    command::reg("_test.terminal.unbound_async", [&calls](Node*, Node*, Node*) {
+    command::reg("_test.terminal.unbound_async", [&calls](Data*, Data*, Data*) {
         ++calls;
         return Result::ok();
     });
-    Node root;
+    Data root;
     service::TerminalSession session(&root);
     const auto output = session.execute("async _test.terminal.unbound_async");
     VE_ASSERT_EQ(output, std::string("accepted\n"));
@@ -159,14 +159,14 @@ VE_TEST(terminal_async_syntax_and_json_preserve_input)
 
     std::atomic<int> calls{0};
     std::atomic<bool> correct_input{true};
-    auto command_node = command::reg("_test.terminal.background", [&](Node*, Node* in, Node* out) {
+    auto command_d = command::reg("_test.terminal.background", [&](Data*, Data* in, Data* out) {
         if (in->get("text").toString() != "--async") correct_input = false;
         ++calls;
         out->set("finished", true);
         return Result::ok();
     });
-    command_node->set("loop", Var::ptr(static_cast<Loop*>(&worker)));
-    Node root;
+    command_d->set("loop", Var::ptr(static_cast<Loop*>(&worker)));
+    Data root;
     service::TerminalSession::Options options;
     options.prompt_color = false;
     service::TerminalSession session(&root, options);
@@ -185,7 +185,7 @@ VE_TEST(terminal_async_syntax_and_json_preserve_input)
     VE_ASSERT_EQ(calls.load(), 2);
     VE_ASSERT_EQ(outputs.load(), 2);
     VE_ASSERT(correct_input.load());
-    command_node->remove("loop");
+    command_d->remove("loop");
     worker.stop();
 }
 
@@ -195,23 +195,23 @@ VE_TEST(terminal_async_prefix_keeps_named_command_params)
     worker.start();
     std::atomic<int> calls{0};
     std::atomic<bool> correct{true};
-    auto command_node = command::reg("_test.terminal.named", [&](Node*, Node* in, Node*) {
+    auto command_d = command::reg("_test.terminal.named", [&](Data*, Data* in, Data*) {
         if (in->get("name").toString() != "abc" || in->get("value").toInt() != 123)
             correct = false;
         ++calls;
         return Result::ok();
     });
-    command_node->set("loop", Var::ptr(static_cast<Loop*>(&worker)));
-    schema::JsonS::toNode(command_node->at("instruction"), R"({"input_schema":{
+    command_d->set("loop", Var::ptr(static_cast<Loop*>(&worker)));
+    schema::JsonS::toData(command_d->at("instruction"), R"({"input_schema":{
         "type":"object","properties":{"name":{"type":"string"},"value":{"type":"integer"}}
     }})");
-    Node root;
+    Data root;
     service::TerminalSession session(&root);
     VE_ASSERT_EQ(session.execute("async _test.terminal.named --name abc --value 123"), std::string("accepted\n"));
     VE_ASSERT_EQ(session.execute("a _test.terminal.named --name abc --value 123"), std::string("accepted\n"));
     session.waitAsync();
     VE_ASSERT_EQ(calls.load(), 2);
     VE_ASSERT(correct.load());
-    command_node->remove("loop");
+    command_d->remove("loop");
     worker.stop();
 }

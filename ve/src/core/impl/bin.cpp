@@ -1,8 +1,8 @@
 // ----------------------------------------------------------------------------
-// bin.cpp — Binary serialization for Var and Node (MessagePack-based)
+// bin.cpp — Binary serialization for Var and Data (MessagePack-based)
 // ----------------------------------------------------------------------------
 #include "ve/core/impl/bin.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 
 #define MSGPACK_NO_BOOST
 #include <msgpack.hpp>
@@ -126,10 +126,10 @@ static Var unpackVar(const msgpack::object& obj)
 }
 
 // ============================================================================
-// Node tree → MessagePack (format: {_v: value, _c: [[name, node], ...]})
+// Data tree → MessagePack (format: {_v: value, _c: [[name, node], ...]})
 // ============================================================================
 
-static bool isIgnoredChild(const Node* child, bool auto_ignore)
+static bool isIgnoredChild(const Data* child, bool auto_ignore)
 {
     return auto_ignore
         && child
@@ -137,14 +137,14 @@ static bool isIgnoredChild(const Node* child, bool auto_ignore)
         && child->name()[0] == '_';
 }
 
-static void packNode(const Node* node, msgpack::packer<msgpack::sbuffer>& pk, bool auto_ignore)
+static void packData(const Data* d, msgpack::packer<msgpack::sbuffer>& pk, bool auto_ignore)
 {
     int fieldCount = 0;
-    const Var& nodeValue = node->get();
+    const Var& nodeValue = d->get();
     bool hasValue = !nodeValue.isNull();
 
-    auto all_children = node->children();
-    Vector<const Node*> visible_children;
+    auto all_children = d->children();
+    Vector<const Data*> visible_children;
     visible_children.reserve(all_children.sizeAsInt());
     for (auto* child : all_children) {
         if (!isIgnoredChild(child, auto_ignore)) {
@@ -168,21 +168,21 @@ static void packNode(const Node* node, msgpack::packer<msgpack::sbuffer>& pk, bo
         pk.pack_str(2);
         pk.pack_str_body("_c", 2);
         pk.pack_array(static_cast<uint32_t>(visible_children.size()));
-        for (const Node* child : visible_children) {
+        for (const Data* child : visible_children) {
             pk.pack_array(2);
             const std::string& name = child->name();
             pk.pack_str(static_cast<uint32_t>(name.size()));
             pk.pack_str_body(name.data(), name.size());
-            packNode(child, pk, auto_ignore);
+            packData(child, pk, auto_ignore);
         }
     }
 }
 
 // ============================================================================
-// MessagePack → Node tree
+// MessagePack → Data tree
 // ============================================================================
 
-static void unpackNode(const msgpack::object& obj, Node* node)
+static void unpackData(const msgpack::object& obj, Data* d)
 {
     if (obj.type != msgpack::type::MAP) {
         return;
@@ -201,12 +201,13 @@ static void unpackNode(const msgpack::object& obj, Node* node)
         if (key == "_v") {
             Var v = unpackVar(kv.val);
             if (!v.isNull()) {
-                node->set(std::move(v));
+                d->set(std::move(v));
             }
         }
         else if (key == "_c") {
             if (kv.val.type == msgpack::type::ARRAY) {
                 msgpack::object_array children = kv.val.via.array;
+                d->reserve(static_cast<int>(children.size));
                 for (uint32_t j = 0; j < children.size; ++j) {
                     const msgpack::object& child_pair = children.ptr[j];
                     if (child_pair.type == msgpack::type::ARRAY && child_pair.via.array.size == 2) {
@@ -216,8 +217,9 @@ static void unpackNode(const msgpack::object& obj, Node* node)
                         if (name_obj.type == msgpack::type::STR) {
                             msgpack::object_str name_str = name_obj.via.str;
                             std::string name(name_str.ptr, name_str.size);
-                            Node* child = node->append(name);
-                            unpackNode(node_obj, child);
+                            Data* child = d->append(name);
+                            child->silent(true);
+                            unpackData(node_obj, child);
                         }
                     }
                 }
@@ -259,27 +261,27 @@ Var readVar(const uint8_t*& ptr, const uint8_t* end)
     }
 }
 
-Bytes exportTree(const Node* node, bool auto_ignore)
+Bytes exportTree(const Data* d, bool auto_ignore)
 {
-    if (!node) {
+    if (!d) {
         return {};
     }
 
     msgpack::sbuffer sbuf;
     msgpack::packer<msgpack::sbuffer> pk(&sbuf);
-    packNode(node, pk, auto_ignore);
+    packData(d, pk, auto_ignore);
 
     return Bytes(sbuf.data(), sbuf.data() + sbuf.size());
 }
 
-bool importTree(Node* node, const uint8_t* data, size_t len)
+bool importTree(Data* d, const uint8_t* data, size_t len)
 {
-    return importTree(node, data, len, Node::COPY_DEFAULT);
+    return importTree(d, data, len, Data::COPY_DEFAULT);
 }
 
-bool importTree(Node* node, const uint8_t* data, size_t len, int copy_flags)
+bool importTree(Data* d, const uint8_t* data, size_t len, int copy_flags)
 {
-    if (!node || !data || len == 0) {
+    if (!d || !data || len == 0) {
         return false;
     }
 
@@ -287,10 +289,18 @@ bool importTree(Node* node, const uint8_t* data, size_t len, int copy_flags)
         msgpack::object_handle oh = msgpack::unpack(reinterpret_cast<const char*>(data), len);
         const msgpack::object& obj = oh.get();
 
-        Node parsed("bin_import");
-        unpackNode(obj, &parsed);
+        // Fast path: silent empty destination can unpack directly without building a duplicate tree.
+        if (d->isSilent() && d->empty() && d->get().isNull()
+            && flags::get(copy_flags, Data::COPY_INSERT)) {
+            unpackData(obj, d);
+            return true;
+        }
 
-        node->copy(&parsed, copy_flags);
+        Data parsed("bin_import");
+        parsed.silent(true);
+        unpackData(obj, &parsed);
+
+        d->copy(&parsed, copy_flags);
         return true;
     }
     catch (...) {

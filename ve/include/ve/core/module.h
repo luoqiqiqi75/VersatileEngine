@@ -26,7 +26,7 @@
 //   10 / 50 / 90) for readability, no need to spread them.
 //
 // Convention:
-//   constructor:  read node() config, create own resources (no cross-module deps)
+//   constructor:  read data() config, create own resources (no cross-module deps)
 //   init():       data tree setup, register commands (parent before child)
 //   prepare():    resolve cross-module deps, connect peers (parent before child)
 //   ready():      start services, subscribe to data (child before parent)
@@ -46,7 +46,7 @@ enum ModuleSignal : Object::SignalT {
     MODULE_STATE_CHANGED            = 0xFFFF'FFE1
 };
 
-class VE_API Module : public Object, public NodeRef
+class VE_API Module : public Object, public DataRef
 {
 public:
     enum State : int {
@@ -58,7 +58,7 @@ public:
     };
 
 public:
-    Module(const std::string& name, Node* module_n);
+    Module(const std::string& name, Data* module_d);
     Module(const std::string& name);
     Module();
     ~Module();
@@ -87,7 +87,7 @@ VE_API Factory& factory();
 
 inline Module* instance(const std::string& key)
 {
-    auto* nd = factory().node(key, VE_FACTORY_KEY_SEP);
+    auto* nd = factory().data(key, VE_FACTORY_KEY_SEP);
     if (!nd) return nullptr;
     if (auto* inst = nd->find("instance"))
         return static_cast<Module*>(inst->get().toPointer());
@@ -114,11 +114,11 @@ inline std::enable_if_t<std::is_base_of_v<Module, C>> reg(
         return new C();
     }));
     if (priority != 100) {
-        auto* nd = f.node(key, VE_FACTORY_KEY_SEP);
+        auto* nd = f.data(key, VE_FACTORY_KEY_SEP);
         if (nd) nd->at("priority")->set(Var(priority));
     }
     if (ver > 0) {
-        auto* nd = f.node(key, VE_FACTORY_KEY_SEP);
+        auto* nd = f.data(key, VE_FACTORY_KEY_SEP);
         if (nd) nd->at("version")->set(Var(ver));
         version::reg(key, ver);
     }

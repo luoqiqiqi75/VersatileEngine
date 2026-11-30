@@ -234,7 +234,7 @@ VE_TEST(sv_string_copy_move) {
     VE_ASSERT(b.empty());
 }
 
-// ---- pointer type (primary use case: Node*) ----
+// ---- pointer type (primary use case: Data*) ----
 
 VE_TEST(sv_pointer_single) {
     int x = 42;

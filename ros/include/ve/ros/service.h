@@ -16,7 +16,7 @@ struct ServiceCallRequest
 };
 
 VE_API Var::ListV listServices(const std::string& filter = "");
-VE_API Result serviceInfo(const std::string& service_name, Node* out);
-VE_API Result callService(const ServiceCallRequest& request, Node* out);
+VE_API Result serviceInfo(const std::string& service_name, Data* out);
+VE_API Result callService(const ServiceCallRequest& request, Data* out);
 
 } // namespace ve::ros

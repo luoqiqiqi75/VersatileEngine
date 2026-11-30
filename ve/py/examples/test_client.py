@@ -90,7 +90,7 @@ def test_subscribe_tcp():
                 try:
                     msg, idx = decoder.raw_decode(raw)
                     raw = raw[idx:].strip()
-                    if msg.get("event") == "node.changed":
+                    if msg.get("event") == "data.changed":
                         events.append(msg)
                         print(f"  [event] path={msg.get('path')} data={msg.get('data')}")
                 except json.JSONDecodeError:

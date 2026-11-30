@@ -7,7 +7,7 @@
 // ----------------------------------------------------------------------------
 
 #include "ve/core/log.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 
 #include <ctime>
 #include <iomanip>
@@ -70,7 +70,7 @@ static constexpr spdlog::level::level_enum _level(ve::LogLevel l)
     }
 }
 
-static std::string _log_dir(ve::Node* n)
+static std::string _log_dir(ve::Data* n)
 {
     auto dir = n->get("log/dir").toString();
     if (!dir.empty()) return dir;
@@ -103,7 +103,7 @@ static std::string _log_dir(ve::Node* n)
 #endif
 }
 
-static std::string _log_path(ve::Node* n)
+static std::string _log_path(ve::Data* n)
 {
     fs::path dir(_log_dir(n));
     std::error_code ec;
@@ -137,7 +137,7 @@ static bool _log_level(const ve::Var& v, spdlog::level::level_enum& l)
 template<bool Console = true, bool File = true> static spdlog::logger* _logger()
 {
     if (!g.combined) {
-        ve::Node defaults;
+        ve::Data defaults;
         ve::log::configure(&defaults);
     }
     if constexpr (Console && File) return g.combined.get();
@@ -182,7 +182,7 @@ template VE_API void ve::internal::logWrite<ve::LogLevel::Sudo, false, true>(con
 
 namespace ve::log {
 
-VE_API bool configure(Node* n)
+VE_API bool configure(Data* n)
 {
     if (!n) return false;
     auto level = spdlog::level::info;

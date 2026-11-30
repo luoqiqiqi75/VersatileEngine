@@ -1,10 +1,10 @@
 // ----------------------------------------------------------------------------
-// ve/core/impl/md.h — Markdown serialization for Node
+// ve/core/impl/md.h — Markdown serialization for Data
 // ----------------------------------------------------------------------------
-// Markdown <-> Node tree bidirectional conversion for AI-friendly document storage.
+// Markdown <-> Data tree bidirectional conversion for AI-friendly document storage.
 //
 // Mapping rules:
-// - MD heading → Node (name=cleaned title, value=content after heading)
+// - MD heading → Data (name=cleaned title, value=content after heading)
 // - Original title → _title child (only if name was cleaned)
 // - Heading level → _level child (only if level jumped, stores actual level)
 // - Special chars in heading → replaced with space in name
@@ -37,18 +37,18 @@
 
 namespace ve {
 
-class Node;
+class Data;
 
 namespace impl::md {
 
-// Node tree → MD string
+// Data tree → MD string
 // Markdown is line-based (headings/list items must start a line), so there are
 // no indent or line-ending knobs.
-VE_API std::string exportTree(const Node* node, bool auto_ignore = true, int depth = -1);
+VE_API std::string exportTree(const Data* d, bool auto_ignore = true, int depth = -1);
 
-// MD string → Node tree
-VE_API bool importTree(Node* node, const std::string& md);
-VE_API bool importTree(Node* node, const std::string& md, int copy_flags);
+// MD string → Data tree
+VE_API bool importTree(Data* d, const std::string& md);
+VE_API bool importTree(Data* d, const std::string& md, int copy_flags);
 
 } // namespace md
 } // namespace ve

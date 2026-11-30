@@ -15,7 +15,7 @@ Python客户端API现已完全对齐JS的`veservice.js` WebSocket接口。
 | **结构操作** |
 | `list(path)` | ✓ | ✓ | `children` | 列出子节点 |
 | `rm(path)` | ✓ | ✓ | `erase` | 删除节点 |
-| `trigger(path)` | ✓ | ✓ | `trigger` | 触发NODE_CHANGED信号 |
+| `trigger(path)` | ✓ | ✓ | `trigger` | 触发DATA_CHANGED信号 |
 | **订阅** |
 | `subscribe(path, callback, options)` | ✓ | `subscribe(path, callback, depth/once/immediate)` | `subscribe` | 订阅节点变化 |
 | `unsubscribe(path, callback)` | ✓ | `unsubscribe(path)` | `unsubscribe` | 取消订阅 |

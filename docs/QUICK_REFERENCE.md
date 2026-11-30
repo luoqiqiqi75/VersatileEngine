@@ -31,13 +31,13 @@ int value = v.as<int>();      // returns T{} on type mismatch (does not throw)
 int safe  = v.to<int>(-1);    // returns the given default on mismatch
 ```
 
-## Node Operations
+## Data Operations
 
 ### Naming convention (2×2 read/write × path/value)
 
-Node path/value access follows a **two-axis symmetric naming table**. Names are deliberately short — they are typed hundreds of times per day, so two-letter `at` beats six-letter `ensure`.
+Data path/value access follows a **two-axis symmetric naming table**. Names are deliberately short — they are typed hundreds of times per day, so two-letter `at` beats six-letter `ensure`.
 
-|              | **Path** (returns `Node*`)              | **Value** (returns `Var`)             |
+|              | **Path** (returns `Data*`)              | **Value** (returns `Var`)             |
 |--------------|------------------------------------------|----------------------------------------|
 | **mutating** | `at(path)` — ensure-or-create the node   | `set(path, v)` — write value, auto-create missing path |
 | **read-only**| `find(path)` — `nullptr` if absent       | `get(path)` — empty `Var` if absent     |
@@ -51,7 +51,7 @@ Mental model:
 
 ### Writing values: prefer the short form
 
-`Node::set` accepts a `Var` via implicit construction. Var ctors are non-explicit and cover every common literal, so **write the literal directly** — let the compiler pick the right ctor.
+`Data::set` accepts a `Var` via implicit construction. Var ctors are non-explicit and cover every common literal, so **write the literal directly** — let the compiler pick the right ctor.
 
 ```cpp
 node->set(0);                  // INT   (Var(int) → int64 internally)
@@ -74,43 +74,43 @@ Patterns like `set(ve::Var(static_cast<int64_t>(0)))` are historical residue fro
 
 ```cpp
 // Global root accessor (shortcut for the process-wide tree root)
-auto* node = ve::n("robot/state/power");
+auto* node = ve::d("robot/state/power");
 node->set(1);                              // value write + path ensure in one call
 
 // Read-side
-Node* found = root->find("config");        // nullptr if missing — pair with explicit null-check
+Data* found = root->find("config");        // nullptr if missing — pair with explicit null-check
 Var value   = root->get("config/level");   // empty Var if missing — safe to chain .toInt(default)
 
 // Write-side
-Node* slot  = root->at("config/db/host");  // creates "config", "db", "host" as needed, returns leaf
+Data* slot  = root->at("config/db/host");  // creates "config", "db", "host" as needed, returns leaf
 slot->set(std::string{"localhost"});
 
 // Child / structural
-Node* child   = parent->append("name");    // append a named child
+Data* child   = parent->append("name");    // append a named child
 bool changed  = node->update(Var(43));     // write-if-different, suppresses no-op signals
 target->copy(source);                      // deep-merge subtree
 target->clear();                           // drop all children, keep node itself
 ```
 
-### Node as transient aggregator → schema serialization
+### Data as transient aggregator → schema serialization
 
-When building a structured blob to serialize (YAML / JSON / Bin / Markdown), prefer **a temporary unowned `Node`** as the aggregator and serialize it via the schema layer. The schema system is Node-centric — every format implements `Format::fromNode(const Node*)`.
+When building a structured blob to serialize (YAML / JSON / Bin / Markdown), prefer **a temporary unowned `Data`** as the aggregator and serialize it via the schema layer. The schema system is Data-centric — every format implements `Format::fromData(const Data*)`.
 
 ```cpp
-Node payload("payload");
+Data payload("payload");
 payload.set("kp", Var::ListV{1.0, 2.0, 3.0});
 payload.set("mode", std::string{"position"});
 payload.at("limits")->set("max", 10.0);
 
 // Pick a format tag — JsonS / BinS / XmlS / VarS / MdS / YamlS (yaml lives in ve::ros)
-std::string yaml = schema::fromNode<schema::YamlS>(&payload);
-std::string json = schema::fromNode<schema::JsonS>(&payload);
+std::string yaml = schema::fromData<schema::YamlS>(&payload);
+std::string json = schema::fromData<schema::JsonS>(&payload);
 
 // Convenience wrappers also exist where they read more naturally:
 std::string yaml2 = ve::ros::yaml::encode(&payload);  // same path, shorter name
 ```
 
-A temporary `Node` with **no parent and no subscribers** carries near-zero reactive overhead (mutex uncontended, signals fire into the void) — use it freely as a build-up container. Reserve `Var::DictV` / `Var::ListV` direct manipulation for the boundary case where you already hold a `Var` and just need a one-line serialization.
+A temporary `Data` with **no parent and no subscribers** carries near-zero reactive overhead (mutex uncontended, signals fire into the void) — use it freely as a build-up container. Reserve `Var::DictV` / `Var::ListV` direct manipulation for the boundary case where you already hold a `Var` and just need a one-line serialization.
 
 ## File I/O Commands
 
@@ -162,7 +162,7 @@ veService.command("load", {
 
 **Syntax**: Both commands use `[file] [path] [format]` and accept `--path`, `--file`, and `--format`, which can be mixed with positional arguments.
 
-**Node paths**: Default to the session's current node or root; required without a session. Relative paths start at the current node; `/` starts at the session root (global root without a session). `load` creates missing target nodes.
+**Data paths**: Default to the session's current node or root; required without a session. Relative paths start at the current node; `/` starts at the session root (global root without a session). `load` creates missing target nodes.
 
 **File paths**: Default to `<target node name>.<format>` (`root.<format>` for unnamed nodes). Relative paths use the server process working directory. `save` creates missing parent directories. `~/` expands to the server user's home directory (`HOME` on Linux, `USERPROFILE` on Windows).
 
@@ -188,7 +188,7 @@ curl -X POST http://localhost:12000/ve \
 ```
 
 **Mapping**:
-- MD heading → Node (name=cleaned title, value=content after heading)
+- MD heading → Data (name=cleaned title, value=content after heading)
 - Original title → `_title` child (only if name was cleaned)
 - Heading level → `_level` child (only if level jumped)
 
@@ -267,35 +267,35 @@ specifies its own threshold. `flush_interval_seconds: 0` disables periodic
 flushing. Replacing the configuration or normal process exit drains asynchronous
 logs through the internal resource owner's destructor. `entry::deinit()` ends
 modules and leaves logging available.
-For C++ configuration, call `ve::log::configure(Node*)` with the same root
+For C++ configuration, call `ve::log::configure(Data*)` with the same root
 `app`/`log` structure before producers start. Each call applies a complete
-snapshot; omitted settings use defaults. The Node need only live for the call.
+snapshot; omitted settings use defaults. The Data need only live for the call.
 See [CORE.md](CORE.md#thread-pool-and-logging) for all settings.
 
 ## Command System
 
 ### Registration
 
-Register commands via `command::reg(key, callable, help)`. The callable is adapted to `Proc = std::function<Result(Node* ctx, Node* in, Node* out)>` automatically:
+Register commands via `command::reg(key, callable, help)`. The callable is adapted to `Proc = std::function<Result(Data* ctx, Data* in, Data* out)>` automatically:
 
 ```cpp
 // Full three-parameter form (ctx, in, out)
-command::reg("demo.read", [](Node* ctx, Node* in, Node* out) -> Result {
-    Node* target = root(ctx)->find(in->get("path").toString());
+command::reg("demo.read", [](Data* ctx, Data* in, Data* out) -> Result {
+    Data* target = root(ctx)->find(in->get("path").toString());
     if (!target) return Result::fail("not found");
     out->at("value")->set(target->get());
     return Result::ok();
 }, "read a node value");
 
 // Two-parameter form (in, out) — ctx ignored
-command::reg("ros.topic.list", [](Node* in, Node* out) -> Result {
+command::reg("ros.topic.list", [](Data* in, Data* out) -> Result {
     auto filter = in->get("filter").toString();
-    schema::VarS::toNode(out->at("topics"), Var(ve::ros::listTopics(filter)));
+    schema::VarS::toData(out->at("topics"), Var(ve::ros::listTopics(filter)));
     return Result::ok();
 }, "list ROS topics");
 
 // Single-parameter form (in only)
-command::reg("robot.stop", [](Node* in) -> Result {
+command::reg("robot.stop", [](Data* in) -> Result {
     auto group = in->get("group").toString();
     return stopGroup(group);
 }, "stop robot group");
@@ -312,12 +312,12 @@ Command cmd = command::create("demo.read");
 cmd.input<schema::JsonS>(R"({"path":"robot/state"})");  // populate in node
 cmd.run();
 Result r = cmd.result();          // check outcome
-Node* out = cmd.outputNode();     // read output
+Data* out = cmd.outputData();     // read output
 
 // Pipeline — chain multiple commands with shared context
 Pipeline pipe;
 Command* c1 = pipe.add(command::create("demo.read"));
-c1->setContextNodes(pipe.contextNode(), paramsNode, outputNode);
+c1->setContextDatas(pipe.contextData(), paramsNode, outputData);
 pipe.sync();
 ```
 
@@ -342,7 +342,7 @@ JSON instead, the way VE core does (`ve/res/service/*.json`) and `ve/ros`
 
 ```cpp
 // at module init: merge the instruction subtrees onto the factory nodes
-schema::JsonS::toNode(command::factory().node(), std::string(res::read("ve/service/ros.json")));
+schema::JsonS::toData(command::factory().node(), std::string(res::read("ve/service/ros.json")));
 ```
 
 `input_schema` / `output_schema` may use local JSON Schema `$ref` of the form

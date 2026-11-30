@@ -73,7 +73,7 @@ cmake --build build_test --target ve_test --config Debug
 | 元素 | 规则 | 示例 |
 |---|---|---|
 | **Namespaces** | 全小写，短名 | `ve`, `ve::impl`, `ve::basic` |
-| **Classes / Structs** | PascalCase | `Node`, `SchemaField`, `SmallVector` |
+| **Classes / Structs** | PascalCase | `Data`, `SchemaField`, `SmallVector` |
 | **Methods / Functions** | camelCase | `childCount()`, `setShadow()`, `isValidName()` |
 | **Public parameters** | 全称 camelCase | `auto_delete`, `auto_fill` |
 | **Private members** | 简短 | `_p`, `cnt`, `mtx`, `ch` |
@@ -96,8 +96,8 @@ cmake --build build_test --target ve_test --config Debug
 
 ```cpp
 // good - single-line trivial functions
-Node* Node::parent() const { return _p->parent; }
-Node* Node::prev() const { return sibling(-1); }
+Data* Data::parent() const { return _p->parent; }
+Data* Data::prev() const { return sibling(-1); }
 
 // good - short early return
 if (!child) return false;
@@ -160,12 +160,12 @@ namespace ve {
 
 ```cpp
 // good
-Dict<SmallVector<Node*, 1>> ch;   // name → [Node*]
+Dict<SmallVector<Data*, 1>> ch;   // name → [Data*]
 
 // bad — 注释比代码还长
 // This method returns the parent node of the current node.
 // If there is no parent, it returns nullptr.
-Node* Node::parent() const { return _p->parent; }
+Data* Data::parent() const { return _p->parent; }
 ```
 
 ### File Organization
@@ -185,10 +185,10 @@ Node* Node::parent() const { return _p->parent; }
 
 ```cpp
 // --- child (by name, no # no /) ---
-Node*         child(const std::string& name) const;
-Node*         child(const std::string& name, int index) const;
+Data*         child(const std::string& name) const;
+Data*         child(const std::string& name, int index) const;
 int           childCount() const;
-Vector<Node*> children() const;
+Vector<Data*> children() const;
 ```
 
 ### Implementation Files (.cpp)
@@ -198,11 +198,11 @@ Vector<Node*> children() const;
 - Private 结构体成员用缩写
 
 ```cpp
-struct Node::Private
+struct Data::Private
 {
     std::string name;
-    Node* parent = nullptr;
-    Dict<SmallVector<Node*, 1>> ch;   // children
+    Data* parent = nullptr;
+    Dict<SmallVector<Data*, 1>> ch;   // children
     int cnt = 0;                      // total child count
     mutable std::recursive_mutex mtx;
 };
@@ -272,7 +272,7 @@ We recommend [Conventional Commits](https://www.conventionalcommits.org/):
 
 **Examples**:
 ```
-feat(core): add pure C++ ve::Node data node implementation
+feat(core): add pure C++ ve::Data data node implementation
 fix(service): fix CBS reconnection logic after disconnect
 docs: update README architecture section
 ```

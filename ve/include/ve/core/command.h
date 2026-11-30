@@ -3,7 +3,7 @@
 
 #include "factory.h"
 #include "loop.h"
-#include "node.h"
+#include "data.h"
 #include "var.h"
 
 #include <limits>
@@ -98,39 +98,39 @@ inline std::ostream& operator<<(std::ostream& os, const Result& result)
 namespace convert
 {
 
-// Result <-> Node protocol: { code: int, message: string }.
-inline bool parse(const Result& from, Node& to)
+// Result <-> Data protocol: { code: int, message: string }.
+inline bool parse(const Result& from, Data& to)
 {
     to.set("code", from.code());
     to.set("message", from.message());
     return true;
 }
 
-inline bool parse(const Result& from, Node* to)
+inline bool parse(const Result& from, Data* to)
 {
     return to && parse(from, *to);
 }
 
-inline bool parse(const Node& from, Result& to)
+inline bool parse(const Data& from, Result& to)
 {
     to = Result(from.get("code").toInt(Result::FAILED),
                 from.get("message").toString());
     return true;
 }
 
-inline bool parse(const Node* from, Result& to)
+inline bool parse(const Data* from, Result& to)
 {
     return from && parse(*from, to);
 }
 
-inline bool parse(Node* from, Result& to)
+inline bool parse(Data* from, Result& to)
 {
-    return parse(static_cast<const Node*>(from), to);
+    return parse(static_cast<const Data*>(from), to);
 }
 
 } // namespace convert
 
-using Proc = std::function<Result(Node* ctx, Node* in, Node* out)>;
+using Proc = std::function<Result(Data* ctx, Data* in, Data* out)>;
 
 namespace convert
 {
@@ -146,18 +146,18 @@ inline Proc wrapProc(F f, std::index_sequence<I...>)
 {
     using T = basic::FnTraits<std::decay_t<F>>;
     using Ret = typename T::RetT;
-    static_assert((!std::is_same_v<basic::_t_bare<typename T::template ArgAt<I>>, Node> && ...),
-        "Node* args must be Result(Node* ctx), Result(Node* in, Node* out) or Result(Node*, Node*, Node*)");
-    return [f = std::move(f)] (Node*, Node* in, Node* out) -> Result {
+    static_assert((!std::is_same_v<basic::_t_bare<typename T::template ArgAt<I>>, Data> && ...),
+        "Data* args must be Result(Data* ctx), Result(Data* in, Data* out) or Result(Data*, Data*, Data*)");
+    return [f = std::move(f)] (Data*, Data* in, Data* out) -> Result {
         [[maybe_unused]] Var args;
-        if constexpr (sizeof...(I) > 0) args = schema::fromNode<schema::VarS>(in);
+        if constexpr (sizeof...(I) > 0) args = schema::fromData<schema::VarS>(in);
         if constexpr (std::is_void_v<Ret>) {
             f(args[I].template as<std::decay_t<typename T::template ArgAt<I>>>()...);
             return Result::ok();
         } else if constexpr (std::is_same_v<Ret, Result>) {
             return f(args[I].template as<std::decay_t<typename T::template ArgAt<I>>>()...);
         } else {
-            schema::toNode<schema::VarS>(out, Var(f(args[I].template as<std::decay_t<typename T::template ArgAt<I>>>()...)));
+            schema::toData<schema::VarS>(out, Var(f(args[I].template as<std::decay_t<typename T::template ArgAt<I>>>()...)));
             return Result::ok();
         }
     };
@@ -166,9 +166,9 @@ inline Proc wrapProc(F f, std::index_sequence<I...>)
 } // namespace detail
 
 // Any callable -> Proc, dispatched on its real signature via FnTraits.
-//   Result(Node*, Node*, Node*)   already a Proc, assigned as-is
-//   Result(Node* in, Node* out)   Proc without ctx
-//   Result(Node* in)              Proc with in only (ctx/out ignored)
+//   Result(Data*, Data*, Data*)   already a Proc, assigned as-is
+//   Result(Data* in, Data* out)   Proc without ctx
+//   Result(Data* in)              Proc with in only (ctx/out ignored)
 //   Result()                      Proc with nothing
 //   anything else                 args unpacked from in (VarS list, arg I =
 //                                 args[I].as<ArgT>()); a non-Result return is
@@ -181,18 +181,18 @@ inline bool parse(F f, Proc& p)
     using T = basic::FnTraits<std::decay_t<F>>;
     constexpr bool is_ret_result = std::is_same_v<typename T::RetT, Result>;
     using ArgsT = typename T::ArgsTuple;
-    constexpr bool is_args_n1 = std::is_same_v<ArgsT, std::tuple<Node*>>;
-    constexpr bool is_args_n2 = std::is_same_v<ArgsT, std::tuple<Node*, Node*>>;
-    constexpr bool is_args_n3 = std::is_same_v<ArgsT, std::tuple<Node*, Node*, Node*>>;
+    constexpr bool is_args_n1 = std::is_same_v<ArgsT, std::tuple<Data*>>;
+    constexpr bool is_args_n2 = std::is_same_v<ArgsT, std::tuple<Data*, Data*>>;
+    constexpr bool is_args_n3 = std::is_same_v<ArgsT, std::tuple<Data*, Data*, Data*>>;
 
     if constexpr (is_ret_result && is_args_n3) {
-        p = std::move(f); // Result(Node* ctx_n, Node* in_n, Node* out_n)
+        p = std::move(f); // Result(Data* ctx_d, Data* in_d, Data* out_d)
     } else if constexpr (is_ret_result && is_args_n2) {
-        p = [f = std::move(f)] (Node*, Node* in_n, Node* out_n) -> Result { return f(in_n, out_n); }; // Result(Node* in_n, Node* out_n)
+        p = [f = std::move(f)] (Data*, Data* in_d, Data* out_d) -> Result { return f(in_d, out_d); }; // Result(Data* in_d, Data* out_d)
     } else if constexpr (is_ret_result && is_args_n1) {
-        p = [f = std::move(f)] (Node*, Node* in_n, Node*) -> Result { return f(in_n); }; // Result(Node* in_n)
+        p = [f = std::move(f)] (Data*, Data* in_d, Data*) -> Result { return f(in_d); }; // Result(Data* in_d)
     } else if constexpr (is_ret_result && T::ArgCnt == 0) {
-        p = [f = std::move(f)] (Node*, Node*, Node*) -> Result { return f(); }; // Result()
+        p = [f = std::move(f)] (Data*, Data*, Data*) -> Result { return f(); }; // Result()
     } else {
         p = detail::wrapProc(std::move(f), std::make_index_sequence<T::ArgCnt>{});
     }
@@ -201,19 +201,19 @@ inline bool parse(F f, Proc& p)
 
 }
 
-class VE_API Command : public NodeRef
+class VE_API Command : public DataRef
 {
 public:
     using Callback = std::function<void(Command&)>;
 
 public:
-    explicit Command(Node* factory_n, Node* ctx_n = nullptr, Node* in_n = nullptr, Node* out_n = nullptr);
+    explicit Command(Data* factory_d, Data* ctx_d = nullptr, Data* in_d = nullptr, Data* out_d = nullptr);
     ~Command();
 
-    Node* contextNode() const;
-    Node* inputNode() const;
-    Node* outputNode() const;
-    Command& setContextNodes(Node* ctx_n, Node* in_n, Node* out_n);
+    Data* contextData() const;
+    Data* inputData() const;
+    Data* outputData() const;
+    Command& setContextDatas(Data* ctx_d, Data* in_d, Data* out_d);
 
     bool valid() const;
 
@@ -228,9 +228,9 @@ public:
 
 public:
     template<typename SchemaS = schema::VarS, typename... Args>
-    bool input(Args&&... args) { return schema::toNode<SchemaS>(inputNode(), std::forward<Args>(args)...); }
+    bool input(Args&&... args) { return schema::toData<SchemaS>(inputData(), std::forward<Args>(args)...); }
     template<typename SchemaS = schema::VarS, typename... Args>
-    bool input(const std::string& path, Args&&... args) { return schema::toNode<SchemaS>(inputNode()->at(path), std::forward<Args>(args)...); }
+    bool input(const std::string& path, Args&&... args) { return schema::toData<SchemaS>(inputData()->at(path), std::forward<Args>(args)...); }
 
 private:
     VE_DECLARE_SHARED_PRIVATE
@@ -244,29 +244,29 @@ VE_API Factory& factory();
 // convert::parse(F, Proc&) above (Proc-shaped callables pass straight through).
 // An optional description is stored at instruction/description on the registered node.
 template<typename F>
-inline Node* reg(Factory& f, const std::string& key, F&& fn, const std::string& description = {}, Loop* lr = nullptr)
+inline Data* reg(Factory& f, const std::string& key, F&& fn, const std::string& description = {}, Loop* lr = nullptr)
 {
     Proc p;
     convert::parse(std::forward<F>(fn), p);
-    Node* n = f.reg(key, Var::callable(std::move(p)), lr);
+    Data* n = f.reg(key, Var::callable(std::move(p)), lr);
     if (n && !description.empty()) n->at("instruction/description")->set(description);
     return n;
 }
 template<typename F>
-inline Node* reg(const std::string& key, F&& fn, const std::string& description = {}, Loop* lr = nullptr)
+inline Data* reg(const std::string& key, F&& fn, const std::string& description = {}, Loop* lr = nullptr)
 {
     return reg(factory(), key, std::forward<F>(fn), description, lr);
 }
 
-inline Command create(const Factory& factory, const std::string& key, Node* ctx = nullptr, Node* in = nullptr, Node* out = nullptr)
-{ return Command(factory.node(key, VE_FACTORY_KEY_SEP), ctx, in, out); }
-inline Command create(const std::string& key, Node* ctx = nullptr, Node* in = nullptr, Node* out = nullptr)
+inline Command create(const Factory& factory, const std::string& key, Data* ctx = nullptr, Data* in = nullptr, Data* out = nullptr)
+{ return Command(factory.data(key, VE_FACTORY_KEY_SEP), ctx, in, out); }
+inline Command create(const std::string& key, Data* ctx = nullptr, Data* in = nullptr, Data* out = nullptr)
 { return create(factory(), key, ctx, in, out); }
 
 // instruction subtree (<key>/instruction) — description, usage, input_schema, output_schema
-inline Node* instruction(const Factory& f, const std::string& key)
-{ auto f_n = f.node(key, VE_FACTORY_KEY_SEP); return f_n ? f_n->find("instruction") : nullptr; }
-inline Node* instruction(const std::string& key) { return instruction(factory(), key); }
+inline Data* instruction(const Factory& f, const std::string& key)
+{ auto f_d = f.data(key, VE_FACTORY_KEY_SEP); return f_d ? f_d->find("instruction") : nullptr; }
+inline Data* instruction(const std::string& key) { return instruction(factory(), key); }
 
 // One-line description from instruction/description
 VE_API std::string description(const Factory& f, const std::string& key);
@@ -277,24 +277,24 @@ VE_API std::string usage(const Factory& f, const std::string& key);
 inline std::string usage(const std::string& key) { return usage(factory(), key); }
 
 // Bind CLI token list to input node via instruction/input_schema
-VE_API bool bind(const Factory& f, const std::string& key, const Strings& tokens, Node* in, std::string* err = nullptr);
+VE_API bool bind(const Factory& f, const std::string& key, const Strings& tokens, Data* in, std::string* err = nullptr);
 
 // Bind JSON body string to input node
-VE_API bool bindJson(const std::string& json, Node* in, std::string* err = nullptr);
+VE_API bool bindJson(const std::string& json, Data* in, std::string* err = nullptr);
 
 // Resolve local JSON Schema $ref (#/definitions/...).
 // Returns the definition node when ref is local and found; otherwise returns schema.
 // Concrete schemas that already expose properties win over a sibling $ref.
-VE_API Node* resolveSchema(Node* schema, Node* root, int depth = 8);
+VE_API Data* resolveSchema(Data* schema, Data* root, int depth = 8);
 
 // Effective input/output schema for a command (follows $ref against factory root)
-VE_API Node* inputSchema(const Factory& f, const std::string& key);
-inline Node* inputSchema(const std::string& key) { return inputSchema(factory(), key); }
-VE_API Node* outputSchema(const Factory& f, const std::string& key);
-inline Node* outputSchema(const std::string& key) { return outputSchema(factory(), key); }
+VE_API Data* inputSchema(const Factory& f, const std::string& key);
+inline Data* inputSchema(const std::string& key) { return inputSchema(factory(), key); }
+VE_API Data* outputSchema(const Factory& f, const std::string& key);
+inline Data* outputSchema(const std::string& key) { return outputSchema(factory(), key); }
 
 // In-place expand input_schema/output_schema $ref under node (e.g. describe copy)
-VE_API void resolveSchemas(Node* node, Node* root, int depth = 8);
+VE_API void resolveSchemas(Data* d, Data* root, int depth = 8);
 
 } // namespace command
 

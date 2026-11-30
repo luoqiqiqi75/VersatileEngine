@@ -218,13 +218,13 @@ int main(int argc, char** argv)
     auto root = std::filesystem::temp_directory_path() / ("ve_static_proxy_" + std::to_string(port));
     std::filesystem::create_directory(root);
     std::ofstream(root / "probe.txt") << "static-ok";
-    Node options;
+    Data options;
     options.set("config_file", "__ve_static_proxy_test_absent.json");
     options.set("log/level", "error");
     options.set("modules/ve/core/config/rescue/enabled", false);
     options.set("modules/ve/client/terminal/stdio/enabled", false);
     options.set("modules/ve/client/terminal/tcp/enabled", false);
-    for (const char* path : {"node/http", "node/ws", "node/tcp", "node/udp", "bin/tcp", "terminal/repl", "terminal/ai"})
+    for (const char* path : {"data/http", "data/ws", "data/tcp", "data/udp", "bin/tcp", "terminal/repl", "terminal/ai"})
         options.set("modules/ve/server/" + std::string(path) + "/enable", false);
     auto config = options.at("modules/ve/server/static");
     config->set("enable", true);
@@ -298,8 +298,8 @@ int main(int argc, char** argv)
             require(response.get().result() == http::status::ok && response.get().body().empty(), "HEAD failed");
         }
         require(request(port, "/probe.txt").body() == "static-ok", "static files regressed");
-        auto targetNode = n("ve/server/static/config/mounts/#0/proxy/#0/target");
-        targetNode->set("http://127.0.0.1:" + std::to_string(upstream.port()) + "/v2");
+        auto target_d = d("ve/server/static/config/mounts/#0/proxy/#0/target");
+        target_d->set("http://127.0.0.1:" + std::to_string(upstream.port()) + "/v2");
         require(request(port, "/api/echo").body().find("/v2/echo") == 0, "dynamic target regressed");
         std::cout << "PASS static files and dynamic proxy target\n";
         require(request(port, "/app/backend/echo?x=1").body().find("/echo?x=1") == 0,

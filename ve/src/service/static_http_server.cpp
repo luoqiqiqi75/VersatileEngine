@@ -1,7 +1,7 @@
 // static_http_server.cpp — ve::service::StaticServer
 #include "ve/service/static_service.h"
 #include "ve/core/log.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "server_util.h"
 #include "static_http_session.h"
 
@@ -230,20 +230,20 @@ bool StaticServer::Private::tryServeFile(const Mount& mount, const std::string& 
 // StaticServer
 // ============================================================================
 
-StaticServer::StaticServer(const Node* config_n)
+StaticServer::StaticServer(const Data* config_d)
     : _p(std::make_unique<Private>())
 {
-    _p->port = static_cast<uint16_t>(config_n->get("port").toInt(12400));
-    const auto maxBody = config_n->get("max_request_body_bytes").toInt64(64ll * 1024 * 1024);
+    _p->port = static_cast<uint16_t>(config_d->get("port").toInt(12400));
+    const auto maxBody = config_d->get("max_request_body_bytes").toInt64(64ll * 1024 * 1024);
     _p->maxRequestBodyBytes = static_cast<uint64_t>((std::max)(int64_t{0}, maxBody));
-    if (const Node* mounts = config_n->find("mounts")) {
-        for (const Node* mount : mounts->children()) {
+    if (const Data* mounts = config_d->find("mounts")) {
+        for (const Data* mount : mounts->children()) {
             const auto prefix = mount->get("prefix").toString("/");
             addMount(prefix, mount->get("root").toString(),
                      mount->get("default_file").toString("index.html"),
                      mount->get("spa_fallback").toBool(false));
-            if (const Node* proxy = mount->find("proxy")) {
-                for (const Node* rule : proxy->children()) {
+            if (const Data* proxy = mount->find("proxy")) {
+                for (const Data* rule : proxy->children()) {
                     const auto proxyPrefix = rule->get("prefix").toString();
                     const auto target = rule->get("target").toString();
                     if (proxyPrefix.empty() || target.empty()) continue;

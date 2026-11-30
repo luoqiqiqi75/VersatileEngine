@@ -1,8 +1,8 @@
 // ----------------------------------------------------------------------------
-// json.cpp — JSON serialization for Var and Node (simdjson parse + C++ stringify)
+// json.cpp — JSON serialization for Var and Data (simdjson parse + C++ stringify)
 // ----------------------------------------------------------------------------
 #include "ve/core/impl/json.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 
 #include <simdjson.h>
 
@@ -13,7 +13,7 @@ using JsonOpts = ExportOpts;
 // ============================================================================
 // Stringify helpers (pure C++)
 // ============================================================================
-static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& options, int depth, int currentDepth);
+static void dataToJsonImpl(const Data* d, std::string& out, const JsonOpts& options, int depth, int currentDepth);
 
 static void escape(const std::string& s, std::string& out)
 {
@@ -123,7 +123,7 @@ static void varToJson(const Var& v, std::string& out, const JsonOpts& options)
     }
 }
 
-static bool isIgnoredChild(const Node* child, const JsonOpts& options)
+static bool isIgnoredChild(const Data* child, const JsonOpts& options)
 {
     return options.auto_ignore
         && child
@@ -133,7 +133,7 @@ static bool isIgnoredChild(const Node* child, const JsonOpts& options)
 
 // Emits `nl` between lines and indent-based padding only when `nl` is non-empty
 // (padding without line breaks would just bloat single-line output).
-static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& options, int depth, int currentDepth)
+static void dataToJsonImpl(const Data* d, std::string& out, const JsonOpts& options, int depth, int currentDepth)
 {
     const std::string& nl = options.newline;
     const int indent = options.indent;
@@ -144,8 +144,8 @@ static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& o
     const std::string pad1 = padding(depth + 1);
 
     auto emitValue = [&]() {
-        if (!node->get().isNull()) {
-            varToJson(node->get(), out, options);
+        if (!d->get().isNull()) {
+            varToJson(d->get(), out, options);
         } else {
             out += "null";
         }
@@ -157,8 +157,8 @@ static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& o
         return;
     }
 
-    auto all_children = node->children();
-    Vector<const Node*> visible_children;
+    auto all_children = d->children();
+    Vector<const Data*> visible_children;
     visible_children.reserve(all_children.sizeAsInt());
     for (auto* child : all_children) {
         if (!isIgnoredChild(child, options))
@@ -178,7 +178,7 @@ static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& o
         int i = 0;
         for (auto* c : visible_children) {
             out += pad1;
-            nodeToJsonImpl(c, out, options, depth + 1, currentDepth + 1);
+            dataToJsonImpl(c, out, options, depth + 1, currentDepth + 1);
             if (++i < nch) out += ",";
             out += nl;
         }
@@ -186,11 +186,11 @@ static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& o
         return;
     }
 
-    const bool hasVal = !node->get().isNull();
+    const bool hasVal = !d->get().isNull();
     out += "{" + nl;
     Strings names;
-    Hash<Vector<const Node*>> named_groups;
-    Vector<const Node*> anonymous_children;
+    Hash<Vector<const Data*>> named_groups;
+    Vector<const Data*> anonymous_children;
     Hash<char> seen;
     for (auto* child : visible_children) {
         if (child->name().empty()) {
@@ -211,7 +211,7 @@ static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& o
 
     if (hasVal) {
         out += pad1 + "\"_value\": ";
-        varToJson(node->get(), out, options);
+        varToJson(d->get(), out, options);
         if (++fieldIdx < totalFields) out += ",";
         out += nl;
     }
@@ -221,7 +221,7 @@ static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& o
         out += pad1 + "\"";
         escape(nm, out);
         out += "\": ";
-        nodeToJsonImpl(group[0], out, options, depth + 1, currentDepth + 1);
+        dataToJsonImpl(group[0], out, options, depth + 1, currentDepth + 1);
         if (++fieldIdx < totalFields) out += ",";
         out += nl;
     }
@@ -231,7 +231,7 @@ static void nodeToJsonImpl(const Node* node, std::string& out, const JsonOpts& o
         const std::string pad2 = padding(depth + 2);
         for (int i = 0; i < anonCnt; ++i) {
             out += pad2;
-            nodeToJsonImpl(anonymous_children[i], out, options, depth + 2, currentDepth + 1);
+            dataToJsonImpl(anonymous_children[i], out, options, depth + 2, currentDepth + 1);
             if (i + 1 < anonCnt) out += ",";
             out += nl;
         }
@@ -252,12 +252,12 @@ std::string stringify(const Var& v)
     return out;
 }
 
-std::string exportTree(const Node* node, const ExportOpts& opts)
+std::string exportTree(const Data* d, const ExportOpts& opts)
 {
-    if (!node) return "null";
+    if (!d) return "null";
     std::string out;
     out.reserve(256);
-    nodeToJsonImpl(node, out, opts, 0, 0);
+    dataToJsonImpl(d, out, opts, 0, 0);
     out += opts.tail;
     return out;
 }
@@ -303,87 +303,87 @@ static Var domToVar(simdjson::ondemand::value val)
     }
 }
 
-static void domToNode(simdjson::ondemand::value val, Node* node);
+static void domToData(simdjson::ondemand::value val, Data* d);
 
-static void resetNodeContent(Node* node)
+static void resetDataContent(Data* d)
 {
-    if (!node) return;
-    node->clear();
-    node->set(Var());
+    if (!d) return;
+    d->clear();
+    d->set(Var());
 }
 
-static void clearAnonymousChildren(Node* node)
+static void clearAnonymousChildren(Data* d)
 {
-    if (!node) return;
-    for (int i = node->count() - 1; i >= 0; --i) {
-        auto* child = node->child(i);
+    if (!d) return;
+    for (int i = d->count() - 1; i >= 0; --i) {
+        auto* child = d->child(i);
         if (child && child->name().empty())
-            node->remove(child);
+            d->remove(child);
     }
 }
 
-static Node* ensureSchemaChild(Node* node, const std::string& key)
+static Data* ensureSchemaChild(Data* d, const std::string& key)
 {
-    if (!node) return nullptr;
+    if (!d) return nullptr;
 
-    while (node->count(key) > 1)
-        node->remove(key, node->count(key) - 1);
+    while (d->count(key) > 1)
+        d->remove(key, d->count(key) - 1);
 
-    if (auto* child = node->child(key)) {
-        resetNodeContent(child);
+    if (auto* child = d->child(key)) {
+        resetDataContent(child);
         return child;
     }
-    return node->append(key);
+    return d->append(key);
 }
 
-static void importObjectField(Node* node, const std::string& key, simdjson::ondemand::value child_val)
+static void importObjectField(Data* d, const std::string& key, simdjson::ondemand::value child_val)
 {
     if (key == "_value") {
-        node->set(domToVar(child_val));
+        d->set(domToVar(child_val));
         return;
     }
 
     if (key.empty()) {
-        clearAnonymousChildren(node);
+        clearAnonymousChildren(d);
         auto ct = child_val.type().value();
         if (ct == simdjson::ondemand::json_type::array) {
             for (auto elem : child_val.get_array()) {
-                auto* c = node->append();
-                domToNode(elem.value(), c);
+                auto* c = d->append();
+                domToData(elem.value(), c);
             }
         }
         return;
     }
 
-    auto* c = ensureSchemaChild(node, key);
+    auto* c = ensureSchemaChild(d, key);
     if (!c) return;
 
     auto ct = child_val.type().value();
     if (ct == simdjson::ondemand::json_type::array) {
         for (auto elem : child_val.get_array()) {
             auto* slot = c->append();
-            domToNode(elem.value(), slot);
+            domToData(elem.value(), slot);
         }
         return;
     }
 
-    domToNode(child_val, c);
+    domToData(child_val, c);
 }
 
-static void domToNode(simdjson::ondemand::value val, Node* node)
+static void domToData(simdjson::ondemand::value val, Data* d)
 {
     auto t = val.type().value();
     if (t == simdjson::ondemand::json_type::object) {
         for (auto field : val.get_object()) {
-            importObjectField(node, std::string(field.unescaped_key().value()), field.value());
+            importObjectField(d, std::string(field.unescaped_key().value()), field.value());
         }
     } else if (t == simdjson::ondemand::json_type::array) {
         for (auto elem : val.get_array()) {
-            auto* c = node->append();
-            domToNode(elem.value(), c);
+            auto* c = d->append();
+            domToData(elem.value(), c);
         }
     } else {
-        node->set(domToVar(val));
+        d->set(domToVar(val));
     }
 }
 
@@ -431,9 +431,9 @@ Var parse(const std::string& json)
     }
 }
 
-bool importTree(Node* node, const std::string& json)
+bool importTree(Data* d, const std::string& json)
 {
-    if (!node || json.empty()) return false;
+    if (!d || json.empty()) return false;
 
     try {
         simdjson::ondemand::parser parser;
@@ -445,18 +445,19 @@ bool importTree(Node* node, const std::string& json)
         auto err = doc.get_value().get(val);
         if (err) return false;
 
-        Node parsed("json_import");
-        domToNode(val, &parsed);
-        node->copy(&parsed);
+        Data parsed("json_import");
+        parsed.silent(true);
+        domToData(val, &parsed);
+        d->copy(&parsed);
         return true;
     } catch (...) {
         return false;
     }
 }
 
-bool importTree(Node* node, const std::string& json, int copy_flags)
+bool importTree(Data* d, const std::string& json, int copy_flags)
 {
-    if (!node || json.empty()) return false;
+    if (!d || json.empty()) return false;
 
     try {
         simdjson::ondemand::parser parser;
@@ -468,9 +469,10 @@ bool importTree(Node* node, const std::string& json, int copy_flags)
         auto err = doc.get_value().get(val);
         if (err) return false;
 
-        Node parsed("json_import");
-        domToNode(val, &parsed);
-        node->copy(&parsed, copy_flags);
+        Data parsed("json_import");
+        parsed.silent(true);
+        domToData(val, &parsed);
+        d->copy(&parsed, copy_flags);
         return true;
     } catch (...) {
         return false;

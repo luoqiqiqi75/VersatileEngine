@@ -1,12 +1,12 @@
 // ----------------------------------------------------------------------------
-// xml.cpp — pugixml based XML export/import for Node
+// xml.cpp — pugixml based XML export/import for Data
 // ----------------------------------------------------------------------------
 // Attributes are child nodes with "@" prefix.
 // Text content sets node value().
-// Uses recursive Node::copy() for import (merge semantics).
+// Uses recursive Data::copy() for import (merge semantics).
 // ----------------------------------------------------------------------------
 #include "ve/core/impl/xml.h"
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/log.h"
 #include <pugixml.hpp>
 #include <sstream>
@@ -15,20 +15,20 @@
 namespace ve {
 namespace impl::xml {
 
-// Helper: recursive ve::Node -> pugixml node (reverse of xmlNodeToNode)
+// Helper: recursive ve::Data -> pugixml node (reverse of xmlNodeToData)
 // depth: remaining element levels; attributes belong to the element and are always kept.
-static void nodeToXmlNode(const Node* ve_node, pugi::xml_node& xml_node, bool auto_ignore, int depth)
+static void dataToXmlNode(const Data* ve_d, pugi::xml_node& xml_node, bool auto_ignore, int depth)
 {
-    if (!ve_node) return;
+    if (!ve_d) return;
 
     // value as text content
-    const Var& v = ve_node->get();
+    const Var& v = ve_d->get();
     if (v.type() != Var::NONE && !v.isNull()) {
         xml_node.text().set(v.toString().c_str());
     }
 
     // children (including @attr children)
-    for (const auto* child : ve_node->children()) {
+    for (const auto* child : ve_d->children()) {
         if (!child) continue;
         std::string child_name = child->name();
 
@@ -53,19 +53,19 @@ static void nodeToXmlNode(const Node* ve_node, pugi::xml_node& xml_node, bool au
             }
 
             auto xml_child = xml_node.append_child(child_name.c_str());
-            nodeToXmlNode(child, xml_child, auto_ignore, depth - 1);
+            dataToXmlNode(child, xml_child, auto_ignore, depth - 1);
         }
     }
 }
 
-std::string exportTree(const Node* node, const ExportOpts& opts)
+std::string exportTree(const Data* d, const ExportOpts& opts)
 {
-    if (!node) return "";
+    if (!d) return "";
 
     pugi::xml_document doc;
-    auto root = doc.append_child(node->name().empty() ? "root" : node->name().c_str());
+    auto root = doc.append_child(d->name().empty() ? "root" : d->name().c_str());
 
-    nodeToXmlNode(node, root, opts.auto_ignore, opts.depth);
+    dataToXmlNode(d, root, opts.auto_ignore, opts.depth);
 
     // pugixml only breaks lines in indent mode; format_raw emits a single line.
     const bool pretty = !opts.newline.empty();
@@ -92,10 +92,10 @@ std::string exportTree(const Node* node, const ExportOpts& opts)
     return out;
 }
 
-// Helper: recursive pugixml node -> ve::Node (attrs as @key children)
-static void xmlNodeToNode(const pugi::xml_node& xml_node, Node* ve_node)
+// Helper: recursive pugixml node -> ve::Data (attrs as @key children)
+static void xmlNodeToData(const pugi::xml_node& xml_node, Data* ve_d)
 {
-    if (!ve_node) return;
+    if (!ve_d) return;
 
     // text content -> value
     if (auto text = xml_node.text()) {
@@ -103,22 +103,22 @@ static void xmlNodeToNode(const pugi::xml_node& xml_node, Node* ve_node)
         // trim whitespace to avoid setting empty text nodes
         size_t first = txt.find_first_not_of(" \t\r\n");
         if (first != std::string::npos) {
-            ve_node->set(Var(txt));
+            ve_d->set(Var(txt));
         }
     }
 
     // attributes -> @attr children
     for (auto attr : xml_node.attributes()) {
         std::string key = "@" + std::string(attr.name());
-        ve_node->append(key)->set(Var(attr.value()));
+        ve_d->append(key)->set(Var(attr.value()));
     }
 
     // children
     for (auto child = xml_node.first_child(); child; child = child.next_sibling()) {
         if (child.type() == pugi::node_element) {
             std::string name = child.name();
-            Node* child_node = ve_node->append(name);
-            xmlNodeToNode(child, child_node);
+            Data* child_d = ve_d->append(name);
+            xmlNodeToData(child, child_d);
         }
     }
 }
@@ -319,14 +319,14 @@ static std::string fixHtmlToXml(const std::string& html) {
     return "<root>" + xml + "</root>";
 }
 
-bool importTree(Node* node, const std::string& xml)
+bool importTree(Data* d, const std::string& xml)
 {
-    return importTree(node, xml, Node::COPY_DEFAULT);
+    return importTree(d, xml, Data::COPY_DEFAULT);
 }
 
-bool importTree(Node* node, const std::string& xml, int copy_flags)
+bool importTree(Data* d, const std::string& xml, int copy_flags)
 {
-    if (!node || xml.empty()) return false;
+    if (!d || xml.empty()) return false;
 
     pugi::xml_document doc;
 
@@ -346,7 +346,7 @@ bool importTree(Node* node, const std::string& xml, int copy_flags)
         }
     }
 
-    Node parsed("xml_import");
+    Data parsed("xml_import");
     // Use first real element (skip DOCTYPE, comments, etc.)
     if (auto root = doc.first_child()) {
         // Skip non-element nodes (DOCTYPE, comments, <?xml>)
@@ -354,11 +354,11 @@ bool importTree(Node* node, const std::string& xml, int copy_flags)
             root = root.next_sibling();
         }
         if (root) {
-            xmlNodeToNode(root, &parsed);
+            xmlNodeToData(root, &parsed);
         }
     }
 
-    node->copy(&parsed, copy_flags);
+    d->copy(&parsed, copy_flags);
     return true;
 }
 

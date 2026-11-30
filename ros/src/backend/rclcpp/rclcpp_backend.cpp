@@ -255,7 +255,7 @@ Result decodedMessageResult(const rclcpp::SerializedMessage& message,
 #else
                             const std::shared_ptr<void>& bridge,
 #endif
-                            Node* out)
+                            Data* out)
 {
     out->set("topic", Var(topic));
     out->set("type", Var(type));
@@ -272,7 +272,7 @@ Result decodedMessageResult(const rclcpp::SerializedMessage& message,
     Var decoded;
     std::string error;
     if (bridge && bridge->deserializeToVar(message, decoded, error)) {
-        schema::VarS::toNode(out->at("value"), decoded);
+        schema::VarS::toData(out->at("value"), decoded);
         if (payload_format == "yaml")
             out->set("yaml", Var(ve::ros::yaml::encode(decoded)));
         return Result::ok();
@@ -318,7 +318,7 @@ public:
         return dict;
     }
 
-    bool start(Node*, std::string& error) override
+    bool start(Data*, std::string& error) override
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (node_)
@@ -448,7 +448,7 @@ public:
         return items;
     }
 
-    Result topicInfo(const std::string& topic, Node* out) const override
+    Result topicInfo(const std::string& topic, Data* out) const override
     {
         if (!out) return Result::fail("no output node");
 
@@ -464,7 +464,7 @@ public:
         Var::ListV type_list;
         for (const auto& type : it->second)
             type_list.push_back(Var(type));
-        schema::VarS::toNode(out->at("types"), Var(std::move(type_list)));
+        schema::VarS::toData(out->at("types"), Var(std::move(type_list)));
 
         Var::ListV publishers;
         for (const auto& endpoint : node_->get_publishers_info_by_topic(topic)) {
@@ -474,7 +474,7 @@ public:
             item["topic_type"] = Var(endpoint.topic_type());
             publishers.push_back(Var(std::move(item)));
         }
-        schema::VarS::toNode(out->at("publishers"), Var(std::move(publishers)));
+        schema::VarS::toData(out->at("publishers"), Var(std::move(publishers)));
 
         Var::ListV subscriptions;
         for (const auto& endpoint : node_->get_subscriptions_info_by_topic(topic)) {
@@ -484,14 +484,14 @@ public:
             item["topic_type"] = Var(endpoint.topic_type());
             subscriptions.push_back(Var(std::move(item)));
         }
-        schema::VarS::toNode(out->at("subscriptions"), Var(std::move(subscriptions)));
+        schema::VarS::toData(out->at("subscriptions"), Var(std::move(subscriptions)));
 
         out->set("publisher_count", Var(static_cast<int64_t>(node_->count_publishers(topic))));
         out->set("subscriber_count", Var(static_cast<int64_t>(node_->count_subscribers(topic))));
         return Result::ok();
     }
 
-    Result subscribeTopic(const TopicSubscriptionConfig& config, Node* out) override
+    Result subscribeTopic(const TopicSubscriptionConfig& config, Data* out) override
     {
 #ifndef VE_ROS_HAS_GENERIC_PUBSUB
         return Result::fail("GenericSubscription not available on Foxy, requires Galactic+");
@@ -530,12 +530,12 @@ public:
              target_path,
              payload_format,
              bridge](std::shared_ptr<rclcpp::SerializedMessage> message) {
-                Node payload("payload");
+                Data payload("payload");
                 decodedMessageResult(*message, topic, type, payload_format, bridge, &payload);
 
                 if (!target_path.empty())
-                    ve::n(target_path)->copy(&payload, Node::COPY_STRICT);
-                auto* rx = ve::n("ve/ros/runtime/subscriptions/" + name + "/messages_rx");
+                    ve::d(target_path)->copy(&payload, Data::COPY_STRICT);
+                auto* rx = ve::d("ve/ros/runtime/subscriptions/" + name + "/messages_rx");
                 rx->set(Var(rx->getInt64(0) + 1));
             });
 
@@ -558,7 +558,7 @@ public:
 #endif
     }
 
-    Result unsubscribeTopic(const std::string& name, Node* out) override
+    Result unsubscribeTopic(const std::string& name, Data* out) override
     {
 #ifndef VE_ROS_HAS_GENERIC_PUBSUB
         return Result::fail("GenericSubscription not available on Foxy, requires Galactic+");
@@ -573,7 +573,7 @@ public:
 #endif
     }
 
-    Result publishTopic(const TopicPublishRequest& request, Node* out) override
+    Result publishTopic(const TopicPublishRequest& request, Data* out) override
     {
 #ifndef VE_ROS_HAS_GENERIC_PUBSUB
         return Result::fail("GenericPublisher not available on Foxy, requires Galactic+");
@@ -657,7 +657,7 @@ public:
 #endif
     }
 
-    Result onceTopic(const TopicOnceRequest& request, Node* out) override
+    Result onceTopic(const TopicOnceRequest& request, Data* out) override
     {
 #ifndef VE_ROS_HAS_GENERIC_PUBSUB
         return Result::fail("GenericSubscription not available on Foxy, requires Galactic+");
@@ -688,7 +688,7 @@ public:
             return Result::fail("dynamic typesupport not available on Foxy, use payload_format=cdr_hex");
 #endif
 
-        auto temp = std::make_shared<Node>("temp");
+        auto temp = std::make_shared<Data>("temp");
         auto promise = std::make_shared<std::promise<Result>>();
         auto future = promise->get_future();
         auto delivered = std::make_shared<std::atomic<bool>>(false);
@@ -710,7 +710,7 @@ public:
 
         auto r = future.get();
         if (r && !request.target_node.empty()) {
-            ve::n(request.target_node)->copy(temp.get(), Node::COPY_STRICT);
+            ve::d(request.target_node)->copy(temp.get(), Data::COPY_STRICT);
             temp->set("target_node", Var(request.target_node));
         }
         if (out)
@@ -750,7 +750,7 @@ public:
         return items;
     }
 
-    Result serviceInfo(const std::string& service, Node* out) const override
+    Result serviceInfo(const std::string& service, Data* out) const override
     {
         if (!out) return Result::fail("no output node");
 
@@ -766,7 +766,7 @@ public:
         Var::ListV type_list;
         for (const auto& type : it->second)
             type_list.push_back(Var(type));
-        schema::VarS::toNode(out->at("types"), Var(std::move(type_list)));
+        schema::VarS::toData(out->at("types"), Var(std::move(type_list)));
 
 #ifdef VE_ROS_HAS_GENERIC_PUBSUB
         out->set("server_count", Var(static_cast<int64_t>(node_->count_services(service))));
@@ -778,7 +778,7 @@ public:
         return Result::ok();
     }
 
-    Result callService(const ServiceCallRequest& request, Node* out) override
+    Result callService(const ServiceCallRequest& request, Data* out) override
     {
         std::shared_ptr<rclcpp::Node> node;
         {
@@ -831,7 +831,7 @@ public:
             out->set("service", Var(service));
             out->set("type", Var(type));
             out->set("payload_format", Var(fmt));
-            schema::VarS::toNode(out->at("response"), response_var);
+            schema::VarS::toData(out->at("response"), response_var);
             if (fmt == "yaml")
                 out->set("yaml", Var(ve::ros::yaml::encode(response_var)));
         }
@@ -839,7 +839,7 @@ public:
 #endif
     }
 
-    Result listParams(const std::string& node_name, Node* out) const override
+    Result listParams(const std::string& node_name, Data* out) const override
     {
         if (!out) return Result::fail("no output node");
 
@@ -869,7 +869,7 @@ public:
             }
 
             out->set("node", Var(nn));
-            schema::VarS::toNode(out->at("params"), Var(std::move(param_names)));
+            schema::VarS::toData(out->at("params"), Var(std::move(param_names)));
 
             if (!names_to_get.empty()) {
                 auto get_future = client->get_parameters(names_to_get);
@@ -889,11 +889,11 @@ public:
                 continue;
             nodes_list.push_back(Var(fqNodeName(name, ns)));
         }
-        schema::VarS::toNode(out->at("nodes"), Var(std::move(nodes_list)));
+        schema::VarS::toData(out->at("nodes"), Var(std::move(nodes_list)));
         return Result::ok();
     }
 
-    Result getParam(const std::string& node_name, const std::string& name, Node* out) const override
+    Result getParam(const std::string& node_name, const std::string& name, Data* out) const override
     {
         if (!out) return Result::fail("no output node");
 
@@ -923,7 +923,7 @@ public:
         return Result::ok();
     }
 
-    Result setParam(const std::string& node_name, const std::string& name, const Var& value, Node* out) const override
+    Result setParam(const std::string& node_name, const std::string& name, const Var& value, Data* out) const override
     {
         std::shared_ptr<rclcpp::Node> node;
         {

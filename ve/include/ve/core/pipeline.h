@@ -29,12 +29,12 @@ public:
     };
 
 public:
-    explicit Pipeline(const Node* ctx = nullptr);
+    explicit Pipeline(const Data* ctx = nullptr);
     ~Pipeline();
 
-    Node* contextNode() const;
-    Node* inputNode() const;
-    Node* outputNode() const;
+    Data* contextData() const;
+    Data* inputData() const;
+    Data* outputData() const;
 
     // command link
     Command* add(Command command);

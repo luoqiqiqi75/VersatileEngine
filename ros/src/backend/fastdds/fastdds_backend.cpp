@@ -32,7 +32,7 @@ public:
         return dict;
     }
 
-    bool start(Node*, std::string&) override
+    bool start(Data*, std::string&) override
     {
         if (participant_)
             return true;
@@ -83,19 +83,19 @@ public:
     }
 
     Var::ListV listTopics(const std::string&) const override { return {}; }
-    Result topicInfo(const std::string&, Node*) const override { return Result::fail("Fast DDS topic discovery not implemented in v1"); }
-    Result subscribeTopic(const TopicSubscriptionConfig&, Node*) override { return Result::fail("Fast DDS generic subscribe not implemented in v1"); }
-    Result unsubscribeTopic(const std::string&, Node*) override { return Result::fail("Fast DDS generic unsubscribe not implemented in v1"); }
-    Result publishTopic(const TopicPublishRequest&, Node*) override { return Result::fail("Fast DDS generic publish not implemented in v1"); }
-    Result onceTopic(const TopicOnceRequest&, Node*) override { return Result::fail("Fast DDS generic once not implemented in v1"); }
+    Result topicInfo(const std::string&, Data*) const override { return Result::fail("Fast DDS topic discovery not implemented in v1"); }
+    Result subscribeTopic(const TopicSubscriptionConfig&, Data*) override { return Result::fail("Fast DDS generic subscribe not implemented in v1"); }
+    Result unsubscribeTopic(const std::string&, Data*) override { return Result::fail("Fast DDS generic unsubscribe not implemented in v1"); }
+    Result publishTopic(const TopicPublishRequest&, Data*) override { return Result::fail("Fast DDS generic publish not implemented in v1"); }
+    Result onceTopic(const TopicOnceRequest&, Data*) override { return Result::fail("Fast DDS generic once not implemented in v1"); }
 
     Var::ListV listServices(const std::string&) const override { return {}; }
-    Result serviceInfo(const std::string&, Node*) const override { return Result::fail("Fast DDS service discovery not implemented in v1"); }
-    Result callService(const ServiceCallRequest&, Node*) override { return Result::fail("Fast DDS service call not implemented in v1"); }
+    Result serviceInfo(const std::string&, Data*) const override { return Result::fail("Fast DDS service discovery not implemented in v1"); }
+    Result callService(const ServiceCallRequest&, Data*) override { return Result::fail("Fast DDS service call not implemented in v1"); }
 
-    Result listParams(const std::string&, Node*) const override { return Result::fail("Fast DDS parameter APIs not implemented in v1"); }
-    Result getParam(const std::string&, const std::string&, Node*) const override { return Result::fail("Fast DDS parameter APIs not implemented in v1"); }
-    Result setParam(const std::string&, const std::string&, const Var&, Node*) const override { return Result::fail("Fast DDS parameter APIs not implemented in v1"); }
+    Result listParams(const std::string&, Data*) const override { return Result::fail("Fast DDS parameter APIs not implemented in v1"); }
+    Result getParam(const std::string&, const std::string&, Data*) const override { return Result::fail("Fast DDS parameter APIs not implemented in v1"); }
+    Result setParam(const std::string&, const std::string&, const Var&, Data*) const override { return Result::fail("Fast DDS parameter APIs not implemented in v1"); }
 
 private:
     int domain_id_ = 0;

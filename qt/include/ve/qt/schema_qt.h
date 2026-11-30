@@ -3,7 +3,7 @@
 // ----------------------------------------------------------------------------
 #pragma once
 
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "ve/core/schema.h"
 #include "ve/qt/var_qt.h"
 
@@ -17,20 +17,20 @@ struct QJsonS
 {
     struct ExportOptions { bool auto_ignore = true; };
 
-    VE_API static QJsonValue fromNode(const Node* node);
-    VE_API static QJsonValue fromNode(const Node* node, const ExportOptions& options);
-    VE_API static bool toNode(Node* node, const QJsonValue& data);
-    VE_API static bool toNode(Node* node, const QJsonValue& data, int copy_flags);
+    VE_API static QJsonValue fromData(const Data* d);
+    VE_API static QJsonValue fromData(const Data* d, const ExportOptions& options);
+    VE_API static bool toData(Data* d, const QJsonValue& data);
+    VE_API static bool toData(Data* d, const QJsonValue& data, int copy_flags);
 };
 
 struct QVariantS
 {
     struct ExportOptions { bool auto_ignore = true; };
 
-    VE_API static QVariant fromNode(const Node* node);
-    VE_API static QVariant fromNode(const Node* node, const ExportOptions& options);
-    VE_API static bool toNode(Node* node, const QVariant& data);
-    VE_API static bool toNode(Node* node, const QVariant& data, int copy_flags);
+    VE_API static QVariant fromData(const Data* d);
+    VE_API static QVariant fromData(const Data* d, const ExportOptions& options);
+    VE_API static bool toData(Data* d, const QVariant& data);
+    VE_API static bool toData(Data* d, const QVariant& data, int copy_flags);
 };
 
 } // namespace ve::schema
@@ -39,9 +39,9 @@ struct QVariantS
 
 namespace ve::qt {
 
-inline QJsonDocument nodeToQJsonDoc(const ve::Node* node, int indent = 2)
+inline QJsonDocument dataToQJsonDoc(const ve::Data* d, int indent = 2)
 {
-    const QJsonValue jv = ve::schema::fromNode<ve::schema::QJsonS>(node);
+    const QJsonValue jv = ve::schema::fromData<ve::schema::QJsonS>(d);
     if (jv.isObject()) {
         return QJsonDocument(jv.toObject());
     }
@@ -54,7 +54,7 @@ inline QJsonDocument nodeToQJsonDoc(const ve::Node* node, int indent = 2)
     return QJsonDocument(obj);
 }
 
-inline bool importQJsonInto(ve::Node* node, const QJsonDocument& doc)
+inline bool importQJsonInto(ve::Data* d, const QJsonDocument& doc)
 {
     QJsonValue jv;
     if (doc.isObject()) {
@@ -62,7 +62,7 @@ inline bool importQJsonInto(ve::Node* node, const QJsonDocument& doc)
     } else if (doc.isArray()) {
         jv = doc.array();
     }
-    return ve::schema::toNode<ve::schema::QJsonS>(node, jv);
+    return ve::schema::toData<ve::schema::QJsonS>(d, jv);
 }
 
 } // namespace ve::qt

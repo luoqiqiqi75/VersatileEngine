@@ -19,12 +19,12 @@ struct TestDirectory
 };
 TestDirectory& directory() { static TestDirectory d; return d; }
 
-bool setupJson(const std::string& json, Node* overrides = nullptr)
+bool setupJson(const std::string& json, Data* overrides = nullptr)
 {
-    node::root()->erase("ve/entry");
+    data::root()->erase("ve/entry");
     auto path = directory().path / "runtime.json";
     { std::ofstream file(path); file << json; }
-    Node options;
+    Data options;
     options.at("blacklist")->append("")->set("ve");
     options.at("log/console/enabled")->set(false);
     static int sequence = 0;
@@ -38,7 +38,7 @@ bool setupJson(const std::string& json, Node* overrides = nullptr)
 
 static bool _disable_logging()
 {
-    Node config;
+    Data config;
     config.set("log/console/enabled", false);
     config.set("log/file/enabled", false);
     return log::configure(&config);
@@ -67,7 +67,7 @@ VE_TEST(runtime_json_configures_async_logging) {
     auto dir = directory().path / "configured";
     // The path is installed through the caller overlay; other settings come
     // from an actual JSON file, exercising the same path as ve -c file.json.
-    Node overrides;
+    Data overrides;
     overrides.at("log/dir")->set(dir.string());
     VE_ASSERT(setupJson(R"({
         "log": {"level": "warn", "async": true, "queue_size": 32,
@@ -188,7 +188,7 @@ VE_TEST(runtime_log_directory_error_returns_failure_and_keeps_previous_logger) {
     auto previous = log::getLogFilePath();
     auto blocker = directory().path / "regular_file";
     { std::ofstream file(blocker); file << "not a directory"; }
-    Node overrides;
+    Data overrides;
     overrides.at("log/dir")->set(blocker.string());
     VE_ASSERT(!setupJson("{}", &overrides));
     VE_ASSERT_EQ(log::getLogFilePath(), previous);
@@ -232,7 +232,7 @@ VE_TEST(runtime_sync_filtering_skips_formatting_and_honors_file_level) {
     auto output = lines(path);
     VE_ASSERT_EQ(output.size(), size_t(1));
     if (!output.empty()) VE_ASSERT_EQ(output.front(), std::string("accepted 42"));
-    Node config;
+    Data config;
     config.set("log/console/enabled", false);
     config.set("log/dir", (directory().path / "sync_info").string());
     config.set("log/level", "info");
@@ -251,14 +251,14 @@ VE_TEST(runtime_sync_filtering_skips_formatting_and_honors_file_level) {
 }
 
 VE_TEST(runtime_disabled_file_creates_no_directory_and_can_be_enabled) {
-    Node overrides;
+    Data overrides;
     auto dir = directory().path / "disabled";
     overrides.at("log/dir")->set(dir.string());
     VE_ASSERT(setupJson(R"({"log":{"file":{"enabled":false,"pattern":"%v"}}})", &overrides));
     veLogE << "discarded";
     VE_ASSERT(log::getLogFilePath().empty());
     VE_ASSERT(!fs::exists(dir));
-    Node config;
+    Data config;
     config.set("log/dir", dir.string());
     config.set("log/console/enabled", false);
     config.set("log/file/enabled", true);
@@ -332,8 +332,8 @@ VE_TEST(runtime_automatic_setup_uses_ve_json_and_ignores_full_reference) {
     { std::ofstream file("ve_full.json"); file << R"({"version":999,"log":{"level":"off"}})"; }
     int sequence = 0;
     auto setup = [&] {
-        node::root()->erase("ve/entry");
-        Node options;
+        data::root()->erase("ve/entry");
+        Data options;
         options.at("blacklist")->append("")->set("ve");
         options.at("log/console/enabled")->set(false);
         options.set("log/dir", (cwd / ("output_" + std::to_string(++sequence))).string());
@@ -366,7 +366,7 @@ VE_TEST(runtime_configure_replaces_complete_snapshot_without_retaining_node) {
 #endif
     std::string previous;
     {
-        Node config;
+        Data config;
         config.set("log/dir", (directory().path / "snapshot_async").string());
         config.set("log/console/enabled", false);
         config.set("log/async", true);
@@ -384,7 +384,7 @@ VE_TEST(runtime_configure_replaces_complete_snapshot_without_retaining_node) {
     }
     for (int i = 0; i < 1000; ++i) { veLogD << "queued " << i; }
     {
-        Node config;
+        Data config;
         config.set("log/dir", (directory().path / "snapshot_defaults").string());
         config.set("log/console/enabled", false);
         config.set("log/flush_interval_seconds", 0);

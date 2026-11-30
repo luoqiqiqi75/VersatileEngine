@@ -1,7 +1,7 @@
 // terminal_util.h — shared utilities for builtin commands and terminal session
 #pragma once
 
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 #include "../core/parse_util.h"
 
 namespace ve::detail {
@@ -21,7 +21,7 @@ inline std::string varPreview(const Var& v, size_t max_len = 60)
     return s;
 }
 
-inline std::string nodeSummary(const Node* n)
+inline std::string nodeSummary(const Data* n)
 {
     if (!n) return "(null)";
     return n->name().empty() ? "(anon)" : n->name();

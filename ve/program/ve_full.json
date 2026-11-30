@@ -94,7 +94,7 @@
             }
           }
         },
-        "node": {
+        "data": {
           "http": {
             "enable": true,
             "config": {

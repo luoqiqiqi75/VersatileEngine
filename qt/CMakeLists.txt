@@ -70,7 +70,7 @@ endif()
 # ==========================================================
 ve_collect(${CMAKE_CURRENT_SOURCE_DIR} _QT)
 
-# quick_node.cpp is core Qt bridge (no Qml dependency), always built.
+# quick_data.cpp is core Qt bridge (no Qml dependency), always built.
 # qml_register.cpp and qt_launch_module.cpp require Qt::Qml, filter them out if not available.
 if(NOT _VE_QT_HAS_QML)
     list(FILTER _QT_ALL EXCLUDE REGEX ".*/src/qml/(qml_register|qt_launch_module)\\.cpp$")

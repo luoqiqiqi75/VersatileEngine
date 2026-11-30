@@ -9,11 +9,11 @@ namespace ve::ros::yaml {
 VE_API YAML::Node varToYaml(const Var& v);
 VE_API Var        yamlToVar(const YAML::Node& yn);
 
-VE_API YAML::Node nodeToYaml(Node* n);
-VE_API void       yamlToNode(const YAML::Node& yn, Node* n);
+VE_API YAML::Node dataToYaml(Data* n);
+VE_API void       yamlToData(const YAML::Node& yn, Data* n);
 
 VE_API std::string encode(const Var& v);
-VE_API std::string encode(Node* n);
+VE_API std::string encode(Data* n);
 VE_API Var         decode(const std::string& yaml_str);
 
 } // namespace ve::ros::yaml
@@ -30,10 +30,10 @@ struct YamlS
     };
     static ExportOptions compact() { return {2, true}; }
 
-    VE_API static std::string fromNode(const Node* node, int indent = 2);
-    VE_API static std::string fromNode(const Node* node, const ExportOptions& options);
-    VE_API static bool toNode(Node* node, const std::string& data);
-    VE_API static bool toNode(Node* node, const std::string& data, int copy_flags);
+    VE_API static std::string fromData(const Data* d, int indent = 2);
+    VE_API static std::string fromData(const Data* d, const ExportOptions& options);
+    VE_API static bool toData(Data* d, const std::string& data);
+    VE_API static bool toData(Data* d, const std::string& data, int copy_flags);
 };
 
 } // namespace ve::schema

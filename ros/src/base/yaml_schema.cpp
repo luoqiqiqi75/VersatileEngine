@@ -1,6 +1,6 @@
 #include "ve/ros/yaml_schema.h"
 
-#include "ve/core/node.h"
+#include "ve/core/data.h"
 
 namespace ve::ros::yaml {
 
@@ -68,19 +68,19 @@ Var yamlToVar(const YAML::Node& yn)
     return Var(std::move(dict));
 }
 
-YAML::Node nodeToYaml(Node* n)
+YAML::Node dataToYaml(Data* n)
 {
-    const std::string encoded = schema::fromNode<schema::YamlS>(n);
+    const std::string encoded = schema::fromData<schema::YamlS>(n);
     return YAML::Load(encoded);
 }
 
-void yamlToNode(const YAML::Node& yn, Node* n)
+void yamlToData(const YAML::Node& yn, Data* n)
 {
     if (!n)
         return;
     YAML::Emitter emitter;
     emitter << yn;
-    schema::toNode<schema::YamlS>(n, std::string(emitter.c_str()));
+    schema::toData<schema::YamlS>(n, std::string(emitter.c_str()));
 }
 
 std::string encode(const Var& v)
@@ -90,9 +90,9 @@ std::string encode(const Var& v)
     return emitter.c_str();
 }
 
-std::string encode(Node* n)
+std::string encode(Data* n)
 {
-    return schema::fromNode<schema::YamlS>(n);
+    return schema::fromData<schema::YamlS>(n);
 }
 
 Var decode(const std::string& yaml_str)
@@ -108,14 +108,14 @@ Var decode(const std::string& yaml_str)
 
 namespace ve::schema {
 
-std::string YamlS::fromNode(const Node* node, int indent)
+std::string YamlS::fromData(const Data* d, int indent)
 {
     ExportOptions o;
     o.indent = indent;
-    return fromNode(node, o);
+    return fromData(d, o);
 }
 
-std::string YamlS::fromNode(const Node* node, const ExportOptions& options)
+std::string YamlS::fromData(const Data* d, const ExportOptions& options)
 {
     YAML::Emitter emitter;
     emitter.SetIndent(options.indent > 0 ? options.indent : 2);
@@ -123,25 +123,25 @@ std::string YamlS::fromNode(const Node* node, const ExportOptions& options)
         emitter.SetMapFormat(YAML::Flow);
         emitter.SetSeqFormat(YAML::Flow);
     }
-    emitter << ve::ros::yaml::varToYaml(schema::fromNode<schema::VarS>(node));
+    emitter << ve::ros::yaml::varToYaml(schema::fromData<schema::VarS>(d));
     return emitter.c_str();
 }
 
-bool YamlS::toNode(Node* node, const std::string& data)
+bool YamlS::toData(Data* d, const std::string& data)
 {
-    return toNode(node, data, Node::COPY_DEFAULT);
+    return toData(d, data, Data::COPY_DEFAULT);
 }
 
-bool YamlS::toNode(Node* node,
+bool YamlS::toData(Data* d,
                                      const std::string& data,
                                      int copy_flags)
 {
-    if (!node)
+    if (!d)
         return false;
 
     try {
         const Var decoded = ve::ros::yaml::yamlToVar(YAML::Load(data));
-        return schema::toNode<schema::VarS>(node, decoded, copy_flags);
+        return schema::toData<schema::VarS>(d, decoded, copy_flags);
     } catch (...) {
         return false;
     }
@@ -151,11 +151,11 @@ namespace {
 
 const bool yaml_schema_registered = []() {
     registerSchemaFormat("yaml", {
-        [](const Node* node, const Node*) -> std::string {
-            return fromNode<YamlS>(node);
+        [](const Data* d, const Data*) -> std::string {
+            return fromData<YamlS>(d);
         },
-        [](Node* node, const std::string& data) -> bool {
-            return toNode<YamlS>(node, data);
+        [](Data* d, const std::string& data) -> bool {
+            return toData<YamlS>(d, data);
         }
     });
     return true;

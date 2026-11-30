@@ -62,7 +62,7 @@ _UNSET = object()
 
 
 class Transport(ABC):
-    """Abstract transport for VE Node operations."""
+    """Abstract transport for VE Data operations."""
 
     @abstractmethod
     def get(self, path: str, depth: int = -1) -> Any:
@@ -364,7 +364,7 @@ class TcpJsonTransport(Transport):
             msg_id = msg.get("id")
 
             # Event push from subscription
-            if msg_event == "node.changed":
+            if msg_event == "data.changed":
                 path = msg.get("path", "")
                 data = msg.get("data")
                 with self._sub_lock:
@@ -675,7 +675,7 @@ class MsgPackTransport(Transport):
 
             # NOTIFY frame — subscription push
             if frame_type == _FLAG_NOTIFY:
-                if msg.get("event") == "node.changed":
+                if msg.get("event") == "data.changed":
                     path = msg.get("path", "")
                     data = msg.get("data")
                     with self._sub_lock:

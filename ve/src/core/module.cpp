@@ -29,13 +29,13 @@ std::string moduleKeyToPath(const std::string& name)
 
 } // anon
 
-Module::Module(const std::string& name, Node* module_n) : Object(name),
-    NodeRef(module_n), _p(new Private)
+Module::Module(const std::string& name, Data* module_d) : Object(name),
+    DataRef(module_d), _p(new Private)
 {
-    if (!_n) veLogW << "<ve.module> create " << name << " module with null node";
+    if (!_d) veLogW << "<ve.module> create " << name << " module with null node";
 }
 
-Module::Module(const std::string& name) : Module(name, n(moduleKeyToPath(name)))
+Module::Module(const std::string& name) : Module(name, d(moduleKeyToPath(name)))
 {
 }
 

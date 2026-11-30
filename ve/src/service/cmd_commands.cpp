@@ -1,5 +1,5 @@
 #include "cmd_commands.h"
-#include "node_commands.h"
+#include "data_commands.h"
 #include "ve/core/command.h"
 #include "ve/core/schema.h"
 
@@ -85,9 +85,9 @@ static bool matchStr(const SearchOpts& o, std::string_view s)
 // Read named fields only. When called from network with `in.args` positional
 // tokens, we first defer to command::bind — same schema-driven flag+positional
 // mapping the REPL uses, so both entrypoints share one parser.
-static Result parseSearchOpts(Node* in, SearchOpts& o)
+static Result parseSearchOpts(Data* in, SearchOpts& o)
 {
-    if (Node* args = in->find("args")) {
+    if (Data* args = in->find("args")) {
         Strings tokens;
         for (auto* c : args->children()) tokens.push_back(c->getString());
         command::bind(command::factory(), "search", tokens, in);
@@ -120,20 +120,20 @@ static Result parseSearchOpts(Node* in, SearchOpts& o)
 
 // Iterative DFS from `start` (excluded), collect matches into `out`.
 // Stops early when out.size() == o.top.
-static void collect(Node* start, const SearchOpts& o, std::vector<std::string>& out)
+static void collect(Data* start, const SearchOpts& o, std::vector<std::string>& out)
 {
     // next: index of *it, so the current child sits at next - 1
-    struct Frame { Node* n; Node::ChildIterator it, end; int next; };
+    struct Frame { Data* n; Data::ChildIterator it, end; int next; };
     std::vector<Frame> stack;
     stack.reserve(16);
     stack.push_back({start, start->begin(), start->end(), 0});
 
     // path from the stack: each key resolved with its known index (no sibling scan)
-    auto pathOf = [&stack](Node* child) {
+    auto pathOf = [&stack](Data* child) {
         std::string p;
         for (std::size_t j = 0; j < stack.size(); ++j) {
-            Node* c = j + 1 < stack.size() ? stack[j + 1].n : child;
-            if (!p.empty()) p += VE_NODE_PATH_SEP;
+            Data* c = j + 1 < stack.size() ? stack[j + 1].n : child;
+            if (!p.empty()) p += VE_DATA_PATH_SEP;
             p += stack[j].n->keyOf(c, stack[j].next - 1);
         }
         return p;
@@ -142,7 +142,7 @@ static void collect(Node* start, const SearchOpts& o, std::vector<std::string>& 
     while (!stack.empty() && (int)out.size() < o.top) {
         auto& top = stack.back();
         if (top.it == top.end) { stack.pop_back(); continue; }
-        Node* child = *top.it;
+        Data* child = *top.it;
         ++top.it;
         ++top.next;
 
@@ -178,7 +178,7 @@ static std::string expandHomePath(const std::string& file)
 }
 
 // format: explicit > file extension > json; file: explicit or <name>.<format>
-static Result fileFormat(Node* in, const std::string& name, std::string& file, std::string& format)
+static Result fileFormat(Data* in, const std::string& name, std::string& file, std::string& format)
 {
     file = expandHomePath(in->get("file").toString());
     format = in->get("format").toString();
@@ -193,7 +193,7 @@ static Result fileFormat(Node* in, const std::string& name, std::string& file, s
     return Result::ok();
 }
 
-static void fileOutput(Node* out, const std::string& file, const std::string& path,
+static void fileOutput(Data* out, const std::string& file, const std::string& path,
                        const std::string& format, std::size_t size)
 {
     out->set("file", file);
@@ -202,18 +202,18 @@ static void fileOutput(Node* out, const std::string& file, const std::string& pa
     out->set("size", static_cast<int64_t>(size));
 }
 
-static Result save(Node* ctx, Node* in, Node* out)
+static Result save(Data* ctx, Data* in, Data* out)
 {
     auto* s = ctx->get("_session").as<Session*>();
     std::string path = in->get("path").toString();
     if (!s && path.empty()) return Result::fail(ERR_INVALID, "path required without session");
-    Node* root = s ? s->root : node::root();
-    Node* target = (s ? s->current : root)->find(path);
+    Data* root = s ? s->root : data::root();
+    Data* target = (s ? s->current : root)->find(path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
 
     std::string file, format;
     if (auto r = fileFormat(in, target->name(), file, format); r.isError()) return r;
-    const std::string data = schema::schemaFromNode(format, target);
+    const std::string data = schema::schemaFromData(format, target);
 
     auto parent = std::filesystem::path(file).parent_path();
     std::error_code ec;
@@ -228,14 +228,14 @@ static Result save(Node* ctx, Node* in, Node* out)
     return Result::ok();
 }
 
-static Result load(Node* ctx, Node* in, Node* out)
+static Result load(Data* ctx, Data* in, Data* out)
 {
     auto* s = ctx->get("_session").as<Session*>();
     std::string path = in->get("path").toString();
     if (!s && path.empty()) return Result::fail(ERR_INVALID, "path required without session");
-    Node* root = s ? s->root : node::root();
-    Node* base = s ? s->current : root;
-    Node* target = base->find(path);
+    Data* root = s ? s->root : data::root();
+    Data* base = s ? s->current : root;
+    Data* target = base->find(path);
 
     // target may not exist yet: default file name comes from the last path key
     std::string name;
@@ -244,7 +244,7 @@ static Result load(Node* ctx, Node* in, Node* out)
     } else {
         std::string_view key;
         int index;
-        if (!Node::parseKey(std::string_view(path).substr(path.rfind('/') + 1), key, index))
+        if (!Data::parseKey(std::string_view(path).substr(path.rfind('/') + 1), key, index))
             return Result::fail(ERR_INVALID, "invalid path: " + path);
         name = key;
     }
@@ -259,27 +259,27 @@ static Result load(Node* ctx, Node* in, Node* out)
 
     if (!target) target = base->at(path);
     if (!target) return Result::fail(ERR_INVALID, "invalid path: " + path);
-    if (!schema::schemaToNode(format, target, data))
+    if (!schema::schemaToData(format, target, data))
         return Result::fail("import failed (" + format + ")");
 
     fileOutput(out, file, target->path(root), format, data.size());
     return Result::ok();
 }
 
-static Result search(Node* ctx, Node* in, Node* out)
+static Result search(Data* ctx, Data* in, Data* out)
 {
     SearchOpts o;
     if (auto r = parseSearchOpts(in, o); r.isError()) return r;
 
     auto* s = ctx->get("_session").as<Session*>();
-    Node* start = o.root.empty() ? s->root : s->root->find(o.root);
+    Data* start = o.root.empty() ? s->root : s->root->find(o.root);
     if (!start) return Result::fail(ERR_NOT_FOUND, "not found: " + o.root);
 
     std::vector<std::string> paths;
     paths.reserve(std::min(o.top, 64));
     collect(start, o, paths);
 
-    Node* matches = out->at("matches");
+    Data* matches = out->at("matches");
     for (auto& p : paths) matches->append()->set(p);
     out->set("count", static_cast<int64_t>(paths.size()));
     return Result::ok();
