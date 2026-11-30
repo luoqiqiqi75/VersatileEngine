@@ -200,13 +200,24 @@ public:
         }
     };
 
-    class Async : public bin::detail::Operations<Async>
+    class Run : public bin::detail::Operations<Run>
     {
         friend class BinTcpClient;
-        friend class bin::detail::Operations<Async>;
-        Async(BinTcpClient& client, Sink sink, int timeoutMs)
+        friend class bin::detail::Operations<Run>;
+        Run(BinTcpClient& client, int timeoutMs)
+            : _client(client), _timeoutMs(timeoutMs) {}
+        Var dispatch(Var request) { return _client.run(std::move(request), _timeoutMs); }
+        BinTcpClient& _client;
+        int _timeoutMs;
+    };
+
+    class Call : public bin::detail::Operations<Call>
+    {
+        friend class BinTcpClient;
+        friend class bin::detail::Operations<Call>;
+        Call(BinTcpClient& client, Sink sink, int timeoutMs)
             : _client(client), _sink(std::move(sink)), _timeoutMs(timeoutMs) {}
-        void dispatch(Var request) { _client.callAsync(std::move(request), _sink, _timeoutMs); }
+        void dispatch(Var request) { _client.call(std::move(request), _sink, _timeoutMs); }
         BinTcpClient& _client;
         Sink _sink;
         int _timeoutMs;
@@ -222,11 +233,14 @@ public:
     void disconnect();
     bool isConnected() const;
 
-    // Waits for the reply while processing events of loop::current().
+    // Blocks the calling thread until the reply arrives (does not pump loop::current()).
     // Fails immediately when called on the socket thread.
-    Var call(Var request, int timeoutMs = 30000);
-    void callAsync(Var request, Sink sink, int timeoutMs = 30000);
-    Async async(Sink sink, int timeoutMs = 30000) & { return Async(*this, std::move(sink), timeoutMs); }
+    Var run(Var request, int timeoutMs = 30000);
+    Run run(int timeoutMs = 30000) & { return Run(*this, timeoutMs); }
+
+    // Non-blocking: sends the request and delivers the reply to sink.
+    void call(Var request, Sink sink, int timeoutMs = 30000);
+    Call call(Sink sink, int timeoutMs = 30000) & { return Call(*this, std::move(sink), timeoutMs); }
 
     // Notifications carry the event data. Subscribing a path again replaces its sink.
     Var subscribe(const std::string& path, Sink sink, std::optional<int> depth = {},
@@ -235,7 +249,7 @@ public:
 
 private:
     friend class bin::detail::Operations<BinTcpClient>;
-    Var dispatch(Var request) { return call(std::move(request)); }
+    Var dispatch(Var request) { return run(std::move(request)); }
     VE_DECLARE_UNIQUE_PRIVATE
 };
 

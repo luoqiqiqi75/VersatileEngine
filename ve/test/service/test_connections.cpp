@@ -484,20 +484,21 @@ void checkBinClientEnvelopes()
     Var::ListV items{Dict{{"op", "get"}, {"params", path}}};
     expect(client.batch(items), {{"batch", items}});
 
-    client.async({&replyLoop, posted.fn()}).get("x");
+    expect(client.run(2000).get("x"), {{"op", "get"}, {"params", path}});
+    client.call({&replyLoop, posted.fn()}).get("x");
     expect(posted.wait(), {{"op", "get"}, {"params", path}});
     require(posted.loops[0] == &replyLoop, "loop reply ran outside its loop");
-    client.async(Sink::emit<REPLIED>(&receiver)).command("search", &params);
+    client.call(Sink::emit<REPLIED>(&receiver)).command("search", &params);
     expect(triggered.wait(), {{"cmd", "search"}, {"params", data}});
 
-    client.callAsync(Dict{{"op", "get"}}, {nullptr, [&](const Var&) {
+    client.call(Dict{{"op", "get"}}, {nullptr, [&](const Var&) {
         direct.fn()(client.get("x"));
     }});
     require(direct.wait().toDict()["message"].toString() == "synchronous call on the socket thread",
             "synchronous call on the socket thread did not fail");
 
-    client.async({&replyLoop, posted.fn()}).op("hold");
-    client.async({&replyLoop, posted.fn()}).op("hold");
+    client.call({&replyLoop, posted.fn()}).op("hold");
+    client.call({&replyLoop, posted.fn()}).op("hold");
     require(received.wait_for(2s) == std::future_status::ready, "peer did not receive both requests");
     echo.stop();
     const Var closed = Dict{{"code", int(Result::FAILED)}, {"message", "connection closed by peer"}};
@@ -520,12 +521,14 @@ void checkBinTcpClient(uint16_t port, Gate& gate)
     require(client.connect("127.0.0.1", port), "BinTcpClient failed to connect");
 
     require(client.get("probe").toDict()["data"].toDict()["value"].toInt() == 424242, "wrong get result");
+    require(client.run(2000).get("probe").toDict()["data"].toDict()["value"].toInt() == 424242,
+            "wrong run(timeoutMs).get result");
     {
         Node params;
         params.set("pattern", "item");
         params.set("root", "read_probe");
         params.set("top", 1);
-        client.async({&callbackLoop, replies.fn()}).command("search", &params);
+        client.call({&callbackLoop, replies.fn()}).command("search", &params);
     }
     require(replies.wait().toDict()["data"].toDict()["count"].toInt() == 1, "wrong search result");
     command::reg("_test.bin.add", [](int a, int b) { return a + b; });
@@ -534,13 +537,13 @@ void checkBinTcpClient(uint16_t port, Gate& gate)
     require(client.op("_test.bin.add").toDict()["code"].toInt() == service::ERR_NOT_FOUND,
             "missing remote error reply");
 
-    // A loop sink can call back synchronously; a receiver sink replaces it for the same path.
+    // A loop sink can run back synchronously; a receiver sink replaces it for the same path.
     require(client.subscribe("/probe", {&callbackLoop, [&](const Var& value) {
         slots.fn()(Var::ListV{value, client.get("probe").toDict()["data"].toDict()["value"]});
     }}, 0, false, true).toDict()["data"].toInt() == 424242, "missing immediate subscription result");
     client.trigger("probe");
     require(slots.wait() == Var(Var::ListV{424242, 424242}) && slots.loops[0] == &callbackLoop,
-            "notification failed to call get on its loop");
+            "notification failed to run get on its loop");
     require(client.subscribe("probe", Sink::emit<CHANGED>(&receiver), 0).toDict()["code"].toInt() == 0, "resubscribe failed");
     client.trigger("probe");
     require(notified.wait() == Var(424242), "receiver sink missed the notification");
@@ -556,7 +559,7 @@ void checkBinTcpClient(uint16_t port, Gate& gate)
     ReleaseGate release{gate};
     const Var slowRequest = Var::DictV{{"cmd", "_test.service.bound"}, {"async", true}};
     gate.reset();
-    client.callAsync(slowRequest, {&callbackLoop, replies.fn()}, 2000);
+    client.call(slowRequest, {&callbackLoop, replies.fn()}, 2000);
     gate.waitStarted(1);
     require(client.get("probe").toDict()["data"].toDict()["value"].toInt() == 424242,
             "second request was blocked by the first");
@@ -568,22 +571,67 @@ void checkBinTcpClient(uint16_t port, Gate& gate)
         return Var(Var::DictV{{"code", int(Result::FAILED)}, {"message", message}});
     };
     gate.reset();
-    client.callAsync(slowRequest, {&callbackLoop, replies.fn()}, 50);
+    client.call(slowRequest, {&callbackLoop, replies.fn()}, 50);
     gate.waitStarted(1);
     require(replies.wait(3) == error("request timed out"), "request did not time out");
     gate.release();
     gate.waitFinished(1);
 
     gate.reset();
-    client.callAsync(slowRequest, {&callbackLoop, replies.fn()});
+    require(client.run(50).command("_test.service.bound") == error("request timed out"),
+            "blocking run(timeoutMs) did not time out");
+    gate.release();
+    gate.waitFinished(1);
+
+    // Blocking run() on a single-threaded AsioLoop must NOT pump queued tasks (preserves seriality).
+    {
+        AsioLoop serialLoop("test.bin.serial");
+        serialLoop.start();
+        std::mutex orderMtx;
+        std::vector<std::string> order;
+        std::promise<void> allDone;
+        auto allDoneFuture = allDone.get_future();
+        auto record = [&](std::string tag) {
+            std::lock_guard<std::mutex> lock(orderMtx);
+            order.push_back(std::move(tag));
+        };
+        std::atomic<bool> runOk{false};
+        gate.reset();
+        serialLoop.post([&] {
+            record("task1:begin");
+            serialLoop.post([&] {
+                record("task2");
+                allDone.set_value();
+            });
+            Var r = client.run(slowRequest, 2000);
+            runOk.store(r.toDict()["data"].toDict()["finished"].toBool());
+            record("task1:end");
+        });
+        gate.waitStarted(1);
+        std::this_thread::sleep_for(30ms);
+        {
+            std::lock_guard<std::mutex> lock(orderMtx);
+            require(order == std::vector<std::string>{"task1:begin"},
+                    "blocking run() re-entered queued task on calling loop");
+        }
+        gate.release();
+        require(allDoneFuture.wait_for(2s) == std::future_status::ready, "queued task did not run after run()");
+        require(runOk.load(), "serial run failed");
+        require(order == std::vector<std::string>{"task1:begin", "task1:end", "task2"},
+                "serial loop execution order violated");
+        serialLoop.stop();
+    }
+
+    gate.reset();
+    client.call(slowRequest, {&callbackLoop, replies.fn()});
     gate.waitStarted(1);
     client.disconnect();
     require(replies.wait(4) == error("client disconnected"), "disconnect stranded a pending request");
     gate.release();
     gate.waitFinished(1);
     require(client.connect("127.0.0.1", port), "reconnect failed");
-    require(client.call(slowRequest, 2000).toDict()["data"].toDict()["finished"].toBool(),
-            "synchronous call returned the acknowledgement");
+    require(client.run(slowRequest, 2000).toDict()["data"].toDict()["finished"].toBool(),
+            "synchronous run returned the acknowledgement");
     callbackLoop.stop();
     std::cout << "PASS BinTcpClient envelopes, multiplexing, timeouts and sinks" << std::endl;
 }

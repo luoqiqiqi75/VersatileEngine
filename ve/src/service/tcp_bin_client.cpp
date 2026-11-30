@@ -178,22 +178,16 @@ void BinTcpClient::disconnect()
 
 bool BinTcpClient::isConnected() const { return _p->socket.is_started(); }
 
-Var BinTcpClient::call(Var request, int timeoutMs)
+Var BinTcpClient::run(Var request, int timeoutMs)
 {
     if (_p->socket.running_in_this_thread()) return failure("synchronous call on the socket thread");
     auto reply = std::make_shared<std::promise<Var>>();
     auto future = reply->get_future();
     _p->submit(std::move(request), [reply](Var value) { reply->set_value(std::move(value)); }, timeoutMs);
-    using namespace std::chrono_literals;
-    if (auto* current = loop::current()) {
-        while (future.wait_for(0ms) != std::future_status::ready) {
-            if (!current->processEvents()) future.wait_for(1ms);
-        }
-    }
     return future.get();
 }
 
-void BinTcpClient::callAsync(Var request, Sink sink, int timeoutMs)
+void BinTcpClient::call(Var request, Sink sink, int timeoutMs)
 {
     _p->submit(std::move(request), deliver(std::move(sink)), timeoutMs);
 }
