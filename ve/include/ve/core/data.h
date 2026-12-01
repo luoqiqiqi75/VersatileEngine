@@ -13,6 +13,8 @@
 
 namespace ve {
 
+class Asset;
+
 // --- Data ------------------------------------------------------------------
 //
 // children : Vector<Data*>            flat array, true insertion order
@@ -128,6 +130,10 @@ public:
     // For Dict attributes in Var (XML/JSON attrs), CRUD only emits DATA_CHANGED
     // (no DATA_ADDED/DATA_REMOVED to avoid polluting parent signals).
     void  copy(const Data* other, int copy_flags = COPY_DEFAULT, int depth = -1);
+
+    // Populate/sync this mutable Data node from a read-only Asset subtree.
+    // Follows the same CopyFlag and depth semantics as copy().
+    Data* fromAsset(const Asset* src, int copy_flags = COPY_DEFAULT, int depth = -1);
 
     // -- key (key = name | name#N | #N; parseKey/toKey/keyIndex/isName inherited from Node<Data>) ---
     std::string keyOf(const Data* child, int guess = -1) const;
