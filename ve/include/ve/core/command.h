@@ -210,6 +210,10 @@ public:
     explicit Command(Data* factory_d, Data* ctx_d = nullptr, Data* in_d = nullptr, Data* out_d = nullptr);
     ~Command();
 
+    Data* data() const { return node(); }
+    Data* data(std::string_view key, char path_sep = VE_NODE_PATH_SEP, char key_sep = VE_NODE_KEY_SEP) const { return node(key, path_sep, key_sep); }
+    Data* data(std::string_view key, char path_sep = VE_NODE_PATH_SEP, char key_sep = VE_NODE_KEY_SEP) { return node(key, path_sep, key_sep); }
+
     Data* contextData() const;
     Data* inputData() const;
     Data* outputData() const;

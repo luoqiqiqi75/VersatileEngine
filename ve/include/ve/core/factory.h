@@ -207,6 +207,10 @@ public:
     explicit Factory(const std::string& name);
     ~Factory();
 
+    Data* data() const { return node(); }
+    Data* data(std::string_view key, char path_sep = VE_NODE_PATH_SEP, char key_sep = VE_NODE_KEY_SEP) const { return node(key, path_sep, key_sep); }
+    Data* data(std::string_view key, char path_sep = VE_NODE_PATH_SEP, char key_sep = VE_NODE_KEY_SEP) { return node(key, path_sep, key_sep); }
+
     // All registered keys in this factory.
     Strings keys() const;
 

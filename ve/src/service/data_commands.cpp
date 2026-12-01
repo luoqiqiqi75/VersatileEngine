@@ -22,7 +22,7 @@ static std::string toJson(const Data& n)
 
 static std::string normalizePath(std::string path)
 {
-    while (!path.empty() && path.front() == VE_DATA_PATH_SEP) path.erase(path.begin());
+    while (!path.empty() && path.front() == VE_NODE_PATH_SEP) path.erase(path.begin());
     return path;
 }
 

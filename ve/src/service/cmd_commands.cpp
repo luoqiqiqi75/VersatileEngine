@@ -133,7 +133,7 @@ static void collect(Data* start, const SearchOpts& o, std::vector<std::string>& 
         std::string p;
         for (std::size_t j = 0; j < stack.size(); ++j) {
             Data* c = j + 1 < stack.size() ? stack[j + 1].n : child;
-            if (!p.empty()) p += VE_DATA_PATH_SEP;
+            if (!p.empty()) p += VE_NODE_PATH_SEP;
             p += stack[j].n->keyOf(c, stack[j].next - 1);
         }
         return p;

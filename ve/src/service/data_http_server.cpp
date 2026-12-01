@@ -131,7 +131,7 @@ bool DataHttpServer::start()
         auto tar_n_f = [root_d = _p->root] (http::web_request& req, http::web_response& rep) {
             auto sv = req.path();
             sv.remove_prefix(4); // /at/
-            Data* tar_d = const_cast<const Data*>(root_d)->atPath(sv, VE_DATA_PATH_SEP, HTTP_KEY_SEP);
+            Data* tar_d = const_cast<const Data*>(root_d)->atPath(sv, VE_NODE_PATH_SEP, HTTP_KEY_SEP);
             if (!tar_d) convert::parse(HttpRep{http::status::not_found, "node not found"}, rep);
             return tar_d;
         };

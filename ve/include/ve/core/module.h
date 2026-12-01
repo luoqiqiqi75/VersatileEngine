@@ -63,6 +63,10 @@ public:
     Module();
     ~Module();
 
+    Data* data() const { return node(); }
+    Data* data(std::string_view key, char path_sep = VE_NODE_PATH_SEP, char key_sep = VE_NODE_KEY_SEP) const { return node(key, path_sep, key_sep); }
+    Data* data(std::string_view key, char path_sep = VE_NODE_PATH_SEP, char key_sep = VE_NODE_KEY_SEP) { return node(key, path_sep, key_sep); }
+
     State state() const;
 
     template<State s> void exeState();

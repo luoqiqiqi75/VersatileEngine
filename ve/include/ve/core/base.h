@@ -11,6 +11,13 @@
 #include "impl/ordered_hashmap.h"
 #include "impl/small_vector.h"
 
+#ifndef VE_NODE_KEY_SEP
+#define VE_NODE_KEY_SEP '#'
+#endif
+#ifndef VE_NODE_PATH_SEP
+#define VE_NODE_PATH_SEP '/'
+#endif
+
 #define VE_DECLARE_T_CHECKER(Checker, ...) \
 template<typename T, typename dummy = void> struct Checker : std::false_type {}; \
 template<typename T> struct Checker<T, __VA_ARGS__> : std::true_type {}
@@ -744,5 +751,350 @@ private:
 };
 
 using Task = std::function<void()>;
+
+// ============================================================================
+// ve::node & ve::Node<DerivedT> — shared tree-structure CRTP mixin
+// ============================================================================
+//
+// Owns key/path syntax (VE_NODE_PATH_SEP / VE_NODE_KEY_SEP), tree navigation,
+// read-only key/path resolution, and RefT (taken over directly by DataRef and
+// AssetRef without thin subclassing).
+//
+// DerivedT supplies only storage primitives:
+//   name()                        -> const std::string& or std::string_view
+//   parent() const                -> DerivedT*
+//   child(int) const              -> DerivedT*
+//   child(name, int) const        -> DerivedT*  (string_view or const string&)
+//   count() const                 -> int
+//   indexOf(const DerivedT*, int) -> int
+//   keyOf(const DerivedT*, int)   -> std::string
+//   globalAt(sv, char, char)      -> static DerivedT* (used by RefT(path))
+
+namespace node {
+
+// Core key parser:
+//   "name#N" -> (name, N),  "#N" -> ("", N),  "name" -> (name, 0)
+//   "name#"  -> (name, 0),  "#"  -> ("", 0),  "#abc" -> false
+inline bool parseKey(std::string_view key, std::string_view& name, int& index,
+                     char key_sep = VE_NODE_KEY_SEP)
+{
+    index = 0;
+    if (key.empty()) { name = {}; return false; }
+
+    auto pos = key.rfind(key_sep);
+    if (pos == std::string_view::npos) { name = key; return true; }
+
+    auto dp = key.substr(pos + 1);
+    if (dp.empty()) { name = key.substr(0, pos); return true; }
+
+    int val = 0;
+    for (char c : dp) {
+        if (c < '0' || c > '9') return false;
+        val = val * 10 + (c - '0');
+    }
+
+    index = val;
+    name  = key.substr(0, pos);
+    return true;
+}
+
+// Inverse of parseKey: (name, -1) -> "name", ("", N) -> "#N", (name, N) -> "name#N"
+inline std::string toKey(std::string_view name, int index,
+                         char key_sep = VE_NODE_KEY_SEP)
+{
+    char buf[16];
+    if (name.empty()) {
+        auto [p, _] = std::to_chars(buf, buf + sizeof(buf), index);
+        std::string r;
+        r.reserve(1 + static_cast<size_t>(p - buf));
+        r.push_back(key_sep);
+        r.append(buf, p);
+        return r;
+    }
+    if (index < 0) return std::string(name);
+    auto [p, _] = std::to_chars(buf, buf + sizeof(buf), index);
+    std::string r;
+    r.reserve(name.size() + 1 + static_cast<size_t>(p - buf));
+    r.append(name);
+    r.push_back(key_sep);
+    r.append(buf, p);
+    return r;
+}
+
+inline int keyIndex(std::string_view key, char key_sep = VE_NODE_KEY_SEP)
+{
+    std::string_view nm; int idx;
+    return parseKey(key, nm, idx, key_sep) ? idx : -1;
+}
+
+inline bool isName(std::string_view name,
+                   char path_sep = VE_NODE_PATH_SEP,
+                   char key_sep  = VE_NODE_KEY_SEP)
+{
+    if (name.empty()) return false;
+    return name.find(path_sep) == std::string_view::npos
+        && name.find(key_sep)  == std::string_view::npos;
+}
+
+using KeyPair = std::pair<std::string, int>;
+
+inline std::string key(int index) { return toKey("", index); }
+inline std::string key(std::string_view name, int overlap = 0) { return toKey(name, overlap); }
+inline std::string key(const KeyPair& k) { return toKey(k.first, k.second); }
+
+template<typename T>
+std::string path(const T& t) { return key(t); }
+
+template<typename T1, typename T2, typename... Ts>
+std::string path(const T1& t1, const T2& t2, const Ts&... ts)
+{
+    std::string r = key(t1);
+    r.push_back(VE_NODE_PATH_SEP);
+    r += path(t2, ts...);
+    return r;
+}
+
+} // namespace node
+
+namespace basic {
+
+template<typename T, typename = void>
+struct is_node_like : std::false_type {};
+
+template<typename T>
+struct is_node_like<T, std::void_t<typename T::NodeLike>>
+    : std::is_same<typename T::NodeLike, std::true_type> {};
+
+template<typename T, typename = void>
+struct has_sv_child : std::false_type {};
+
+template<typename T>
+struct has_sv_child<T, std::void_t<decltype(std::declval<const T*>()->child(std::string_view{}, 0))>>
+    : std::true_type {};
+
+} // namespace basic
+
+template<typename T>
+inline constexpr bool is_node_like_v = basic::is_node_like<T>::value;
+
+template<typename DerivedT>
+class Node
+{
+public:
+    using NodeLike = std::true_type;
+    using NodeT    = Node<DerivedT>;
+
+    // Reusable node-bound reference (DataRef = Node<Data>::RefT, AssetRef = Node<Asset>::RefT).
+    struct RefT
+    {
+    protected:
+        DerivedT* _d = nullptr;
+
+    public:
+        RefT() = default;
+        RefT(DerivedT* d) : _d(d) {}
+
+        template<typename P, typename = std::enable_if_t<std::is_same_v<std::remove_const_t<P>, DerivedT>>>
+        RefT(P* base, std::string_view path,
+             char path_sep = VE_NODE_PATH_SEP,
+             char key_sep  = VE_NODE_KEY_SEP)
+            : _d(base ? base->atPath(path, path_sep, key_sep) : nullptr)
+        {}
+
+        explicit RefT(std::string_view path,
+                      char path_sep = VE_NODE_PATH_SEP,
+                      char key_sep  = VE_NODE_KEY_SEP)
+            : _d(DerivedT::globalAt(path, path_sep, key_sep))
+        {}
+
+        DerivedT* node() const { return _d; }
+        DerivedT* operator->() const { return _d; }
+        explicit operator bool() const { return _d != nullptr; }
+
+        // Path-based child lookup under this RefT.
+        // const version: find-only (nullptr if missing)
+        // non-const version: calls DerivedT::atPath (ensure-exists on Data; find-only on Asset)
+        DerivedT* node(std::string_view key,
+                       char path_sep = VE_NODE_PATH_SEP,
+                       char key_sep  = VE_NODE_KEY_SEP) const
+        {
+            return _d ? static_cast<const DerivedT*>(_d)->atPath(key, path_sep, key_sep) : nullptr;
+        }
+        DerivedT* node(std::string_view key,
+                       char path_sep = VE_NODE_PATH_SEP,
+                       char key_sep  = VE_NODE_KEY_SEP)
+        {
+            return _d ? _d->atPath(key, path_sep, key_sep) : nullptr;
+        }
+
+        DerivedT* at(std::string_view key,
+                     char path_sep = VE_NODE_PATH_SEP,
+                     char key_sep  = VE_NODE_KEY_SEP) const
+        {
+            return node(key, path_sep, key_sep);
+        }
+        DerivedT* at(std::string_view key,
+                     char path_sep = VE_NODE_PATH_SEP,
+                     char key_sep  = VE_NODE_KEY_SEP)
+        {
+            return node(key, path_sep, key_sep);
+        }
+
+        DerivedT* find(std::string_view key,
+                       char path_sep = VE_NODE_PATH_SEP,
+                       char key_sep  = VE_NODE_KEY_SEP) const
+        {
+            return node(key, path_sep, key_sep);
+        }
+    };
+
+    using Ref = RefT;
+
+protected:
+    const DerivedT* dPtr() const { return static_cast<const DerivedT*>(this); }
+    DerivedT*       dPtr()       { return static_cast<DerivedT*>(this); }
+
+    DerivedT* childByName(std::string_view name, int overlap) const
+    {
+        if constexpr (basic::has_sv_child<DerivedT>::value)
+            return dPtr()->child(name, overlap);
+        else
+            return dPtr()->child(std::string(name), overlap);
+    }
+
+public:
+    // --- key / name static helpers ---
+    static bool parseKey(std::string_view key, std::string_view& name, int& index,
+                         char key_sep = VE_NODE_KEY_SEP)
+    {
+        return node::parseKey(key, name, index, key_sep);
+    }
+    static std::string toKey(std::string_view name, int index,
+                             char key_sep = VE_NODE_KEY_SEP)
+    {
+        return node::toKey(name, index, key_sep);
+    }
+    static int keyIndex(std::string_view key, char key_sep = VE_NODE_KEY_SEP)
+    {
+        return node::keyIndex(key, key_sep);
+    }
+    static bool isName(std::string_view name,
+                       char path_sep = VE_NODE_PATH_SEP,
+                       char key_sep  = VE_NODE_KEY_SEP)
+    {
+        return node::isName(name, path_sep, key_sep);
+    }
+
+    // --- tree navigation ---
+    DerivedT* root() const
+    {
+        auto* p = const_cast<DerivedT*>(dPtr());
+        while (auto* up = p->parent()) p = up;
+        return p;
+    }
+
+    DerivedT* parent(int level) const
+    {
+        auto* n = dPtr()->parent();
+        for (int i = 0; i < level && n; ++i, n = n->parent()) {}
+        return n;
+    }
+
+    bool isAncestorOf(const DerivedT* descendant) const
+    {
+        if (!descendant) return false;
+        for (auto* p = descendant->parent(); p; p = p->parent())
+            if (p == dPtr()) return true;
+        return false;
+    }
+
+    // --- child predicates & sizing ---
+    bool has(int index) const { return dPtr()->child(index) != nullptr; }
+    bool has(std::string_view name, int overlap = 0) const { return childByName(name, overlap) != nullptr; }
+    bool has(const DerivedT* child_d) const { return dPtr()->indexOf(child_d) >= 0; }
+
+    bool empty() const { return dPtr()->count() == 0; }
+    std::size_t size() const { return static_cast<std::size_t>(dPtr()->count()); }
+
+    // --- sibling navigation ---
+    DerivedT* sibling(int offset) const
+    {
+        auto* p = dPtr()->parent();
+        if (!p) return nullptr;
+        int i = p->indexOf(dPtr()) + offset;
+        return (i >= 0) ? p->child(i) : nullptr;
+    }
+    DerivedT* first() const { return dPtr()->child(0); }
+    DerivedT* last()  const { return dPtr()->child(-1); }
+    DerivedT* prev()  const { return sibling(-1); }
+    DerivedT* next()  const { return sibling(1); }
+
+    // --- single-level key access (const: find-only) ---
+    DerivedT* atKey(int index) const { return dPtr()->child(index); }
+    DerivedT* atKey(std::string_view name, int overlap) const { return childByName(name, overlap); }
+    DerivedT* atKey(std::string_view key, char key_sep = VE_NODE_KEY_SEP) const
+    {
+        std::string_view nm; int idx;
+        if (!parseKey(key, nm, idx, key_sep)) return nullptr;
+        return (nm.empty() && idx >= 0) ? atKey(idx) : atKey(nm, idx < 0 ? 0 : idx);
+    }
+
+    // --- multi-level path access (const: find-only) ---
+    std::string path(const DerivedT* ancestor = nullptr,
+                     char path_sep = VE_NODE_PATH_SEP) const
+    {
+        if (dPtr() == ancestor) return "";
+        auto* p = dPtr()->parent();
+        std::string seg = p ? p->keyOf(dPtr()) : std::string(dPtr()->name());
+        if (!p || p == ancestor) return seg;
+        auto pp = p->path(ancestor, path_sep);
+        if (pp.empty()) return seg;
+        pp.push_back(path_sep);
+        pp += seg;
+        return pp;
+    }
+
+    DerivedT* atPath(std::string_view path,
+                     char path_sep = VE_NODE_PATH_SEP,
+                     char key_sep  = VE_NODE_KEY_SEP) const
+    {
+        if (path.empty()) return const_cast<DerivedT*>(dPtr());
+        const DerivedT* cur = dPtr();
+        if (path[0] == path_sep) {
+            cur = root();
+            path.remove_prefix(1);
+            if (path.empty()) return const_cast<DerivedT*>(cur);
+        }
+        while (!path.empty() && cur) {
+            auto slash = path.find(path_sep);
+            auto seg = (slash == std::string_view::npos) ? path : path.substr(0, slash);
+            path = (slash == std::string_view::npos) ? std::string_view{} : path.substr(slash + 1);
+            if (seg.empty()) continue;
+            cur = cur->atKey(seg, key_sep);
+        }
+        return const_cast<DerivedT*>(cur);
+    }
+
+    // --- convenience lookup aliases (const: find-only) ---
+    DerivedT* find(std::string_view path,
+                   char path_sep = VE_NODE_PATH_SEP,
+                   char key_sep  = VE_NODE_KEY_SEP) const
+    {
+        return atPath(path, path_sep, key_sep);
+    }
+
+    DerivedT* at(int index) const { return atKey(index); }
+    DerivedT* at(std::string_view name, int overlap) const { return atKey(name, overlap); }
+    DerivedT* at(std::string_view path,
+                 char path_sep = VE_NODE_PATH_SEP,
+                 char key_sep  = VE_NODE_KEY_SEP) const
+    {
+        return atPath(path, path_sep, key_sep);
+    }
+
+    // --- container operator[] ---
+    DerivedT* operator[](int index) const { return dPtr()->child(index); }
+    DerivedT* operator[](std::string_view key) const { return atKey(key); }
+};
 
 }

@@ -109,6 +109,10 @@ struct Data::Private
     }
 };
 
+// Verify Node<Data> CRTP mixin adds zero bytes via EBO.
+static_assert(sizeof(Data) == sizeof(Object) + sizeof(std::unique_ptr<void*>),
+              "ve::Node<Data> must have zero-byte EBO overhead");
+
 // ============================================================================
 // Data — construction / static
 // ============================================================================
@@ -121,20 +125,6 @@ Data::~Data() { _p->clearChildren(true); }
 // ============================================================================
 
 Data* Data::parent() const { return _p->parent; }
-Data* Data::parent(const int level) const
-{
-    auto* n = _p->parent;
-    for (int i = 0; i < level && n; ++i, n = n->_p->parent) {}
-    return n;
-}
-
-bool Data::isAncestorOf(const Data* descendant_d) const
-{
-    if (!descendant_d) return false;
-    for (auto* p = descendant_d->_p->parent; p; p = p->_p->parent)
-        if (p == this) return true;
-    return false;
-}
 
 // ============================================================================
 // Data — child access
@@ -553,64 +543,8 @@ void Data::copy(const Data* other, int copy_flags, int depth)
 }
 
 // ============================================================================
-// Data — key helpers
+// Data — key (parseKey/toKey/keyIndex/isName inherited from Node<Data>)
 // ============================================================================
-
-// ============================================================================
-// Data — key
-// ============================================================================
-
-// Core parser: "name#N"→(name,N)  "#N"→("",N)  "name"→(name,0)  "name#"→(name,0)  "#"→("",0)  "#abc"→false
-bool Data::parseKey(std::string_view key, std::string_view& name, int& index, char key_sep)
-{
-    index = 0;
-    if (key.empty()) { name = {}; return false; }
-
-    auto pos = key.rfind(key_sep);
-    if (pos == std::string_view::npos) { name = key; return true; } // plain name
-
-    // parse digits after key_sep
-    auto dp = key.substr(pos + 1);
-    if (dp.empty()) { name = key.substr(0, pos); return true; }  // trailing key_sep — valid, index=0
-
-    int val = 0;
-    for (char c : dp) {
-        if (c < '0' || c > '9') return false;  // non-digit after key_sep — invalid
-        val = val * 10 + (c - '0');
-    }
-
-    index = val;
-    name  = key.substr(0, pos);   // may be empty for "#N" (global)
-    return true;
-}
-
-std::string Data::toKey(std::string_view name, int index, char key_sep)
-{
-    // inverse of parseKey: (name,-1)→"name"  ("",N)→"#N"  (name,N)→"name#N"
-    char buf[16];
-    if (name.empty()) {
-        auto [p, _] = std::to_chars(buf, buf + sizeof(buf), index);
-        std::string r;
-        r.reserve(1 + static_cast<size_t>(p - buf));
-        r.push_back(key_sep);
-        r.append(buf, p);
-        return r;
-    }
-    if (index < 0) return std::string(name);
-    auto [p, _] = std::to_chars(buf, buf + sizeof(buf), index);
-    std::string r;
-    r.reserve(name.size() + 1 + static_cast<size_t>(p - buf));
-    r.append(name);
-    r.push_back(key_sep);
-    r.append(buf, p);
-    return r;
-}
-
-int Data::keyIndex(const std::string& key, char key_sep)
-{
-    std::string_view nm; int idx;
-    return parseKey(key, nm, idx, key_sep) ? idx : -1;
-}
 
 std::string Data::keyOf(const Data* child, int guess) const
 {
@@ -650,29 +584,8 @@ Data::ReverseChildIterator Data::rend() const
 }
 
 // ============================================================================
-// Data — path
+// Data — mutable atKey / atPath (const find-only inherited from Node<Data>)
 // ============================================================================
-
-// ============================================================================
-// Data — atKey (single-level key access)
-// ============================================================================
-
-Data* Data::atKey(int index) const
-{
-    return child(index);
-}
-
-Data *Data::atKey(const std::string &name, int overlap) const
-{
-    return child(name, overlap);
-}
-
-Data* Data::atKey(std::string_view key, char key_sep) const
-{
-    std::string_view nm; int idx;
-    if (!parseKey(key, nm, idx, key_sep)) return nullptr;
-    return nm.empty() && idx >= 0 ? atKey(idx) : atKey(std::string(nm), idx < 0 ? 0 : idx);
-}
 
 Data* Data::atKey(int index)
 {
@@ -688,16 +601,17 @@ Data* Data::atKey(int index)
     return c;
 }
 
-Data* Data::atKey(const std::string& name, int overlap)
+Data* Data::atKey(std::string_view name, int overlap)
 {
     if (Data* c = const_cast<const Data*>(this)->atKey(name, overlap)) return c;
 
     if (overlap < 0) return nullptr;
-    if (!append(name, overlap - count(name))) {
-        veLogE << "<ve.data> at index failed append to " << path() << ", key = " << toKey(name, overlap) << ", count = " << count(name);
+    const std::string name_str(name);
+    if (!append(name_str, overlap - count(name_str))) {
+        veLogE << "<ve.data> at index failed append to " << path() << ", key = " << toKey(name, overlap) << ", count = " << count(name_str);
         return nullptr;
     }
-    Data* c = child(name, overlap); // rematch
+    Data* c = child(name_str, overlap); // rematch
     if (!c) veLogE << "<ve.data> at index failed on " << path() << " with key " << toKey(name, overlap);
     return c;
 }
@@ -706,51 +620,7 @@ Data* Data::atKey(std::string_view key, char key_sep)
 {
     std::string_view nm; int idx;
     if (!parseKey(key, nm, idx, key_sep)) return nullptr;
-    return (nm.empty() && idx >= 0) ? at(idx) : at(std::string(nm), idx);
-}
-
-// ============================================================================
-// Data — atPath (multi-level path access)
-// ============================================================================
-
-static Data* _root(const Data* n) { auto* p = const_cast<Data*>(n); while (p->parent()) p = p->parent(); return p; }
-
-std::string Data::path(Data* ancestor) const
-{
-    if (this == ancestor) return "";
-    auto* p = _p->parent;
-    auto seg = p ? p->keyOf(this) : name();
-    if (!p || p == ancestor) return seg;
-    auto pp = p->path(ancestor);
-    return pp.empty() ? seg : pp + "/" + seg;
-}
-
-bool Data::isName(std::string_view name, char path_sep, char key_sep)
-{
-    if (name.empty()) return false;
-    return name.find(path_sep) == std::string_view::npos
-        && name.find(key_sep)  == std::string_view::npos;
-}
-
-Data* Data::atPath(std::string_view path, char path_sep, char key_sep) const
-{
-    if (path.empty()) return const_cast<Data*>(this);
-    const Data* cur = this;
-    if (path[0] == path_sep) {
-        cur = _root(this);
-        path.remove_prefix(1);
-        if (path.empty()) return const_cast<Data*>(cur);
-    }
-
-    while (!path.empty() && cur) {
-        auto slash = path.find(path_sep);
-        auto seg = (slash == std::string_view::npos) ? path : path.substr(0, slash);
-        path = (slash == std::string_view::npos) ? std::string_view{} : path.substr(slash + 1);
-        if (seg.empty()) continue;
-
-        cur = cur->atKey(seg, key_sep);
-    }
-    return const_cast<Data*>(cur);
+    return (nm.empty() && idx >= 0) ? at(idx) : at(nm, idx);
 }
 
 Data* Data::atPath(std::string_view path, char path_sep, char key_sep)
@@ -758,7 +628,7 @@ Data* Data::atPath(std::string_view path, char path_sep, char key_sep)
     if (path.empty()) return this;
     Data* cur = this;
     if (path[0] == path_sep) {
-        cur = _root(this);
+        cur = root();
         path.remove_prefix(1);
         if (path.empty()) return cur;
     }
@@ -772,6 +642,11 @@ Data* Data::atPath(std::string_view path, char path_sep, char key_sep)
         cur = cur->atKey(seg, key_sep);
     }
     return cur;
+}
+
+Data* Data::globalAt(std::string_view path, char path_sep, char key_sep)
+{
+    return data::root()->atPath(path, path_sep, key_sep);
 }
 
 bool Data::erase(const std::string& path, bool auto_delete)

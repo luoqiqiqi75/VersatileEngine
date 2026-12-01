@@ -68,6 +68,12 @@
 #define VE_UNLIKELY(x) (x)
 #endif
 
+#if defined(_MSC_VER)
+#define VE_EMPTY_BASES __declspec(empty_bases)
+#else
+#define VE_EMPTY_BASES
+#endif
+
 #define VE_DEF_STR(X) PRIVATE_VE_DEF_STR_IMPL(X)
 #define PRIVATE_VE_DEF_STR_IMPL(X) #X
 #define VE_DEF_COMBINE(X,Y) PRIVATE_VE_DEF_CONNECT_IMPL(X,Y)

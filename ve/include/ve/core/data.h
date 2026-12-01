@@ -5,10 +5,10 @@
 #include "schema.h"
 
 #ifndef VE_DATA_KEY_SEP
-#define VE_DATA_KEY_SEP '#'
+#define VE_DATA_KEY_SEP VE_NODE_KEY_SEP
 #endif
 #ifndef VE_DATA_PATH_SEP
-#define VE_DATA_PATH_SEP '/'
+#define VE_DATA_PATH_SEP VE_NODE_PATH_SEP
 #endif
 
 namespace ve {
@@ -20,11 +20,13 @@ namespace ve {
 //
 // name  = real child name (no # no /)
 // key   = name | name#N | #N
-// path  = key/key/...  (separator /)
+// path  = key/key/...  (separator VE_NODE_PATH_SEP)
 
-class VE_API Data : public Object
+class VE_API VE_EMPTY_BASES Data : public Object, public Node<Data>
 {
 public:
+    using NodeT = Node<Data>;
+    using Ref   = NodeT::RefT;
     using Datas = Vector<Data*>;
 
     struct ChildEntry {
@@ -57,11 +59,9 @@ public:
 
     bool update(const Var& v);
 
-    // --- tree navigation ---
+    // --- tree navigation (derived ops inherited from Node<Data>) ---
+    using NodeT::parent;
     Data* parent() const;
-    Data* parent(int level) const;
-
-    bool isAncestorOf(const Data* descendant_d) const;
 
     // --- child ---
     Data* child(int index) const;
@@ -69,15 +69,8 @@ public:
 
     int indexOf(const Data* child_d, int guess = -1) const;
 
-    bool has(int index) const { return child(index) != nullptr; }
-    bool has(const std::string& name, int overlap = 0) const { return child(name, overlap) != nullptr; }
-    bool has(const Data* child_d) const { return indexOf(child_d) >= 0; }
-
     int count() const;
     int count(const std::string& name) const;
-
-    bool empty() const { return count() == 0; }
-    std::size_t size() const { return count(); }
 
     Datas        children() const;
     Datas        children(int offset, int limit) const;
@@ -136,50 +129,30 @@ public:
     // (no DATA_ADDED/DATA_REMOVED to avoid polluting parent signals).
     void  copy(const Data* other, int copy_flags = COPY_DEFAULT, int depth = -1);
 
-    // -- key (key = name | name#N | #N) ---
-    //  parseKey: "name" → (name,-1)  "name#N" → (name,N)  "#N" → ("",N)
-    //  toKey:    inverse of parseKey
-    static bool parseKey(std::string_view key, std::string_view& name, int& index,
-                         char key_sep = VE_DATA_KEY_SEP);
-    static std::string toKey(std::string_view name, int index,
-                             char key_sep = VE_DATA_KEY_SEP);
-    static int  keyIndex(const std::string& key, char key_sep = VE_DATA_KEY_SEP);
-
+    // -- key (key = name | name#N | #N; parseKey/toKey/keyIndex/isName inherited from Node<Data>) ---
     std::string keyOf(const Data* child, int guess = -1) const;
 
-    // Single-level key access: "name" | "name#N" | "#N"
-    Data* atKey(int index) const;
-    Data* atKey(const std::string& name, int overlap) const;
-    Data* atKey(std::string_view key,
-                char key_sep = VE_DATA_KEY_SEP) const;
-
+    // Single-level key access (const find-only inherited from Node<Data>; non-const ensures exists)
+    using NodeT::atKey;
     Data* atKey(int index);
-    Data* atKey(const std::string& name, int overlap);
+    Data* atKey(std::string_view name, int overlap);
     Data* atKey(std::string_view key,
-                char key_sep = VE_DATA_KEY_SEP);        // ensure exists, creates if not found
+                char key_sep = VE_NODE_KEY_SEP);        // ensure exists, creates if not found
 
-
-    // --- path (path = key/key/...) ---
-    std::string path(Data* ancestor = nullptr) const;
-
-    // Validate a string as a usable child name (no path_sep, no key_sep, not empty).
-    static bool isName(std::string_view name,
-                       char path_sep = VE_DATA_PATH_SEP,
-                       char key_sep  = VE_DATA_KEY_SEP);
-
-    // Multi-level path access: "a/b/c"
+    // --- path (path = key/key/...; path()/atPath() const/find() inherited from Node<Data>) ---
+    using NodeT::atPath;
     Data*       atPath(std::string_view path,
-                       char path_sep = VE_DATA_PATH_SEP,
-                       char key_sep  = VE_DATA_KEY_SEP) const;  // find only
-    Data*       atPath(std::string_view path,
-                       char path_sep = VE_DATA_PATH_SEP,
-                       char key_sep  = VE_DATA_KEY_SEP);        // ensure exists
+                       char path_sep = VE_NODE_PATH_SEP,
+                       char key_sep  = VE_NODE_KEY_SEP);        // ensure exists
+
+    // Global root lookup hook for Node<Data>::RefT(path, path_sep, key_sep)
+    static Data* globalAt(std::string_view path,
+                          char path_sep = VE_NODE_PATH_SEP,
+                          char key_sep  = VE_NODE_KEY_SEP);
 
     bool        erase(const std::string& path, bool auto_delete = true);
 
-    // --- container interface ---
-    Data* operator[](int index) const { return child(index); }
-    Data* operator[](const std::string& key) const { return atKey(key); }
+    // --- container interface (operator[] inherited from Node<Data>) ---
 
     class ChildIterator {
         Data* const* _p = nullptr;
@@ -244,21 +217,13 @@ public:
     double      getDouble(double def = 0.0) const;
     std::string getString(const std::string& def = "") const;
 
-    // sibling usage
-    Data* sibling(int offset) const { auto* p = parent(); if (!p) return nullptr; int i = p->indexOf(this) + offset; return (i >= 0) ? p->child(i) : nullptr; }
-
-    Data* first() const { return child(0); }
-    Data* last() const { return child(-1); }
-
-    Data* prev() const { return sibling(-1); }
-    Data* next() const { return sibling(1); }
-
-    // path usage
-    Data* find(std::string_view path) const { return atPath(path); }
-
+    // path usage (const at()/find()/sibling/first/last/prev/next inherited from Node<Data>)
+    using NodeT::at;
     Data* at(int index) { return atKey(index); }
-    Data* at(const std::string& name, int overlap) { return atKey(name, overlap); }
-    Data* at(const std::string& path) { return atPath(path); }
+    Data* at(std::string_view name, int overlap) { return atKey(name, overlap); }
+    Data* at(std::string_view path,
+             char path_sep = VE_NODE_PATH_SEP,
+             char key_sep  = VE_NODE_KEY_SEP) { return atPath(path, path_sep, key_sep); }
 
     // subpath usage
     Var get(int index) const { if (auto n = child(index)) return n->value(); return Var {}; }
@@ -365,72 +330,15 @@ namespace data {
 
 VE_API Data* root(); // --- global data tree accessor ---
 
-using KeyPair = std::pair<std::string, int>;
-
-inline std::string key(int index) { return Data::toKey("", index); }
-inline std::string key(const std::string& name, int overlap = 0) { return Data::toKey(name, overlap); }
-inline std::string key(const KeyPair& k) { return Data::toKey(k.first, k.second); }
-
-template<typename T> std::string path(const T& t) { return key(t); }
-template<typename T1, typename T2, typename... Ts> std::string path(const T1& t1, const T2& t2, const Ts&... ts) { return key(t1) + "/" + path(t2, ts...); }
+using node::KeyPair;
+using node::key;
+using node::path;
 
 }
 
 // Returns non-null when auto_create is true (default); null only with auto_create=false and path not found.
 VE_API Data* d(const std::string& path, bool auto_create = true);
 
-// ============================================================================
-// DataRef — base wrapper for "this object is bound to a Data*"
-// ============================================================================
-//
-// Reusable mixin for Factory / Module and similar node-bound objects. Stores
-// a single Data* with derived-class access (protected). Provides data()
-// accessor and operator bool() to check validity.
-//
-// Path ctor uses ensure-exists semantics (non-const atPath). Callers wanting
-// find-only should construct from an existing Data* (e.g. via
-// const_cast<const Data*>(root)->atPath(...)).
-
-struct VE_API DataRef
-{
-protected:
-    Data* _d = nullptr;
-
-public:
-    DataRef() = default;
-    DataRef(Data* n) : _d(n) {}
-    explicit DataRef(const std::string& path,
-                     char path_sep = VE_DATA_PATH_SEP,
-                     char key_sep  = VE_DATA_KEY_SEP)
-        : _d(data::root()->atPath(path, path_sep, key_sep))
-    {}
-
-    Data* data() const { return _d; }
-    explicit operator bool() const { return _d != nullptr; }
-
-    // Path-based child lookup under this DataRef.
-    // const version: find-only (nullptr if missing)
-    // non-const version: ensure-exists (creates the path)
-    Data* data(const std::string& key,
-               char path_sep = VE_DATA_PATH_SEP,
-               char key_sep  = VE_DATA_KEY_SEP) const
-    {
-        return _d ? const_cast<const Data*>(_d)->atPath(key, path_sep, key_sep) : nullptr;
-    }
-    Data* data(const std::string& key,
-               char path_sep = VE_DATA_PATH_SEP,
-               char key_sep  = VE_DATA_KEY_SEP)
-    {
-        return _d ? _d->atPath(key, path_sep, key_sep) : nullptr;
-    }
-};
-
-
-// Legacy compatibility buffer for external callers migrating from Node -> Data.
-// Not used anywhere inside VersatileEngine itself.
-using Node    = Data;
-using Nodes   = Data::Datas;
-using NodeRef = DataRef;
-inline Data* n(const std::string& path, bool auto_create = true) { return d(path, auto_create); }
+using DataRef = Data::Ref;
 
 } // namespace ve

@@ -806,12 +806,41 @@ VE_TEST(data_concurrent_shared_reads) {
     VE_ASSERT(ok.load());
 }
 
-VE_TEST(data_legacy_node_alias_buffer) {
-    ve::Node legacy("compat");
-    legacy.append("x")->set(99);
-    VE_ASSERT_EQ(legacy.child("x")->getInt(), 99);
+VE_TEST(data_node_mixin_and_ref) {
+    static_assert(ve::is_node_like_v<ve::Data>);
+    static_assert(!ve::is_node_like_v<int>);
+    static_assert(std::is_same_v<ve::DataRef, ve::Data::Ref>);
+    static_assert(std::is_same_v<ve::DataRef, ve::Node<ve::Data>::RefT>);
 
-    ve::d("compat_test/val")->set(123);
-    VE_ASSERT_EQ(ve::n("compat_test/val")->getInt(), 123);
-    ve::d("compat_test")->parent()->remove("compat_test");
+    Data root("root");
+    root.at("a/b")->set(42);
+    root.at("a")->append("b")->set(99);
+
+    // const Data::at() is find-only (inherited from Node<Data>)
+    const Data* croot = &root;
+    VE_ASSERT_EQ(croot->at("a/b")->getInt(), 42);
+    VE_ASSERT_EQ(croot->at("a/b#1")->getInt(), 99);
+    VE_ASSERT(croot->at("a/missing") == nullptr);
+    VE_ASSERT(croot->at("a.b:1", '.', ':')->getInt() == 99);
+    VE_ASSERT_EQ(croot->at("a/b#1")->path(&root, '.'), std::string("a.b#1"));
+
+    // DataRef = Node<Data>::RefT (direct alias, no subclass)
+    DataRef r1(&root, "a");
+    VE_ASSERT(static_cast<bool>(r1));
+    VE_ASSERT_EQ(r1.node("b")->getInt(), 42);
+    VE_ASSERT_EQ(r1->child("b", 1)->getInt(), 99);
+
+    const DataRef cr1(&root);
+    VE_ASSERT(cr1.at("a/missing") == nullptr);
+    VE_ASSERT_EQ(cr1.find("a/b")->getInt(), 42);
+
+    DataRef r2(&root, "a/created");
+    r2->set(77);
+    VE_ASSERT_EQ(croot->find("a/created")->getInt(), 77);
+
+    // Global path ctor via Data::globalAt
+    DataRef global_r("node_ref_test/val");
+    global_r->set(123);
+    VE_ASSERT_EQ(ve::d("node_ref_test/val", false)->getInt(), 123);
+    ve::d("node_ref_test")->parent()->remove("node_ref_test");
 }
