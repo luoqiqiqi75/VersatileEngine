@@ -1,0 +1,101 @@
+/**
+ * Pure TypeScript VersatileEngine — Data / Asset / Command layering & cross-process sync.
+ */
+
+export {
+  COPY_DEFAULT,
+  COPY_INSERT,
+  COPY_REMOVE,
+  COPY_REPLACE,
+  COPY_STRICT,
+  COPY_UPDATE,
+  DATA_ACTIVATED,
+  DATA_ADDED,
+  DATA_CHANGED,
+  DATA_REMOVED,
+  Data,
+  KEY_SEP,
+  PATH_SEP,
+  addBatchFlushHook,
+  batch,
+  d,
+  data,
+  parseKey,
+  splitPath,
+  toKey,
+  type DataEvent,
+  type Listener,
+  type Unsub,
+  type WireNode,
+} from "./data.js";
+
+export { Asset, AssetMountTable, a, asset } from "./asset.js";
+export { DEFAULT_CODEC, VeabCodec, type AssetCodec, type AssetRecord } from "./asset-codec.js";
+
+export {
+  CMD_SEP,
+  CommandRegistry,
+  Result,
+  cmd,
+  command,
+  type CommandHandler,
+  type CommandMeta,
+  type CommandRegOptions,
+  type RawCommandHandler,
+  type RemoteRunner,
+} from "./command.js";
+
+export {
+  BinFormat,
+  JsonFormat,
+  SchemaRegistry,
+  schema,
+  type BinSchemaOptions,
+  type JsonSchemaOptions,
+  type SchemaFormat,
+} from "./schema.js";
+
+export {
+  VeLink,
+  applyDelta,
+  connect,
+  createWebSocketAdapter,
+  mount,
+  unmount,
+  type ConnectOptions,
+  type DeltaOp,
+  type LinkStats,
+  type SocketAdapter,
+} from "./sync.js";
+
+import { a, asset } from "./asset.js";
+import { cmd, command, Result } from "./command.js";
+import { batch, d, data } from "./data.js";
+import { schema } from "./schema.js";
+import { connect, mount, unmount } from "./sync.js";
+
+const ve = {
+  d,
+  a,
+  data,
+  asset,
+  cmd,
+  command,
+  schema,
+  Result,
+  batch,
+  connect,
+  mount,
+  unmount,
+  // REPL-style top-level shortcuts
+  get: <T = unknown>(path: string = "") => data.root().get<T>(path),
+  set: (path: string, value: unknown) => data.root().set(path, value),
+  mk: (path: string) => data.root().at(path),
+  mkPath: (path: string) => data.root().at(path),
+  rm: (path: string) => data.root().erase(path),
+  ls: (path: string = "") => d(path, false)?.ls() ?? [],
+  tree: (path: string = "", depth: number = -1) => d(path, false)?.dump(depth) ?? "",
+  run: <T = unknown>(key: string, params?: Record<string, unknown>) => cmd.run<T>(key, params),
+};
+
+export default ve;

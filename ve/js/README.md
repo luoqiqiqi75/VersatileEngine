@@ -10,10 +10,10 @@ This directory contains JavaScript / TypeScript clients and tools for the VE run
 
 | Path           | Description                                                    |
 | -------------- | -------------------------------------------------------------- |
+| `ve/`          | Pure TypeScript VE runtime (`Data` / `Asset` / `Command` / `ve/react`) |
 | `ve-sdk/`      | TypeScript SDK: `VeHttpClient`, `VeWsClient`, `VeBinTcpClient` |
 | `veservice.js` | Standalone WebSocket client for browsers                       |
 | `ve-mcp/`      | Cursor MCP adapter that calls VE through `POST /ve`            |
-| `ve-app/`      | React administration interface                                 |
 
 ---
 

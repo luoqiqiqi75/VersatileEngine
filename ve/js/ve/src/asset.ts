@@ -1,0 +1,359 @@
+/**
+ * Pure TypeScript VE Asset layer — immutable read-only tree shards & mount table.
+ * Aligned 1:1 with C++ ve::Asset / ve::asset / ve::a(path).
+ */
+
+import { type AssetCodec, type AssetRecord, DEFAULT_CODEC } from "./asset-codec.js";
+import { Data, KEY_SEP, PATH_SEP, parseKey, splitPath, toKey, type Unsub } from "./data.js";
+
+export class Asset {
+  private readonly _name: string;
+  private readonly _value: unknown;
+  private _parent: Asset | null = null;
+  private readonly _children: readonly Asset[];
+  private readonly _nameIndex: ReadonlyMap<string, readonly number[]>;
+
+  constructor(name: string, value: unknown, children: Asset[]) {
+    this._name = name;
+    this._value = value === undefined ? null : value;
+    this._children = Object.freeze([...children]);
+    const map = new Map<string, number[]>();
+    for (let i = 0; i < this._children.length; i++) {
+      const ch = this._children[i];
+      ch._parent = this;
+      if (ch._name) {
+        let arr = map.get(ch._name);
+        if (!arr) {
+          arr = [];
+          map.set(ch._name, arr);
+        }
+        arr.push(i);
+      }
+    }
+    this._nameIndex = map;
+  }
+
+  // --- factories ---
+
+  static fromData(root: Data): Asset {
+    const build = (node: Data): Asset => {
+      const ch = node.children().map(build);
+      return new Asset(node.name(), node.get(), ch);
+    };
+    return build(root);
+  }
+
+  static fromNative(obj: unknown, name: string = ""): Asset {
+    const tmp = new Data(name);
+    tmp.fromNative(obj);
+    return Asset.fromData(tmp);
+  }
+
+  static fromBytes(raw: Uint8Array, codec: AssetCodec = DEFAULT_CODEC): Asset {
+    const records = codec.decode(raw);
+    if (records.length === 0) return new Asset("", null, []);
+    const childrenByParent: number[][] = Array.from({ length: records.length }, () => []);
+    for (let i = 0; i < records.length; i++) {
+      const [parentId] = records[i];
+      if (parentId >= 0) childrenByParent[parentId].push(i);
+    }
+    const build = (idx: number): Asset => {
+      const [, name, val] = records[idx];
+      return new Asset(name, val, childrenByParent[idx].map(build));
+    };
+    return build(0);
+  }
+
+  static async fetch(url: string, codec: AssetCodec = DEFAULT_CODEC): Promise<Asset> {
+    const resp = await globalThis.fetch(url);
+    if (!resp.ok) throw new Error(`Failed to fetch asset (${resp.status}): ${url}`);
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    return Asset.fromBytes(buf, codec);
+  }
+
+  toBytes(codec: AssetCodec = DEFAULT_CODEC): Uint8Array {
+    const records: AssetRecord[] = [];
+    const walk = (node: Asset, parentId: number): void => {
+      const myId = records.length;
+      records.push([parentId, node._name, node._value]);
+      for (const ch of node._children) walk(ch, myId);
+    };
+    walk(this, -1);
+    return codec.encode(records);
+  }
+
+  toData(depth: number = -1): Data {
+    const build = (node: Asset, curDepth: number): Data => {
+      const d = new Data(node._name, node._value);
+      if (curDepth !== 0) {
+        const next = curDepth < 0 ? -1 : curDepth - 1;
+        for (const ch of node._children) d.insert(build(ch, next));
+      }
+      return d;
+    };
+    return build(this, depth);
+  }
+
+  // --- read-only navigation & value access (mirrors Data read API) ---
+
+  name(): string {
+    return this._name;
+  }
+
+  parent(level: number = 1): Asset | null {
+    let cur: Asset | null = this;
+    for (let i = 0; i < level; i++) {
+      if (!cur) return null;
+      cur = cur._parent;
+    }
+    return cur;
+  }
+
+  path(ancestor: Asset | null = null, pathSep: string = PATH_SEP): string {
+    const parts: string[] = [];
+    let cur: Asset | null = this;
+    while (cur && cur !== ancestor && cur._parent) {
+      parts.push(cur._parent.keyOf(cur));
+      cur = cur._parent;
+    }
+    parts.reverse();
+    return parts.join(pathSep);
+  }
+
+  indexOf(child: Asset): number {
+    return this._children.indexOf(child);
+  }
+
+  keyOf(child: Asset, keySep: string = KEY_SEP): string {
+    const pos = this._children.indexOf(child);
+    if (pos < 0) return "";
+    if (!child._name) return toKey("", pos, keySep);
+    const positions = this._nameIndex.get(child._name);
+    const ov = positions ? positions.indexOf(pos) : 0;
+    return toKey(child._name, ov < 0 ? 0 : ov, keySep);
+  }
+
+  count(name?: string): number {
+    if (name === undefined) return this._children.length;
+    if (name === "") {
+      let c = 0;
+      for (const ch of this._children) if (ch._name === "") c++;
+      return c;
+    }
+    return this._nameIndex.get(name)?.length ?? 0;
+  }
+
+  size(): number {
+    return this._children.length;
+  }
+
+  empty(): boolean {
+    return this._children.length === 0;
+  }
+
+  child(keyOrIndex: number | string, overlap: number = 0): Asset | null {
+    if (typeof keyOrIndex === "number") {
+      let idx = keyOrIndex < 0 ? keyOrIndex + this._children.length : keyOrIndex;
+      return idx >= 0 && idx < this._children.length ? this._children[idx] : null;
+    }
+    if (keyOrIndex === "") return this.child(overlap);
+    const positions = this._nameIndex.get(keyOrIndex);
+    if (!positions || positions.length === 0) return null;
+    let ov = overlap < 0 ? overlap + positions.length : overlap;
+    return ov >= 0 && ov < positions.length ? this._children[positions[ov]] : null;
+  }
+
+  children(nameOrOffset: string | number = 0, limit: number = -1): Asset[] {
+    if (typeof nameOrOffset === "string") {
+      if (nameOrOffset === "") return this._children.filter((c) => c._name === "");
+      return (this._nameIndex.get(nameOrOffset) ?? []).map((i) => this._children[i]);
+    }
+    const n = this._children.length;
+    let offset = nameOrOffset < 0 ? Math.max(0, n + nameOrOffset) : nameOrOffset;
+    if (offset >= n) return [];
+    if (limit < 0) return this._children.slice(offset);
+    return this._children.slice(offset, offset + limit);
+  }
+
+  childEntries(offset: number = 0, limit: number = -1): Array<{ key: string; asset: Asset }> {
+    const n = this._children.length;
+    const start = offset < 0 ? Math.max(0, n + offset) : offset;
+    if (start >= n) return [];
+    const end = limit < 0 ? n : Math.min(n, start + limit);
+    const seen = new Map<string, number>();
+    const out: Array<{ key: string; asset: Asset }> = [];
+    for (let i = 0; i < n; i++) {
+      const ch = this._children[i];
+      let key: string;
+      if (ch._name) {
+        const ov = seen.get(ch._name) ?? 0;
+        seen.set(ch._name, ov + 1);
+        key = toKey(ch._name, ov);
+      } else {
+        key = toKey("", i);
+      }
+      if (i >= start && i < end) out.push({ key, asset: ch });
+    }
+    return out;
+  }
+
+  childNames(): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const ch of this._children) {
+      if (ch._name && !seen.has(ch._name)) {
+        seen.add(ch._name);
+        out.push(ch._name);
+      }
+    }
+    return out;
+  }
+
+  childrenNames(): string[] {
+    return this.childNames();
+  }
+
+  ls(offset: number = 0, limit: number = -1): string[] {
+    return this.childEntries(offset, limit).map((e) => e.key);
+  }
+
+  keys(offset: number = 0, limit: number = -1): string[] {
+    return this.ls(offset, limit);
+  }
+
+  findKey(key: string, keySep: string = KEY_SEP): Asset | null {
+    const [name, idx] = parseKey(key, keySep);
+    return !name ? this.child(idx) : this.child(name, idx);
+  }
+
+  find(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
+    let cur: Asset | null = this;
+    for (const seg of splitPath(path, pathSep)) {
+      if (!cur) return null;
+      cur = cur.findKey(seg, keySep);
+    }
+    return cur;
+  }
+
+  at = this.find.bind(this); // Read-only: matches C++ Node<Asset>::at
+
+  has(key: string): boolean {
+    return this.findKey(key) !== null;
+  }
+
+  get<T = unknown>(pathOrIndex?: string | number, overlap: number = 0): T {
+    if (pathOrIndex === undefined) return this._value as T;
+    let ch: Asset | null;
+    if (typeof pathOrIndex === "number") ch = this.child(pathOrIndex);
+    else if (overlap !== 0) ch = this.child(pathOrIndex, overlap);
+    else ch = this.find(pathOrIndex);
+    return (ch ? ch._value : null) as T;
+  }
+
+  toNative(depth: number = -1, autoIgnore: boolean = true): unknown {
+    return this.toData(depth).toNative(depth, autoIgnore);
+  }
+
+  dump(depth: number = -1, indent: number = 2): string {
+    return this.toData(depth).dump(depth, indent);
+  }
+
+  tree(depth: number = -1, indent: number = 2): string {
+    return this.dump(depth, indent);
+  }
+
+  pwd(): string {
+    return this.path();
+  }
+
+  cd(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
+    return this.find(path, pathSep, keySep);
+  }
+
+  up(levels: number = 1): Asset | null {
+    return levels <= 0 ? this : this.parent(levels);
+  }
+
+  [Symbol.iterator](): Iterator<Asset> {
+    return this._children[Symbol.iterator]();
+  }
+}
+
+export class AssetMountTable {
+  private _mounts = new Map<string, Asset>();
+  private _listeners: Array<(op: "mount" | "unmount", mountPath: string) => void> = [];
+
+  private static _norm(path: string): string {
+    return splitPath(path).join("/");
+  }
+
+  mount(mountPath: string, shard: Asset): boolean {
+    const norm = AssetMountTable._norm(mountPath);
+    this._mounts.set(norm, shard);
+    for (const fn of [...this._listeners]) fn("mount", norm);
+    return true;
+  }
+
+  unmount(mountPath: string): boolean {
+    const norm = AssetMountTable._norm(mountPath);
+    if (!this._mounts.delete(norm)) return false;
+    for (const fn of [...this._listeners]) fn("unmount", norm);
+    return true;
+  }
+
+  unmountAll(): void {
+    const keys = [...this._mounts.keys()];
+    this._mounts.clear();
+    for (const k of keys) {
+      for (const fn of [...this._listeners]) fn("unmount", k);
+    }
+  }
+
+  mounted(mountPath: string): boolean {
+    return this._mounts.has(AssetMountTable._norm(mountPath));
+  }
+
+  mounts(): string[] {
+    return [...this._mounts.keys()];
+  }
+
+  find(path: string): Asset | null {
+    const norm = AssetMountTable._norm(path);
+    let bestPrefix: string | null = null;
+    let bestRel = "";
+    for (const prefix of this._mounts.keys()) {
+      if (prefix === "") {
+        if (bestPrefix === null) {
+          bestPrefix = "";
+          bestRel = norm;
+        }
+      } else if (norm === prefix) {
+        bestPrefix = prefix;
+        bestRel = "";
+        break;
+      } else if (norm.startsWith(prefix + "/")) {
+        if (bestPrefix === null || prefix.length > bestPrefix.length) {
+          bestPrefix = prefix;
+          bestRel = norm.slice(prefix.length + 1);
+        }
+      }
+    }
+    if (bestPrefix === null) return null;
+    const shard = this._mounts.get(bestPrefix)!;
+    return bestRel ? shard.find(bestRel) : shard;
+  }
+
+  onChange(fn: (op: "mount" | "unmount", mountPath: string) => void): Unsub {
+    this._listeners.push(fn);
+    return () => {
+      const idx = this._listeners.indexOf(fn);
+      if (idx >= 0) this._listeners.splice(idx, 1);
+    };
+  }
+}
+
+export const asset = new AssetMountTable();
+
+export function a(path: string = ""): Asset | null {
+  return asset.find(path);
+}
