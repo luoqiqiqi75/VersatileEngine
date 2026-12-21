@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "description": "Shared cross-language conformance spec for VE Data, Asset, and Command semantics.",
+  "cases": [
+    {
+      "id": "read_vs_write_2x2",
+      "description": "find/get are observational (never auto-create); at/set are creative (auto-create path).",
+      "steps": [
+        { "op": "expect_find_null", "path": "robot/state/power" },
+        { "op": "expect_get", "path": "robot/state/power", "expected": null },
+        { "op": "expect_count", "path": "", "expected": 0 },
+        { "op": "set", "path": "robot/state/power", "value": 42 },
+        { "op": "expect_get", "path": "robot/state/power", "expected": 42 },
+        { "op": "expect_find_exists", "path": "robot/state" },
+        { "op": "expect_count", "path": "", "expected": 1 }
+      ]
+    },
+    {
+      "id": "value_and_children_coexist",
+      "description": "A single Data node can hold both its own typed value and child nodes.",
+      "steps": [
+        { "op": "set", "path": "sensor", "value": "online" },
+        { "op": "set", "path": "sensor/temp", "value": 23.5 },
+        { "op": "set", "path": "sensor/ok", "value": true },
+        { "op": "expect_get", "path": "sensor", "expected": "online" },
+        { "op": "expect_get", "path": "sensor/temp", "expected": 23.5 },
+        { "op": "expect_get", "path": "sensor/ok", "expected": true },
+        { "op": "expect_count", "path": "sensor", "expected": 2 }
+      ]
+    },
+    {
+      "id": "ordered_same_name_and_anonymous",
+      "description": "Insertion order is preserved; same-name siblings (name#N) and anonymous children (#N) are first-class.",
+      "steps": [
+        { "op": "append", "path": "list", "name": "item", "value": "a" },
+        { "op": "append", "path": "list", "name": "", "value": "anon1" },
+        { "op": "append", "path": "list", "name": "item", "value": "b" },
+        { "op": "append", "path": "list", "name": "", "value": "anon2" },
+        { "op": "expect_count", "path": "list", "expected": 4 },
+        { "op": "expect_get", "path": "list/item", "expected": "a" },
+        { "op": "expect_get", "path": "list/item#0", "expected": "a" },
+        { "op": "expect_get", "path": "list/item#1", "expected": "b" },
+        { "op": "expect_get", "path": "list/#0", "expected": "a" },
+        { "op": "expect_get", "path": "list/#1", "expected": "anon1" },
+        { "op": "expect_get", "path": "list/#2", "expected": "b" },
+        { "op": "expect_get", "path": "list/#3", "expected": "anon2" },
+        { "op": "expect_keys", "path": "list", "expected": ["item", "#1", "item#1", "#3"] },
+        { "op": "expect_child_names", "path": "list", "expected": ["item"] }
+      ]
+    },
+    {
+      "id": "set_vs_update_signals",
+      "description": "set always emits DATA_CHANGED; update suppresses signal when value is unchanged.",
+      "steps": [
+        { "op": "set", "path": "cfg/gain", "value": 1.0 },
+        { "op": "listen_changed", "path": "cfg/gain", "tag": "gain" },
+        { "op": "update", "path": "cfg/gain", "value": 1.0, "expect_changed": false },
+        { "op": "expect_event_count", "tag": "gain", "expected": 0 },
+        { "op": "set", "path": "cfg/gain", "value": 1.0 },
+        { "op": "expect_event_count", "tag": "gain", "expected": 1 },
+        { "op": "update", "path": "cfg/gain", "value": 2.5, "expect_changed": true },
+        { "op": "expect_event_count", "tag": "gain", "expected": 2 },
+        { "op": "expect_get", "path": "cfg/gain", "expected": 2.5 }
+      ]
+    },
+    {
+      "id": "bubbling_and_silent",
+      "description": "Ancestor watch receives DATA_ACTIVATED bubbling from descendants; silent stops emission and bubbling.",
+      "steps": [
+        { "op": "at", "path": "sys" },
+        { "op": "watch", "path": "sys", "on": true },
+        { "op": "listen_activated", "path": "sys", "tag": "sys_bubble" },
+        { "op": "set", "path": "sys/tasks/t1/progress", "value": 0.5 },
+        { "op": "expect_event_count_gte", "tag": "sys_bubble", "expected": 1 },
+        { "op": "clear_events", "tag": "sys_bubble" },
+        { "op": "silent", "path": "sys/tasks", "on": true },
+        { "op": "set", "path": "sys/tasks/t1/progress", "value": 0.9 },
+        { "op": "expect_event_count", "tag": "sys_bubble", "expected": 0 },
+        { "op": "silent", "path": "sys/tasks", "on": false },
+        { "op": "set", "path": "sys/tasks/t1/progress", "value": 1.0 },
+        { "op": "expect_event_count", "tag": "sys_bubble", "expected": 1 }
+      ]
+    },
+    {
+      "id": "copy_preserves_identity_and_flags",
+      "description": "copy() updates nodes in-place keeping object identity and honoring COPY_STRICT / COPY_UPDATE.",
+      "steps": [
+        { "op": "set", "path": "dst/a", "value": 1 },
+        { "op": "set", "path": "dst/b", "value": 2 },
+        { "op": "set", "path": "dst/extra", "value": 99 },
+        { "op": "mark_ref", "path": "dst/a", "ref": "ref_a" },
+        { "op": "listen_changed", "path": "dst/a", "tag": "a_chg" },
+        { "op": "listen_changed", "path": "dst/b", "tag": "b_chg" },
+        { "op": "set", "path": "src/a", "value": 1 },
+        { "op": "set", "path": "src/b", "value": 20 },
+        { "op": "set", "path": "src/c", "value": 30 },
+        { "op": "copy", "from": "src", "to": "dst", "flags": "COPY_STRICT_UPDATE" },
+        { "op": "expect_same_ref", "path": "dst/a", "ref": "ref_a" },
+        { "op": "expect_event_count", "tag": "a_chg", "expected": 0 },
+        { "op": "expect_event_count", "tag": "b_chg", "expected": 1 },
+        { "op": "expect_get", "path": "dst/b", "expected": 20 },
+        { "op": "expect_get", "path": "dst/c", "expected": 30 },
+        { "op": "expect_find_null", "path": "dst/extra" }
+      ]
+    },
+    {
+      "id": "asset_readonly_binary_and_mount",
+      "description": "Asset freezes a Data tree, roundtrips bytes, mounts with longest-prefix lookup, and converts back via fromAsset.",
+      "steps": [
+        { "op": "set", "path": "tpl", "value": "v1" },
+        { "op": "set", "path": "tpl/motors/m0/max_rpm", "value": 3000 },
+        { "op": "set", "path": "tpl/motors/m1/max_rpm", "value": 4500 },
+        { "op": "asset_from_data_roundtrip_mount", "source": "tpl", "mount": "catalog/robot" },
+        { "op": "expect_asset_get", "path": "catalog/robot", "expected": "v1" },
+        { "op": "expect_asset_get", "path": "catalog/robot/motors/m0/max_rpm", "expected": 3000 },
+        { "op": "expect_asset_get", "path": "catalog/robot/motors/m1/max_rpm", "expected": 4500 },
+        { "op": "expect_asset_null", "path": "catalog/robot/missing" },
+        { "op": "data_from_asset", "asset_path": "catalog/robot/motors", "data_path": "live/motors" },
+        { "op": "expect_get", "path": "live/motors/m1/max_rpm", "expected": 4500 },
+        { "op": "asset_unmount", "mount": "catalog/robot" },
+        { "op": "expect_asset_null", "path": "catalog/robot/motors/m0/max_rpm" }
+      ]
+    },
+    {
+      "id": "command_crud_and_run",
+      "description": "Command supports reg, has, keys, describe, run, update, and unreg.",
+      "steps": [
+        { "op": "cmd_reg_echo", "name": "test.echo", "desc": "echo value", "multiplier": 1 },
+        { "op": "cmd_expect_has", "name": "test.echo", "expected": true },
+        { "op": "cmd_run", "name": "test.echo", "params": { "x": 5 }, "expect_ok": true, "expect_value": 5 },
+        { "op": "cmd_update_echo", "name": "test.echo", "desc": "double value", "multiplier": 2 },
+        { "op": "cmd_run", "name": "test.echo", "params": { "x": 5 }, "expect_ok": true, "expect_value": 10 },
+        { "op": "cmd_unreg", "name": "test.echo" },
+        { "op": "cmd_expect_has", "name": "test.echo", "expected": false },
+        { "op": "cmd_run", "name": "test.echo", "params": { "x": 5 }, "expect_ok": false }
+      ]
+    },
+    {
+      "id": "native_from_to_and_schema_bin_lossless",
+      "description": "fromNative/toNative unifies scalar, list, and dict; dump() matches C++ debug text; schema bin preserves value+children losslessly.",
+      "steps": [
+        { "op": "from_native", "path": "cfg", "value": { "host": "localhost", "port": 12100 } },
+        { "op": "expect_to_native", "path": "cfg", "expected": { "host": "localhost", "port": 12100 } },
+        { "op": "from_native", "path": "arr", "value": [10, 20, 30] },
+        { "op": "expect_to_native", "path": "arr", "expected": [10, 20, 30] },
+        { "op": "from_native", "path": "scalar", "value": 42 },
+        { "op": "expect_to_native", "path": "scalar", "expected": 42 },
+        { "op": "set", "path": "hybrid", "value": "online" },
+        { "op": "set", "path": "hybrid/temp", "value": 36.5 },
+        { "op": "expect_dump_contains", "path": "hybrid", "substrings": ["hybrid", "online", "temp", "36.5"] },
+        { "op": "schema_bin_roundtrip", "from": "hybrid", "to": "hybrid_copy" },
+        { "op": "expect_get", "path": "hybrid_copy", "expected": "online" },
+        { "op": "expect_get", "path": "hybrid_copy/temp", "expected": 36.5 },
+        { "op": "schema_json_roundtrip", "from": "cfg", "to": "cfg_copy" },
+        { "op": "expect_to_native", "path": "cfg_copy", "expected": { "host": "localhost", "port": 12100 } }
+      ]
+    }
+  ]
+}
