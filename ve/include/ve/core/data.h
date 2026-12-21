@@ -325,6 +325,46 @@ public:
 
     template<typename... Args> void then(Args&&... args) { once<DATA_CHANGED>(std::forward<Args>(args)...); }
 
+    // repl & convenience aliases
+    Strings ls(int offset = 0, int limit = -1) const
+    {
+        Strings out;
+        auto entries = childEntries(offset, limit);
+        out.reserve(entries.size());
+        for (const auto& e : entries) out.push_back(e.key);
+        return out;
+    }
+    Strings keys(int offset = 0, int limit = -1) const { return ls(offset, limit); }
+    Strings childrenNames() const { return childNames(); }
+
+    std::string pwd() const { return path(); }
+    std::string tree(int depth = -1, int indent = 2, int tr = 2, bool color = false) const
+    {
+        return dump(depth, indent, tr, color);
+    }
+
+    Data* cd(std::string_view p,
+             char path_sep = VE_NODE_PATH_SEP,
+             char key_sep  = VE_NODE_KEY_SEP) const { return find(p, path_sep, key_sep); }
+    Data* up(int levels = 1) const { return levels <= 0 ? const_cast<Data*>(this) : parent(levels - 1); }
+
+    Data* mk(std::string_view p,
+             char path_sep = VE_NODE_PATH_SEP,
+             char key_sep  = VE_NODE_KEY_SEP) { return at(p, path_sep, key_sep); }
+    Data* mkPath(std::string_view p,
+                 char path_sep = VE_NODE_PATH_SEP,
+                 char key_sep  = VE_NODE_KEY_SEP) { return at(p, path_sep, key_sep); }
+
+    bool  rm(const std::string& p) { return erase(p); }
+    bool  rm(int index) { return remove(index); }
+    bool  rm(Data* child) { return remove(child); }
+
+    Data* cp(const Data* other, int copy_flags = COPY_DEFAULT, int depth = -1)
+    {
+        copy(other, copy_flags, depth);
+        return this;
+    }
+
 protected:
     [[nodiscard]] Var value() const;
 

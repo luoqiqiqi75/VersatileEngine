@@ -205,6 +205,30 @@ public:
     // --- debug ---
     std::string dump(int depth = -1, int indent = 2, int tree = 2, bool color = false) const;
 
+public:
+    // repl & convenience aliases (read-only)
+    Strings ls(int offset = 0, int limit = -1) const
+    {
+        Strings out;
+        auto entries = childEntries(offset, limit);
+        out.reserve(entries.size());
+        for (const auto& e : entries) out.push_back(e.key);
+        return out;
+    }
+    Strings keys(int offset = 0, int limit = -1) const { return ls(offset, limit); }
+    Strings childrenNames() const { return childNames(); }
+
+    std::string pwd() const { return path(); }
+    std::string tree(int depth = -1, int indent = 2, int tr = 2, bool color = false) const
+    {
+        return dump(depth, indent, tr, color);
+    }
+
+    Asset* cd(std::string_view p,
+              char path_sep = VE_NODE_PATH_SEP,
+              char key_sep  = VE_NODE_KEY_SEP) const { return find(p, path_sep, key_sep); }
+    Asset* up(int levels = 1) const { return levels <= 0 ? const_cast<Asset*>(this) : parent(levels - 1); }
+
     // Global mount-table lookup hook for Node<Asset>::RefT(path, path_sep, key_sep)
     static Asset* globalAt(std::string_view path,
                            char path_sep = VE_NODE_PATH_SEP,
