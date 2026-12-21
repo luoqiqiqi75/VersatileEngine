@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neural Playground — VE vs Plain</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: rgba(15, 23, 42, 0.8);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --rose: #fb7185;
+      --emerald: #34d399;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(56, 189, 248, 0.12), transparent 36%),
+        radial-gradient(circle at 80% 90%, rgba(167, 139, 250, 0.10), transparent 38%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 11, 20, 0.85);
+      backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; margin-right: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 10px var(--emerald); }
+    .dot.off { background: var(--rose); box-shadow: 0 0 8px var(--rose); }
+    .brand h1 { font-size: 15px; font-weight: 600; }
+    .badge {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px;
+      background: rgba(56, 189, 248, 0.18); color: var(--cyan);
+      font-family: ui-monospace, monospace; letter-spacing: 0.6px;
+    }
+    .group { display: flex; align-items: center; gap: 6px; }
+    .group label { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+    button {
+      background: rgba(30, 41, 59, 0.85); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 11px; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    button:hover { border-color: var(--cyan); background: rgba(56, 189, 248, 0.14); }
+    button.primary { background: linear-gradient(135deg, #0284c7, #6366f1); border-color: transparent; color: #fff; }
+    button.primary.running { background: linear-gradient(135deg, #e11d48, #f97316); }
+    button.active { border-color: var(--cyan); background: rgba(56, 189, 248, 0.22); color: #fff; }
+    input[type="range"] { width: 96px; accent-color: var(--cyan); cursor: pointer; }
+    .kpis { margin-left: auto; display: flex; gap: 16px; font-family: ui-monospace, monospace; font-size: 12px; }
+    .kpis span { color: var(--muted); }
+    .kpis strong { color: var(--cyan); margin-left: 4px; }
+    .kpis strong.acc { color: var(--emerald); }
+    .kpis strong.loss { color: var(--rose); }
+
+    main {
+      display: grid;
+      grid-template-columns: 1fr 330px;
+      gap: 16px;
+      padding: 16px 20px;
+      max-width: 1480px;
+      margin: 0 auto;
+    }
+    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .card-head {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace;
+      margin-bottom: 10px;
+    }
+    #netCanvas {
+      width: 100%; height: 520px; display: block; border-radius: 8px;
+      background: radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.9), rgba(4, 7, 16, 0.98));
+    }
+    .side { display: flex; flex-direction: column; gap: 16px; }
+    #boundaryCanvas { width: 100%; aspect-ratio: 1 / 1; display: block; border-radius: 8px; background: #020617; }
+    #lossCanvas { width: 100%; height: 160px; display: block; border-radius: 8px; background: rgba(2, 6, 23, 0.85); }
+    #toast {
+      position: fixed; bottom: 20px; right: 20px; padding: 10px 16px; border-radius: 10px;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.95), rgba(14, 165, 233, 0.95));
+      color: #020617; font-weight: 700; font-size: 13px;
+      transform: translateY(100px); opacity: 0; transition: all 0.3s ease;
+    }
+    #toast.show { transform: translateY(0); opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="brand">
+      <div id="connDot" class="dot off"></div>
+      <h1>Neural Playground</h1>
+      <span id="modeBadge" class="badge">...</span>
+    </div>
+
+    <div class="group">
+      <button id="btnToggle" class="primary">▶ Start</button>
+      <button id="btnStep">⏭ Step</button>
+      <button id="btnReset">↺ Reset</button>
+    </div>
+
+    <div class="group">
+      <label>LR <strong id="lrVal">0.040</strong></label>
+      <input id="lrSlider" type="range" min="0.005" max="0.15" step="0.005" value="0.04" />
+    </div>
+
+    <div id="datasetChips" class="group">
+      <label>Data</label>
+      <button class="active" data-ds="spiral">spiral</button>
+      <button data-ds="circle">circle</button>
+      <button data-ds="xor">xor</button>
+    </div>
+
+    <div id="archChips" class="group">
+      <label>Arch</label>
+      <button data-arch="2,4,1">2-4-1</button>
+      <button class="active" data-arch="2,6,6,1">2-6-6-1</button>
+      <button data-arch="2,8,6,4,1">2-8-6-4-1</button>
+      <button data-arch="2,10,8,1">2-10-8-1</button>
+    </div>
+
+    <div class="kpis">
+      <div><span>Epoch</span><strong id="kpiEpoch">0</strong></div>
+      <div><span>Loss</span><strong id="kpiLoss" class="loss">0.6930</strong></div>
+      <div><span>Acc</span><strong id="kpiAcc" class="acc">50.0%</strong></div>
+      <div><span>Traffic</span><strong id="kpiTraffic">0 KB</strong></div>
+    </div>
+  </div>
+
+  <main>
+    <div class="card">
+      <div class="card-head">
+        <span>NEURAL NETWORK GRAPH</span>
+        <span id="hoverInfo">Hover neuron to inspect</span>
+      </div>
+      <canvas id="netCanvas"></canvas>
+    </div>
+
+    <div class="side">
+      <div class="card">
+        <div class="card-head"><span>DECISION BOUNDARY</span><span id="dsLabel">spiral</span></div>
+        <canvas id="boundaryCanvas" width="300" height="300"></canvas>
+      </div>
+      <div class="card">
+        <div class="card-head"><span>LOSS (ROSE) / ACC (GREEN)</span></div>
+        <canvas id="lossCanvas" width="300" height="160"></canvas>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

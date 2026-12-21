@@ -1,0 +1,21 @@
+{
+  "name": "ve-compare-benchmark",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "bench": "npm run build && node --preserve-symlinks run_benchmark.mjs"
+  },
+  "dependencies": {
+    "happy-dom": "^17.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "ve": "file:../../js/ve",
+    "zustand": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}
