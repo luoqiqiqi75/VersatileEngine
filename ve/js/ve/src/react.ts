@@ -1,41 +1,64 @@
 /**
  * Fine-grained React 18/19 hooks for VE Data, Asset, and Command.
  *
- * Uses useSyncExternalStore + microtask coalescing so updating a single leaf
- * node re-renders ONLY components reading that leaf — never the whole tree.
+ * Uses useSyncExternalStore + synchronous batch-flush coalescing:
+ *  - Single mutations notify synchronously (zero microtask lag, zero tearing).
+ *  - Mutations inside `batch(() => ...)` coalesce to a single notification when
+ *    the outer batch exits.
+ *  - Updating a single leaf node re-renders ONLY components reading that leaf.
  */
 
 import { useCallback, useRef, useSyncExternalStore } from "react";
-import { a, asset } from "./asset.js";
+import { Asset, a, asset } from "./asset.js";
 import { type CommandMeta, cmd } from "./command.js";
-import { DATA_ADDED, DATA_CHANGED, DATA_REMOVED, Data, d } from "./data.js";
+import {
+  DATA_ADDED,
+  DATA_CHANGED,
+  DATA_REMOVED,
+  Data,
+  addBatchFlushHook,
+  currentBatchDepth,
+  d,
+} from "./data.js";
 
 function createCoalescedNotify(onStoreChange: () => void): () => void {
-  let scheduled = false;
+  let pendingInBatch = false;
   return () => {
-    if (scheduled) return;
-    scheduled = true;
-    queueMicrotask(() => {
-      scheduled = false;
-      onStoreChange();
-    });
+    if (currentBatchDepth() > 0) {
+      if (pendingInBatch) return;
+      pendingInBatch = true;
+      const unsub = addBatchFlushHook(() => {
+        unsub();
+        pendingInBatch = false;
+        onStoreChange();
+      });
+      return;
+    }
+    onStoreChange();
   };
+}
+
+function resolveDataTarget(target: string | Data | null): Data | null {
+  if (target === null) return null;
+  return typeof target === "string" ? d(target, true) : target;
 }
 
 /**
  * Subscribe ONLY to a single Data node's value (DATA_CHANGED).
  * Sibling or child mutations do NOT re-render this component.
  */
-export function useData<T = unknown>(path: string, defaultValue?: T): T {
-  const node = d(path, true);
+export function useData<T = unknown>(target: string | Data | null, defaultValue?: T): T {
+  const node = resolveDataTarget(target);
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
+      if (!node) return () => {};
       const notify = createCoalescedNotify(onStoreChange);
       return node.on(DATA_CHANGED, notify);
     },
     [node]
   );
   const getSnapshot = useCallback(() => {
+    if (!node) return defaultValue as T;
     const v = node.get<T>();
     return (v === null || v === undefined ? defaultValue : v) as T;
   }, [node, defaultValue]);
@@ -47,9 +70,16 @@ export function useData<T = unknown>(path: string, defaultValue?: T): T {
  * Subscribe ONLY to direct child additions/removals (DATA_ADDED / DATA_REMOVED).
  * Leaf value updates inside children do NOT re-render this list component.
  */
-export function useChildren(path: string): Array<{ key: string; data: Data }> {
-  const node = d(path, true);
-  const cacheRef = useRef<{ version: number; list: Array<{ key: string; data: Data }> }>({
+export function useChildren(
+  target: string | Data | null
+): Array<{ key: string; data: Data }> {
+  const node = resolveDataTarget(target);
+  const cacheRef = useRef<{
+    node: Data | null;
+    version: number;
+    list: Array<{ key: string; data: Data }>;
+  }>({
+    node: null,
     version: -1,
     list: [],
   });
@@ -57,6 +87,7 @@ export function useChildren(path: string): Array<{ key: string; data: Data }> {
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
+      if (!node) return () => {};
       const notify = createCoalescedNotify(() => {
         versionRef.current += 1;
         onStoreChange();
@@ -72,8 +103,10 @@ export function useChildren(path: string): Array<{ key: string; data: Data }> {
   );
 
   const getSnapshot = useCallback(() => {
-    if (cacheRef.current.version !== versionRef.current) {
+    if (!node) return cacheRef.current.list.length === 0 ? cacheRef.current.list : [];
+    if (cacheRef.current.node !== node || cacheRef.current.version !== versionRef.current) {
       cacheRef.current = {
+        node,
         version: versionRef.current,
         list: node.childEntries(),
       };
@@ -86,13 +119,14 @@ export function useChildren(path: string): Array<{ key: string; data: Data }> {
 
 /**
  * Explicitly subscribe to subtree bubbling (DATA_ACTIVATED) on a node.
- * Returns a monotonically increasing revision counter when anything under path changes.
+ * Returns a monotonically increasing revision counter when anything under target changes.
  */
-export function useWatch(path: string): number {
-  const node = d(path, true);
+export function useWatch(target: string | Data | null): number {
+  const node = resolveDataTarget(target);
   const revRef = useRef(0);
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
+      if (!node) return () => {};
       node.watch(true);
       const notify = createCoalescedNotify(() => {
         revRef.current += 1;
@@ -110,15 +144,16 @@ export function useWatch(path: string): number {
  * Read-only Asset lookup. Zero per-node subscription overhead;
  * updates ONLY if the mount table mounts/unmounts a shard.
  */
-export function useAsset<T = unknown>(path: string, defaultValue?: T): T {
+export function useAsset<T = unknown>(target: string | Asset | null, defaultValue?: T): T {
   const subscribe = useCallback((onStoreChange: () => void) => {
+    if (typeof target !== "string") return () => {};
     return asset.onChange(() => onStoreChange());
-  }, []);
+  }, [target]);
   const getSnapshot = useCallback(() => {
-    const node = a(path);
+    const node = typeof target === "string" ? a(target) : target;
     const v = node ? node.get<T>() : null;
     return (v === null || v === undefined ? defaultValue : v) as T;
-  }, [path, defaultValue]);
+  }, [target, defaultValue]);
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
@@ -127,7 +162,11 @@ export function useAsset<T = unknown>(path: string, defaultValue?: T): T {
  * Subscribe to the live Command registry (local + remote CRUD).
  */
 export function useCommands(prefix: string = ""): CommandMeta[] {
-  const cacheRef = useRef<{ version: number; list: CommandMeta[] }>({ version: -1, list: [] });
+  const cacheRef = useRef<{ prefix: string; version: number; list: CommandMeta[] }>({
+    prefix: "",
+    version: -1,
+    list: [],
+  });
   const versionRef = useRef(0);
 
   const subscribe = useCallback((onStoreChange: () => void) => {
@@ -139,9 +178,10 @@ export function useCommands(prefix: string = ""): CommandMeta[] {
   }, []);
 
   const getSnapshot = useCallback(() => {
-    if (cacheRef.current.version !== versionRef.current) {
+    if (cacheRef.current.prefix !== prefix || cacheRef.current.version !== versionRef.current) {
       const all = cmd.listMeta();
       cacheRef.current = {
+        prefix,
         version: versionRef.current,
         list: prefix ? all.filter((m) => m.name.startsWith(prefix)) : all,
       };
