@@ -68,9 +68,9 @@ export {
   type SocketAdapter,
 } from "./sync.js";
 
-import { a, asset } from "./asset.js";
+import { Asset, a, asset } from "./asset.js";
 import { cmd, command, Result } from "./command.js";
-import { batch, d, data } from "./data.js";
+import { Data, batch, d, data } from "./data.js";
 import { schema } from "./schema.js";
 import { connect, mount, unmount } from "./sync.js";
 
@@ -79,6 +79,8 @@ const ve = {
   a,
   data,
   asset,
+  Data,
+  Asset,
   cmd,
   command,
   schema,
@@ -97,5 +99,9 @@ const ve = {
   tree: (path: string = "", depth: number = -1) => d(path, false)?.dump(depth) ?? "",
   run: <T = unknown>(key: string, params?: Record<string, unknown>) => cmd.run<T>(key, params),
 };
+
+if (typeof window !== "undefined" && !("ve" in window)) {
+  (window as unknown as Record<string, unknown>).ve = ve;
+}
 
 export default ve;
