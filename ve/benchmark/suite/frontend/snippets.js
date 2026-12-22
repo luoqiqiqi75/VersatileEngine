@@ -254,7 +254,7 @@ class StationManager:
         veCode: `from ve import Asset, a, asset, d
 
 # 静态资产（标定表 / 关节限位）：启动加载挂载一次，运行期高频只读、永不修改
-asset.mount("limits", Asset.open("limits.vea"))
+asset.mount("limits", Asset.open("limits.bin"))
 
 # 动态数据（实时温度）：无需单例 Manager / 无需 4 层穿透，路径直达
 d("stations/lineA/arm1/j3/temp").update(74.2)

@@ -1,19 +1,24 @@
 /**
  * Pure TypeScript VE Asset layer — immutable read-only tree shards & mount table.
  *
- * Mirrors C++ ve::Asset VEA_HASH_THRESHOLD = 12:
+ * Mirrors C++ ve::Asset BIN_HASH_THRESHOLD = 12 and unified VEBN v1 binary format:
  *   - Leaves (0 children): zero array, zero Map.
  *   - Small nodes (1..12 children): pure { name, value, children[] } with zero Map (linear scan).
  *   - Large nodes (> 12 children): Map<string, Asset | Asset[]> direct pointer lookup
  *     (avoids V8 string internalization overhead on sliced path segments).
  */
 
-import { type AssetCodec, type AssetRecord, DEFAULT_CODEC } from "./asset-codec.js";
+import { BIN_HASH_THRESHOLD, decodeBinRecords, encodeBinTree } from "./bin-format.js";
 import { Data, KEY_SEP, PATH_SEP, parseKey, splitPath, toKey, type Unsub } from "./data.js";
+
+export interface AssetExportOptions {
+  compress?: boolean;
+  checksum?: boolean;
+}
 
 type AssetNameSlot = Asset | Asset[];
 const EMPTY_ASSETS: readonly Asset[] = Object.freeze([]);
-const ASSET_HASH_THRESHOLD = 12;
+const ASSET_HASH_THRESHOLD = BIN_HASH_THRESHOLD;
 
 export class Asset {
   private readonly _name: string;
@@ -64,10 +69,13 @@ export class Asset {
 
   // --- factories ---
 
-  static fromData(root: Data): Asset {
+  static fromData(root: Data, autoIgnore: boolean = false): Asset {
     const build = (node: Data): Asset => {
       const ch: Asset[] = [];
-      for (const c of node) ch.push(build(c));
+      for (const c of node) {
+        if (autoIgnore && c.name().startsWith("_")) continue;
+        ch.push(build(c));
+      }
       return new Asset(node.name(), node.get(), ch);
     };
     return build(root);
@@ -79,37 +87,39 @@ export class Asset {
     return Asset.fromData(tmp);
   }
 
-  static fromBytes(raw: Uint8Array, codec: AssetCodec = DEFAULT_CODEC): Asset {
-    const records = codec.decode(raw);
+  static fromBytes(raw: Uint8Array | ArrayBuffer): Asset {
+    const records = decodeBinRecords(raw);
     if (records.length === 0) return new Asset("", null, []);
-    const childrenByParent: number[][] = Array.from({ length: records.length }, () => []);
-    for (let i = 0; i < records.length; i++) {
-      const [parentId] = records[i];
-      if (parentId >= 0) childrenByParent[parentId].push(i);
+    // Bottom-up construction from BFS table (zero recursion)
+    const built = new Array<Asset>(records.length);
+    for (let idx = records.length - 1; idx >= 0; idx--) {
+      const rec = records[idx];
+      const ch: Asset[] = new Array(rec.childCount);
+      for (let i = 0; i < rec.childCount; i++) {
+        ch[i] = built[rec.childStart + i];
+      }
+      built[idx] = new Asset(rec.name, rec.value, ch);
     }
-    const build = (idx: number): Asset => {
-      const [, name, val] = records[idx];
-      return new Asset(name, val, childrenByParent[idx].map(build));
-    };
-    return build(0);
+    return built[0];
   }
 
-  static async fetch(url: string, codec: AssetCodec = DEFAULT_CODEC): Promise<Asset> {
+  static async fetch(url: string): Promise<Asset> {
     const resp = await globalThis.fetch(url);
     if (!resp.ok) throw new Error(`Failed to fetch asset (${resp.status}): ${url}`);
     const buf = new Uint8Array(await resp.arrayBuffer());
-    return Asset.fromBytes(buf, codec);
+    return Asset.fromBytes(buf);
   }
 
-  toBytes(codec: AssetCodec = DEFAULT_CODEC): Uint8Array {
-    const records: AssetRecord[] = [];
-    const walk = (node: Asset, parentId: number): void => {
-      const myId = records.length;
-      records.push([parentId, node._name, node._value]);
-      for (const ch of node._children) walk(ch, myId);
-    };
-    walk(this, -1);
-    return codec.encode(records);
+  toBytes(opts: AssetExportOptions | boolean = {}): Uint8Array {
+    const compress = typeof opts === "boolean" ? opts : (opts.compress ?? false);
+    const checksum = typeof opts === "boolean" ? false : (opts.checksum ?? false);
+    return encodeBinTree<Asset>(
+      this,
+      (n) => n._name,
+      (n) => n._value,
+      (n) => n._children,
+      { autoIgnore: false, compress, checksum }
+    );
   }
 
   toData(depth: number = -1): Data {

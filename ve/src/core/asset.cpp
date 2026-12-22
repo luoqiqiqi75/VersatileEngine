@@ -1,5 +1,5 @@
 // ----------------------------------------------------------------------------
-// asset.cpp — ve::Asset, VEA2 format encoder/reader, mount table, Data::fromAsset
+// asset.cpp — ve::Asset, unified VEBN binary tree codec, mount table, Data::fromAsset
 // ----------------------------------------------------------------------------
 // Copyright (c) 2023-present Thilo and VersatileEngine contributors.
 // Licensed under the GNU Lesser General Public License v3.0 (LGPL-3.0).
@@ -8,6 +8,8 @@
 
 #include "ve/core/asset.h"
 #include "ve/core/data.h"
+#include "ve/core/impl/bin.h"
+#include "impl/gzip.h"
 #include "src/mmap.h"
 
 #include <cstddef>
@@ -23,32 +25,31 @@
 namespace ve {
 
 // ============================================================================
-// VEA2 wire format definitions (little-endian, 8-byte aligned, zero pointers)
+// VEBN v1 wire format definitions (little-endian, 8-byte aligned, zero pointers)
 // ============================================================================
 
 namespace {
 
-constexpr char     VEA_MAGIC[4]       = {'V', 'E', 'A', '2'};
-constexpr uint16_t VEA_VERSION        = 1;
-constexpr uint8_t  VEA_ENDIAN_LE      = 1;
-constexpr uint16_t VEA_FLAG_CHECKSUM  = 0x0001;
-constexpr uint32_t VEA_INVALID_IDX    = 0xFFFFFFFFu;
-constexpr uint32_t VEA_HASH_THRESHOLD = 12;
-constexpr int      VEA_MAX_TLV_DEPTH  = 128;
+constexpr char     BIN_MAGIC[4]       = {'V', 'E', 'B', 'N'};
+constexpr uint16_t BIN_VERSION        = 1;
+constexpr uint8_t  BIN_ENDIAN_LE      = 1;
+constexpr uint16_t BIN_FLAG_CHECKSUM  = 0x0001;
+constexpr uint32_t BIN_INVALID_IDX    = 0xFFFFFFFFu;
+constexpr uint32_t BIN_HASH_THRESHOLD = 12;
 
-enum VeaValType : uint8_t {
-    VEA_NONE   = 0,
-    VEA_BOOL   = 1,
-    VEA_INT    = 2,
-    VEA_DOUBLE = 3,
-    VEA_STRING = 4,
-    VEA_BIN    = 5,
-    VEA_LIST   = 6,
-    VEA_DICT   = 7,
+enum BinValType : uint8_t {
+    BIN_NONE   = 0,
+    BIN_BOOL   = 1,
+    BIN_INT    = 2,
+    BIN_DOUBLE = 3,
+    BIN_STRING = 4,
+    BIN_BYTES  = 5,
+    BIN_LIST   = 6,
+    BIN_DICT   = 7,
 };
 
-struct VeaHeader {
-    char     magic[4];           //   0..3  : "VEA2"
+struct BinHeader {
+    char     magic[4];           //   0..3  : "VEBN"
     uint16_t version;            //   4..5  : 1
     uint16_t header_size;        //   6..7  : 128
     uint8_t  endian;             //   8     : 1 = little-endian
@@ -58,7 +59,7 @@ struct VeaHeader {
 
     uint64_t file_size;          //  16..23 : total image size in bytes
     uint32_t node_count;         //  24..27 : total Asset records (>= 1; root is index 0)
-    uint32_t hash_entry_count;   //  28..31 : total VeaHashEntry slots
+    uint32_t hash_entry_count;   //  28..31 : total BinHashEntry slots
 
     uint64_t hash_table_off;     //  32..39 : 8-byte aligned byte offset of hash_entries[]
     uint64_t string_pool_off;    //  40..47 : 8-byte aligned byte offset of string pool
@@ -69,7 +70,7 @@ struct VeaHeader {
     uint8_t  reserved[56];       //  72..127: zero-filled for future extensions
 };
 
-struct VeaNodeRecord {
+struct BinNodeRecord {
     uint32_t self_id;
     uint32_t parent_id;
     uint32_t name_off;
@@ -83,18 +84,18 @@ struct VeaNodeRecord {
     uint64_t val_payload;
 };
 
-struct VeaHashEntry {
+struct BinHashEntry {
     uint32_t hash;       // non-zero FNV-1a 32-bit hash; 0 = empty slot
     uint32_t child_idx;  // index into nodes[]
 };
 
-static_assert(sizeof(VeaHeader) == 128, "VeaHeader must be 128 bytes");
-static_assert(alignof(VeaHeader) == 8, "VeaHeader must be 8-byte aligned");
-static_assert(sizeof(VeaNodeRecord) == 40, "VeaNodeRecord must be 40 bytes");
-static_assert(alignof(VeaNodeRecord) == 8, "VeaNodeRecord must be 8-byte aligned");
-static_assert(sizeof(VeaHashEntry) == 8, "VeaHashEntry must be 8 bytes");
+static_assert(sizeof(BinHeader) == 128, "BinHeader must be 128 bytes");
+static_assert(alignof(BinHeader) == 8, "BinHeader must be 8-byte aligned");
+static_assert(sizeof(BinNodeRecord) == 40, "BinNodeRecord must be 40 bytes");
+static_assert(alignof(BinNodeRecord) == 8, "BinNodeRecord must be 8-byte aligned");
+static_assert(sizeof(BinHashEntry) == 8, "BinHashEntry must be 8 bytes");
 static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8,
-              "VEA2 requires IEEE-754 64-bit double");
+              "VEBN requires IEEE-754 64-bit double");
 
 inline bool isHostLittleEndian() noexcept
 {
@@ -123,27 +124,11 @@ inline uint64_t alignUp8(uint64_t v) noexcept
     return (v + 7u) & ~uint64_t(7u);
 }
 
-inline void appendU8(Bytes& out, uint8_t v) { out.push_back(v); }
-
 inline void appendU32(Bytes& out, uint32_t v)
 {
     const std::size_t off = out.size();
     out.resize(off + 4);
     std::memcpy(out.data() + off, &v, 4);
-}
-
-inline void appendI64(Bytes& out, int64_t v)
-{
-    const std::size_t off = out.size();
-    out.resize(off + 8);
-    std::memcpy(out.data() + off, &v, 8);
-}
-
-inline void appendF64(Bytes& out, double v)
-{
-    const std::size_t off = out.size();
-    out.resize(off + 8);
-    std::memcpy(out.data() + off, &v, 8);
 }
 
 inline void appendBytes(Bytes& out, const void* src, std::size_t len)
@@ -154,203 +139,21 @@ inline void appendBytes(Bytes& out, const void* src, std::size_t len)
     std::memcpy(out.data() + off, src, len);
 }
 
-inline bool readU8(const uint8_t* buf, std::size_t size, std::size_t& pos, uint8_t& out) noexcept
-{
-    if (pos >= size) return false;
-    out = buf[pos++];
-    return true;
-}
-
-inline bool readU32(const uint8_t* buf, std::size_t size, std::size_t& pos, uint32_t& out) noexcept
-{
-    if (pos > size || size - pos < 4) return false;
-    std::memcpy(&out, buf + pos, 4);
-    pos += 4;
-    return true;
-}
-
-inline bool readI64(const uint8_t* buf, std::size_t size, std::size_t& pos, int64_t& out) noexcept
-{
-    if (pos > size || size - pos < 8) return false;
-    std::memcpy(&out, buf + pos, 8);
-    pos += 8;
-    return true;
-}
-
-inline bool readF64(const uint8_t* buf, std::size_t size, std::size_t& pos, double& out) noexcept
-{
-    if (pos > size || size - pos < 8) return false;
-    std::memcpy(&out, buf + pos, 8);
-    pos += 8;
-    return true;
-}
-
 // ============================================================================
-// Payload TLV codec (little-endian, bounds-checked, zero third-party deps)
+// VEBN image validator (O(1) header + root check; optional checksum check)
 // ============================================================================
 
-void encodeTlvVar(const Var& v, Bytes& out, int depth)
+bool validateBinImage(const uint8_t* buf, std::size_t size) noexcept
 {
-    if (depth > VEA_MAX_TLV_DEPTH) {
-        appendU8(out, VEA_NONE);
-        return;
-    }
-    switch (v.type()) {
-        case Var::NONE:
-            appendU8(out, VEA_NONE);
-            break;
-        case Var::BOOL:
-            appendU8(out, VEA_BOOL);
-            appendU8(out, v.toBool() ? 1 : 0);
-            break;
-        case Var::INT:
-            appendU8(out, VEA_INT);
-            appendI64(out, v.toInt64());
-            break;
-        case Var::DOUBLE:
-            appendU8(out, VEA_DOUBLE);
-            appendF64(out, v.toDouble());
-            break;
-        case Var::STRING: {
-            const auto& s = v.toString();
-            appendU8(out, VEA_STRING);
-            appendU32(out, static_cast<uint32_t>(s.size()));
-            appendBytes(out, s.data(), s.size());
-            break;
-        }
-        case Var::BIN: {
-            const auto& b = v.toBin();
-            appendU8(out, VEA_BIN);
-            appendU32(out, static_cast<uint32_t>(b.size()));
-            appendBytes(out, b.data(), b.size());
-            break;
-        }
-        case Var::LIST: {
-            const auto& list = v.toList();
-            appendU8(out, VEA_LIST);
-            appendU32(out, static_cast<uint32_t>(list.size()));
-            for (const auto& item : list) encodeTlvVar(item, out, depth + 1);
-            break;
-        }
-        case Var::DICT: {
-            const auto& dict = v.toDict();
-            appendU8(out, VEA_DICT);
-            appendU32(out, static_cast<uint32_t>(dict.size()));
-            for (const auto& kv : dict) {
-                appendU32(out, static_cast<uint32_t>(kv.first.size()));
-                appendBytes(out, kv.first.data(), kv.first.size());
-                encodeTlvVar(kv.second, out, depth + 1);
-            }
-            break;
-        }
-        default: {
-            // Runtime-only types (POINTER/CALLABLE/CUSTOM) fall back to string (matching BinS)
-            const std::string s = v.toString();
-            appendU8(out, VEA_STRING);
-            appendU32(out, static_cast<uint32_t>(s.size()));
-            appendBytes(out, s.data(), s.size());
-            break;
-        }
-    }
-}
-
-bool decodeTlvVar(const uint8_t* buf, std::size_t size, std::size_t& pos, Var& out, int depth)
-{
-    if (depth > VEA_MAX_TLV_DEPTH) return false;
-    uint8_t tag = 0;
-    if (!readU8(buf, size, pos, tag)) return false;
-
-    switch (tag) {
-        case VEA_NONE:
-            out = Var();
-            return true;
-        case VEA_BOOL: {
-            uint8_t b = 0;
-            if (!readU8(buf, size, pos, b)) return false;
-            out = Var(b != 0);
-            return true;
-        }
-        case VEA_INT: {
-            int64_t v = 0;
-            if (!readI64(buf, size, pos, v)) return false;
-            out = Var(v);
-            return true;
-        }
-        case VEA_DOUBLE: {
-            double v = 0.0;
-            if (!readF64(buf, size, pos, v)) return false;
-            out = Var(v);
-            return true;
-        }
-        case VEA_STRING: {
-            uint32_t len = 0;
-            if (!readU32(buf, size, pos, len)) return false;
-            if (len > size - pos) return false;
-            out = Var(std::string(reinterpret_cast<const char*>(buf + pos), len));
-            pos += len;
-            return true;
-        }
-        case VEA_BIN: {
-            uint32_t len = 0;
-            if (!readU32(buf, size, pos, len)) return false;
-            if (len > size - pos) return false;
-            Bytes b(buf + pos, buf + pos + len);
-            pos += len;
-            out = Var(std::move(b));
-            return true;
-        }
-        case VEA_LIST: {
-            uint32_t cnt = 0;
-            if (!readU32(buf, size, pos, cnt)) return false;
-            if (cnt > size - pos) return false; // each item needs >= 1 byte
-            Var::ListV list;
-            list.reserve(cnt);
-            for (uint32_t i = 0; i < cnt; ++i) {
-                Var item;
-                if (!decodeTlvVar(buf, size, pos, item, depth + 1)) return false;
-                list.push_back(std::move(item));
-            }
-            out = Var(std::move(list));
-            return true;
-        }
-        case VEA_DICT: {
-            uint32_t cnt = 0;
-            if (!readU32(buf, size, pos, cnt)) return false;
-            if (cnt > (size - pos) / 5) return false; // each pair needs >= 5 bytes
-            Var::DictV dict;
-            for (uint32_t i = 0; i < cnt; ++i) {
-                uint32_t klen = 0;
-                if (!readU32(buf, size, pos, klen)) return false;
-                if (klen > size - pos) return false;
-                std::string k(reinterpret_cast<const char*>(buf + pos), klen);
-                pos += klen;
-                Var val;
-                if (!decodeTlvVar(buf, size, pos, val, depth + 1)) return false;
-                dict[std::move(k)] = std::move(val);
-            }
-            out = Var(std::move(dict));
-            return true;
-        }
-        default:
-            return false;
-    }
-}
-
-// ============================================================================
-// VEA2 image validator (O(1) header + root check; optional checksum check)
-// ============================================================================
-
-bool validateVeaImage(const uint8_t* buf, std::size_t size) noexcept
-{
-    if (!buf || size < sizeof(VeaHeader)) return false;
+    if (!buf || size < sizeof(BinHeader)) return false;
     if (!isHostLittleEndian()) return false;
     if ((reinterpret_cast<std::uintptr_t>(buf) & 7u) != 0) return false;
 
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(buf);
-    if (std::memcmp(hdr->magic, VEA_MAGIC, 4) != 0) return false;
-    if (hdr->version != VEA_VERSION) return false;
-    if (hdr->header_size != sizeof(VeaHeader)) return false;
-    if (hdr->endian != VEA_ENDIAN_LE) return false;
+    const auto* hdr = reinterpret_cast<const BinHeader*>(buf);
+    if (std::memcmp(hdr->magic, BIN_MAGIC, 4) != 0) return false;
+    if (hdr->version != BIN_VERSION) return false;
+    if (hdr->header_size != sizeof(BinHeader)) return false;
+    if (hdr->endian != BIN_ENDIAN_LE) return false;
     if (hdr->record_size != sizeof(Asset)) return false;
     if (hdr->file_size != static_cast<uint64_t>(size)) return false;
     if (hdr->node_count == 0) return false;
@@ -358,13 +161,13 @@ bool validateVeaImage(const uint8_t* buf, std::size_t size) noexcept
     // Overflow-safe section layout bounds
     const uint64_t nodes_bytes = static_cast<uint64_t>(hdr->node_count) * sizeof(Asset);
     if (nodes_bytes / sizeof(Asset) != hdr->node_count) return false;
-    if (nodes_bytes > hdr->file_size - sizeof(VeaHeader)) return false;
-    const uint64_t nodes_end = sizeof(VeaHeader) + nodes_bytes;
+    if (nodes_bytes > hdr->file_size - sizeof(BinHeader)) return false;
+    const uint64_t nodes_end = sizeof(BinHeader) + nodes_bytes;
 
     if ((hdr->hash_table_off & 7u) != 0 || hdr->hash_table_off < nodes_end || hdr->hash_table_off > hdr->file_size)
         return false;
-    const uint64_t hash_bytes = static_cast<uint64_t>(hdr->hash_entry_count) * sizeof(VeaHashEntry);
-    if (hash_bytes / sizeof(VeaHashEntry) != hdr->hash_entry_count) return false;
+    const uint64_t hash_bytes = static_cast<uint64_t>(hdr->hash_entry_count) * sizeof(BinHashEntry);
+    if (hash_bytes / sizeof(BinHashEntry) != hdr->hash_entry_count) return false;
     if (hash_bytes > hdr->file_size - hdr->hash_table_off) return false;
     const uint64_t hash_end = hdr->hash_table_off + hash_bytes;
 
@@ -378,15 +181,15 @@ bool validateVeaImage(const uint8_t* buf, std::size_t size) noexcept
     if (hdr->payload_pool_size > hdr->file_size - hdr->payload_pool_off) return false;
 
     // Optional integrity checksum
-    if (hdr->flags & VEA_FLAG_CHECKSUM) {
-        const uint32_t actual = fnv1a32(buf + sizeof(VeaHeader), size - sizeof(VeaHeader));
+    if (hdr->flags & BIN_FLAG_CHECKSUM) {
+        const uint32_t actual = fnv1a32(buf + sizeof(BinHeader), size - sizeof(BinHeader));
         if (actual != hdr->checksum) return false;
     }
 
     // Validate root node (index 0)
-    const auto* root = reinterpret_cast<const VeaNodeRecord*>(buf + sizeof(VeaHeader));
+    const auto* root = reinterpret_cast<const BinNodeRecord*>(buf + sizeof(BinHeader));
     if (root->self_id != 0) return false;
-    if (root->parent_id != VEA_INVALID_IDX) return false;
+    if (root->parent_id != BIN_INVALID_IDX) return false;
     if (root->child_count > 0) {
         if (root->child_start >= hdr->node_count) return false;
         if (root->child_count > hdr->node_count - root->child_start) return false;
@@ -408,25 +211,25 @@ bool validateVeaImage(const uint8_t* buf, std::size_t size) noexcept
 } // namespace
 
 // ============================================================================
-// Compile-time binary layout verification of Asset vs VeaNodeRecord
+// Compile-time binary layout verification of Asset vs BinNodeRecord
 // ============================================================================
 
-struct VeaLayoutCheck {
+struct BinLayoutCheck {
     static_assert(sizeof(Asset) == 40, "ve::Asset must be exactly 40 bytes (Node<Asset> EBO = 0)");
     static_assert(alignof(Asset) == 8, "ve::Asset must be 8-byte aligned");
     static_assert(std::is_standard_layout_v<Asset>, "ve::Asset must be standard-layout");
     static_assert(!std::is_destructible_v<Asset>, "ve::Asset destructor must remain private (forbid delete Asset*)");
-    static_assert(offsetof(Asset, _self_id)     == offsetof(VeaNodeRecord, self_id));
-    static_assert(offsetof(Asset, _parent_id)   == offsetof(VeaNodeRecord, parent_id));
-    static_assert(offsetof(Asset, _name_off)    == offsetof(VeaNodeRecord, name_off));
-    static_assert(offsetof(Asset, _name_len)    == offsetof(VeaNodeRecord, name_len));
-    static_assert(offsetof(Asset, _child_start) == offsetof(VeaNodeRecord, child_start));
-    static_assert(offsetof(Asset, _child_count) == offsetof(VeaNodeRecord, child_count));
-    static_assert(offsetof(Asset, _hash_off)    == offsetof(VeaNodeRecord, hash_off));
-    static_assert(offsetof(Asset, _val_type)    == offsetof(VeaNodeRecord, val_type));
-    static_assert(offsetof(Asset, _flags)       == offsetof(VeaNodeRecord, flags));
-    static_assert(offsetof(Asset, _hash_pow2)   == offsetof(VeaNodeRecord, hash_pow2));
-    static_assert(offsetof(Asset, _val_payload) == offsetof(VeaNodeRecord, val_payload));
+    static_assert(offsetof(Asset, _self_id)     == offsetof(BinNodeRecord, self_id));
+    static_assert(offsetof(Asset, _parent_id)   == offsetof(BinNodeRecord, parent_id));
+    static_assert(offsetof(Asset, _name_off)    == offsetof(BinNodeRecord, name_off));
+    static_assert(offsetof(Asset, _name_len)    == offsetof(BinNodeRecord, name_len));
+    static_assert(offsetof(Asset, _child_start) == offsetof(BinNodeRecord, child_start));
+    static_assert(offsetof(Asset, _child_count) == offsetof(BinNodeRecord, child_count));
+    static_assert(offsetof(Asset, _hash_off)    == offsetof(BinNodeRecord, hash_off));
+    static_assert(offsetof(Asset, _val_type)    == offsetof(BinNodeRecord, val_type));
+    static_assert(offsetof(Asset, _flags)       == offsetof(BinNodeRecord, flags));
+    static_assert(offsetof(Asset, _hash_pow2)   == offsetof(BinNodeRecord, hash_pow2));
+    static_assert(offsetof(Asset, _val_payload) == offsetof(BinNodeRecord, val_payload));
 };
 
 // ============================================================================
@@ -442,12 +245,12 @@ inline const Asset* assetRoot(const Asset* a, uint32_t self_id) noexcept
 
 inline const uint8_t* assetBase(const Asset* a, uint32_t self_id) noexcept
 {
-    return reinterpret_cast<const uint8_t*>(a - self_id) - sizeof(VeaHeader);
+    return reinterpret_cast<const uint8_t*>(a - self_id) - sizeof(BinHeader);
 }
 
-inline const VeaHeader* assetHeader(const Asset* a, uint32_t self_id) noexcept
+inline const BinHeader* assetHeader(const Asset* a, uint32_t self_id) noexcept
 {
-    return reinterpret_cast<const VeaHeader*>(assetBase(a, self_id));
+    return reinterpret_cast<const BinHeader*>(assetBase(a, self_id));
 }
 
 } // namespace
@@ -484,19 +287,19 @@ Asset::Pack& Asset::Pack::operator=(Pack&& other) noexcept = default;
 
 bool Asset::Pack::valid() const
 {
-    return _impl && _impl->data != nullptr && _impl->size >= sizeof(VeaHeader);
+    return _impl && _impl->data != nullptr && _impl->size >= sizeof(BinHeader);
 }
 
 Asset* Asset::Pack::root() const
 {
     if (!valid()) return nullptr;
-    return reinterpret_cast<Asset*>(const_cast<uint8_t*>(_impl->data + sizeof(VeaHeader)));
+    return reinterpret_cast<Asset*>(const_cast<uint8_t*>(_impl->data + sizeof(BinHeader)));
 }
 
 uint32_t Asset::Pack::nodeCount() const
 {
     if (!valid()) return 0;
-    return reinterpret_cast<const VeaHeader*>(_impl->data)->node_count;
+    return reinterpret_cast<const BinHeader*>(_impl->data)->node_count;
 }
 
 std::size_t Asset::Pack::byteSize() const
@@ -509,19 +312,28 @@ bool Asset::Pack::isMapped() const
     return valid() && _impl->is_mapped;
 }
 
-bool Asset::Pack::save(const std::string& filepath) const
+bool Asset::Pack::save(const std::string& filepath, bool compress) const
 {
     if (!valid() || filepath.empty()) return false;
     std::ofstream ofs(std::filesystem::u8path(filepath), std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) return false;
-    ofs.write(reinterpret_cast<const char*>(_impl->data),
-              static_cast<std::streamsize>(_impl->size));
+    if (compress) {
+        const Bytes gz = impl::gzip::gzipCompress(_impl->data, _impl->size);
+        ofs.write(reinterpret_cast<const char*>(gz.data()),
+                  static_cast<std::streamsize>(gz.size()));
+    } else {
+        ofs.write(reinterpret_cast<const char*>(_impl->data),
+                  static_cast<std::streamsize>(_impl->size));
+    }
     return ofs.good();
 }
 
-Bytes Asset::Pack::toBytes() const
+Bytes Asset::Pack::toBytes(bool compress) const
 {
     if (!valid()) return {};
+    if (compress) {
+        return impl::gzip::gzipCompress(_impl->data, _impl->size);
+    }
     return Bytes(_impl->data, _impl->data + _impl->size);
 }
 
@@ -538,7 +350,12 @@ void Asset::Pack::reset()
 Asset::Pack Asset::fromBytes(Bytes&& bytes)
 {
     Pack pack;
-    if (bytes.size() < sizeof(VeaHeader)) return pack;
+    if (impl::gzip::isGzip(bytes.data(), bytes.size())) {
+        Bytes raw;
+        if (!impl::gzip::gzipDecompress(bytes.data(), bytes.size(), raw)) return pack;
+        bytes = std::move(raw);
+    }
+    if (bytes.size() < sizeof(BinHeader)) return pack;
 
     auto impl = std::make_unique<Pack::Impl>();
     const std::size_t sz = bytes.size();
@@ -555,7 +372,7 @@ Asset::Pack Asset::fromBytes(Bytes&& bytes)
     }
     impl->is_mapped = false;
 
-    if (!validateVeaImage(impl->data, impl->size)) return pack;
+    if (!validateBinImage(impl->data, impl->size)) return pack;
     pack._impl = std::move(impl);
     return pack;
 }
@@ -563,7 +380,13 @@ Asset::Pack Asset::fromBytes(Bytes&& bytes)
 Asset::Pack Asset::fromBytes(const void* bytes, std::size_t size)
 {
     Pack pack;
-    if (!bytes || size < sizeof(VeaHeader)) return pack;
+    if (!bytes || size == 0) return pack;
+    if (impl::gzip::isGzip(static_cast<const uint8_t*>(bytes), size)) {
+        Bytes raw;
+        if (!impl::gzip::gzipDecompress(static_cast<const uint8_t*>(bytes), size, raw)) return pack;
+        return fromBytes(std::move(raw));
+    }
+    if (size < sizeof(BinHeader)) return pack;
 
     auto impl = std::make_unique<Pack::Impl>();
     const std::size_t words = (size + 7u) / 8u;
@@ -573,7 +396,7 @@ Asset::Pack Asset::fromBytes(const void* bytes, std::size_t size)
     impl->size = size;
     impl->is_mapped = false;
 
-    if (!validateVeaImage(impl->data, impl->size)) return pack;
+    if (!validateBinImage(impl->data, impl->size)) return pack;
     pack._impl = std::move(impl);
     return pack;
 }
@@ -586,14 +409,21 @@ Asset::Pack Asset::open(const std::string& filepath, bool use_mmap)
     if (use_mmap) {
         auto impl = std::make_unique<Pack::Impl>();
         if (impl->mapped.open(filepath)) {
+            if (impl::gzip::isGzip(impl->mapped.data(), impl->mapped.size())) {
+                Bytes raw;
+                const bool ok = impl::gzip::gzipDecompress(impl->mapped.data(), impl->mapped.size(), raw);
+                impl->mapped.reset();
+                if (!ok) return pack;
+                return fromBytes(std::move(raw));
+            }
             impl->data = impl->mapped.data();
             impl->size = impl->mapped.size();
             impl->is_mapped = true;
-            if (validateVeaImage(impl->data, impl->size)) {
+            if (validateBinImage(impl->data, impl->size)) {
                 pack._impl = std::move(impl);
                 return pack;
             }
-            // Mapped file exists but is invalid VEA2 -> fail immediately (do not re-read)
+            // Mapped file exists but is invalid VEBN -> fail immediately (do not re-read)
             return pack;
         }
     }
@@ -602,7 +432,7 @@ Asset::Pack Asset::open(const std::string& filepath, bool use_mmap)
     std::ifstream ifs(std::filesystem::u8path(filepath), std::ios::binary | std::ios::ate);
     if (!ifs.is_open()) return pack;
     const auto end_pos = ifs.tellg();
-    if (end_pos < static_cast<std::streamoff>(sizeof(VeaHeader))) return pack;
+    if (end_pos <= 0) return pack;
     const std::size_t sz = static_cast<std::size_t>(end_pos);
     ifs.seekg(0, std::ios::beg);
 
@@ -613,16 +443,23 @@ Asset::Pack Asset::open(const std::string& filepath, bool use_mmap)
                   static_cast<std::streamsize>(sz))) {
         return pack;
     }
-    impl->data = reinterpret_cast<const uint8_t*>(impl->aligned_fallback.get());
+    const auto* raw_ptr = reinterpret_cast<const uint8_t*>(impl->aligned_fallback.get());
+    if (impl::gzip::isGzip(raw_ptr, sz)) {
+        Bytes raw;
+        if (!impl::gzip::gzipDecompress(raw_ptr, sz, raw)) return pack;
+        return fromBytes(std::move(raw));
+    }
+    if (sz < sizeof(BinHeader)) return pack;
+    impl->data = raw_ptr;
     impl->size = sz;
     impl->is_mapped = false;
 
-    if (!validateVeaImage(impl->data, impl->size)) return pack;
+    if (!validateBinImage(impl->data, impl->size)) return pack;
     pack._impl = std::move(impl);
     return pack;
 }
 
-Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
+Asset::Pack Asset::fromData(const Data* root, bool with_checksum, bool auto_ignore)
 {
     Pack pack;
     if (!root || !isHostLittleEndian()) return pack;
@@ -634,8 +471,8 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
         uint32_t    parent_id;
     };
 
-    std::vector<VeaNodeRecord> records;
-    std::vector<VeaHashEntry>  hash_entries;
+    std::vector<BinNodeRecord> records;
+    std::vector<BinHashEntry>  hash_entries;
     Bytes                      string_pool;
     Bytes                      payload_pool;
 
@@ -664,26 +501,26 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
         out_payload = 0;
         switch (v.type()) {
             case Var::NONE:
-                out_type = VEA_NONE;
+                out_type = BIN_NONE;
                 break;
             case Var::BOOL:
-                out_type = VEA_BOOL;
+                out_type = BIN_BOOL;
                 out_payload = v.toBool() ? 1u : 0u;
                 break;
             case Var::INT: {
-                out_type = VEA_INT;
+                out_type = BIN_INT;
                 const int64_t iv = v.toInt64();
                 std::memcpy(&out_payload, &iv, 8);
                 break;
             }
             case Var::DOUBLE: {
-                out_type = VEA_DOUBLE;
+                out_type = BIN_DOUBLE;
                 const double dv = v.toDouble();
                 std::memcpy(&out_payload, &dv, 8);
                 break;
             }
             case Var::STRING: {
-                out_type = VEA_STRING;
+                out_type = BIN_STRING;
                 out_payload = static_cast<uint64_t>(payload_pool.size());
                 const auto& s = v.toString();
                 appendU32(payload_pool, static_cast<uint32_t>(s.size()));
@@ -691,7 +528,7 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
                 break;
             }
             case Var::BIN: {
-                out_type = VEA_BIN;
+                out_type = BIN_BYTES;
                 out_payload = static_cast<uint64_t>(payload_pool.size());
                 const auto& b = v.toBin();
                 appendU32(payload_pool, static_cast<uint32_t>(b.size()));
@@ -699,27 +536,25 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
                 break;
             }
             case Var::LIST: {
-                out_type = VEA_LIST;
+                out_type = BIN_LIST;
                 out_payload = static_cast<uint64_t>(payload_pool.size());
-                const auto& list = v.toList();
-                appendU32(payload_pool, static_cast<uint32_t>(list.size()));
-                for (const auto& item : list) encodeTlvVar(item, payload_pool, 0);
+                Bytes mp;
+                impl::bin::writeVar(v, mp);
+                appendU32(payload_pool, static_cast<uint32_t>(mp.size()));
+                appendBytes(payload_pool, mp.data(), mp.size());
                 break;
             }
             case Var::DICT: {
-                out_type = VEA_DICT;
+                out_type = BIN_DICT;
                 out_payload = static_cast<uint64_t>(payload_pool.size());
-                const auto& dict = v.toDict();
-                appendU32(payload_pool, static_cast<uint32_t>(dict.size()));
-                for (const auto& kv : dict) {
-                    appendU32(payload_pool, static_cast<uint32_t>(kv.first.size()));
-                    appendBytes(payload_pool, kv.first.data(), kv.first.size());
-                    encodeTlvVar(kv.second, payload_pool, 0);
-                }
+                Bytes mp;
+                impl::bin::writeVar(v, mp);
+                appendU32(payload_pool, static_cast<uint32_t>(mp.size()));
+                appendBytes(payload_pool, mp.data(), mp.size());
                 break;
             }
             default: {
-                out_type = VEA_STRING;
+                out_type = BIN_STRING;
                 out_payload = static_cast<uint64_t>(payload_pool.size());
                 const std::string s = v.toString();
                 appendU32(payload_pool, static_cast<uint32_t>(s.size()));
@@ -731,29 +566,37 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
 
     std::queue<BfsItem> q;
     records.emplace_back();
-    q.push({root, 0u, VEA_INVALID_IDX});
+    q.push({root, 0u, BIN_INVALID_IDX});
 
     while (!q.empty()) {
         const BfsItem cur = q.front();
         q.pop();
 
-        // Snapshot children once per node
-        const auto ch = cur.data->children();
+        // Snapshot children once per node (filtering underscore-prefixed children when auto_ignore is set)
+        const auto raw_ch = cur.data->children();
+        std::vector<const Data*> ch;
+        ch.reserve(raw_ch.size());
+        for (const Data* c : raw_ch) {
+            if (auto_ignore && c && !c->name().empty() && c->name()[0] == '_') {
+                continue;
+            }
+            ch.push_back(c);
+        }
         const uint32_t ch_count = static_cast<uint32_t>(ch.size());
         const uint32_t ch_start = ch_count > 0 ? static_cast<uint32_t>(records.size()) : 0u;
 
-        VeaNodeRecord rec{};
+        BinNodeRecord rec{};
         rec.self_id     = cur.id;
         rec.parent_id   = cur.parent_id;
         rec.child_start = ch_start;
         rec.child_count = ch_count;
-        rec.hash_off    = VEA_INVALID_IDX;
+        rec.hash_off    = BIN_INVALID_IDX;
         rec.hash_pow2   = 0;
         internName(cur.data->name(), rec.name_off, rec.name_len);
         encodeNodeValue(cur.data->get(), rec.val_type, rec.val_payload);
 
-        // Build per-node open-addressing child hash table when child_count > VEA_HASH_THRESHOLD
-        if (ch_count > VEA_HASH_THRESHOLD) {
+        // Build per-node open-addressing child hash table when child_count > BIN_HASH_THRESHOLD
+        if (ch_count > BIN_HASH_THRESHOLD) {
             uint32_t named_count = 0;
             for (const Data* c : ch) {
                 if (c && !c->name().empty()) ++named_count;
@@ -766,7 +609,7 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
                 const uint32_t cap = 1u << pow2;
                 const uint32_t mask = cap - 1u;
                 const uint32_t table_off = static_cast<uint32_t>(hash_entries.size());
-                hash_entries.resize(static_cast<std::size_t>(table_off) + cap, VeaHashEntry{0u, 0u});
+                hash_entries.resize(static_cast<std::size_t>(table_off) + cap, BinHashEntry{0u, 0u});
 
                 // Insert in exact child order -> linear probing preserves strict insertion order
                 for (uint32_t i = 0; i < ch_count; ++i) {
@@ -777,7 +620,7 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
                     while (hash_entries[table_off + slot].hash != 0u) {
                         slot = (slot + 1u) & mask;
                     }
-                    hash_entries[table_off + slot] = VeaHashEntry{h, ch_start + i};
+                    hash_entries[table_off + slot] = BinHashEntry{h, ch_start + i};
                 }
                 rec.hash_off  = table_off;
                 rec.hash_pow2 = pow2;
@@ -793,20 +636,20 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
                     q.push({ch[i], ch_start + i, cur.id});
                 } else {
                     // Defensive empty child record
-                    VeaNodeRecord empty_rec{};
+                    BinNodeRecord empty_rec{};
                     empty_rec.self_id   = ch_start + i;
                     empty_rec.parent_id = cur.id;
-                    empty_rec.hash_off  = VEA_INVALID_IDX;
+                    empty_rec.hash_off  = BIN_INVALID_IDX;
                     records[ch_start + i] = empty_rec;
                 }
             }
         }
     }
 
-    // 2. Assemble 8-byte aligned VEA2 image
-    const uint64_t nodes_bytes   = static_cast<uint64_t>(records.size()) * sizeof(VeaNodeRecord);
-    const uint64_t hash_off      = alignUp8(sizeof(VeaHeader) + nodes_bytes);
-    const uint64_t hash_bytes    = static_cast<uint64_t>(hash_entries.size()) * sizeof(VeaHashEntry);
+    // 2. Assemble 8-byte aligned VEBN image
+    const uint64_t nodes_bytes   = static_cast<uint64_t>(records.size()) * sizeof(BinNodeRecord);
+    const uint64_t hash_off      = alignUp8(sizeof(BinHeader) + nodes_bytes);
+    const uint64_t hash_bytes    = static_cast<uint64_t>(hash_entries.size()) * sizeof(BinHashEntry);
     const uint64_t str_off       = alignUp8(hash_off + hash_bytes);
     const uint64_t str_size      = static_cast<uint64_t>(string_pool.size());
     const uint64_t pay_off       = alignUp8(str_off + str_size);
@@ -821,13 +664,13 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
     uint8_t* dst = reinterpret_cast<uint8_t*>(impl->aligned_fallback.get());
     std::memset(dst, 0, static_cast<std::size_t>(total_size));
 
-    VeaHeader hdr{};
-    std::memcpy(hdr.magic, VEA_MAGIC, 4);
-    hdr.version           = VEA_VERSION;
-    hdr.header_size       = sizeof(VeaHeader);
-    hdr.endian            = VEA_ENDIAN_LE;
+    BinHeader hdr{};
+    std::memcpy(hdr.magic, BIN_MAGIC, 4);
+    hdr.version           = BIN_VERSION;
+    hdr.header_size       = sizeof(BinHeader);
+    hdr.endian            = BIN_ENDIAN_LE;
     hdr.record_size       = sizeof(Asset);
-    hdr.flags             = with_checksum ? VEA_FLAG_CHECKSUM : 0;
+    hdr.flags             = with_checksum ? BIN_FLAG_CHECKSUM : 0;
     hdr.checksum          = 0;
     hdr.file_size         = total_size;
     hdr.node_count        = static_cast<uint32_t>(records.size());
@@ -838,7 +681,7 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
     hdr.payload_pool_off  = pay_off;
     hdr.payload_pool_size = pay_size;
 
-    std::memcpy(dst + sizeof(VeaHeader), records.data(), static_cast<std::size_t>(nodes_bytes));
+    std::memcpy(dst + sizeof(BinHeader), records.data(), static_cast<std::size_t>(nodes_bytes));
     if (!hash_entries.empty()) {
         std::memcpy(dst + hash_off, hash_entries.data(), static_cast<std::size_t>(hash_bytes));
     }
@@ -850,10 +693,10 @@ Asset::Pack Asset::fromData(const Data* root, bool with_checksum)
     }
 
     if (with_checksum) {
-        hdr.checksum = fnv1a32(dst + sizeof(VeaHeader),
-                               static_cast<std::size_t>(total_size - sizeof(VeaHeader)));
+        hdr.checksum = fnv1a32(dst + sizeof(BinHeader),
+                               static_cast<std::size_t>(total_size - sizeof(BinHeader)));
     }
-    std::memcpy(dst, &hdr, sizeof(VeaHeader));
+    std::memcpy(dst, &hdr, sizeof(BinHeader));
 
     impl->data = dst;
     impl->size = static_cast<std::size_t>(total_size);
@@ -870,7 +713,7 @@ std::string_view Asset::name() const
 {
     if (_name_len == 0) return {};
     const uint8_t* base = assetBase(this, _self_id);
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
+    const auto* hdr = reinterpret_cast<const BinHeader*>(base);
     if (_name_off > hdr->string_pool_size || _name_len > hdr->string_pool_size - _name_off)
         return {};
     return std::string_view(
@@ -881,23 +724,23 @@ std::string_view Asset::name() const
 Var::Type Asset::type() const
 {
     switch (_val_type) {
-        case VEA_NONE:   return Var::NONE;
-        case VEA_BOOL:   return Var::BOOL;
-        case VEA_INT:    return Var::INT;
-        case VEA_DOUBLE: return Var::DOUBLE;
-        case VEA_STRING: return Var::STRING;
-        case VEA_BIN:    return Var::BIN;
-        case VEA_LIST:   return Var::LIST;
-        case VEA_DICT:   return Var::DICT;
+        case BIN_NONE:   return Var::NONE;
+        case BIN_BOOL:   return Var::BOOL;
+        case BIN_INT:    return Var::INT;
+        case BIN_DOUBLE: return Var::DOUBLE;
+        case BIN_STRING: return Var::STRING;
+        case BIN_BYTES:  return Var::BIN;
+        case BIN_LIST:   return Var::LIST;
+        case BIN_DICT:   return Var::DICT;
         default:         return Var::NONE;
     }
 }
 
 std::string_view Asset::getStringView() const
 {
-    if (_val_type != VEA_STRING) return {};
+    if (_val_type != BIN_STRING) return {};
     const uint8_t* base = assetBase(this, _self_id);
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
+    const auto* hdr = reinterpret_cast<const BinHeader*>(base);
     const uint64_t pool_sz = hdr->payload_pool_size;
     if (_val_payload > pool_sz || pool_sz - _val_payload < 4) return {};
     const uint8_t* p = base + hdr->payload_pool_off + _val_payload;
@@ -909,9 +752,9 @@ std::string_view Asset::getStringView() const
 
 Bytes Asset::getBin() const
 {
-    if (_val_type != VEA_BIN) return get().toBin();
+    if (_val_type != BIN_BYTES) return get().toBin();
     const uint8_t* base = assetBase(this, _self_id);
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
+    const auto* hdr = reinterpret_cast<const BinHeader*>(base);
     const uint64_t pool_sz = hdr->payload_pool_size;
     if (_val_payload > pool_sz || pool_sz - _val_payload < 4) return {};
     const uint8_t* p = base + hdr->payload_pool_off + _val_payload;
@@ -924,64 +767,41 @@ Bytes Asset::getBin() const
 Var Asset::get() const
 {
     switch (_val_type) {
-        case VEA_NONE:
+        case BIN_NONE:
             return Var();
-        case VEA_BOOL:
+        case BIN_BOOL:
             return Var(_val_payload != 0);
-        case VEA_INT: {
+        case BIN_INT: {
             int64_t iv = 0;
             std::memcpy(&iv, &_val_payload, 8);
             return Var(iv);
         }
-        case VEA_DOUBLE: {
+        case BIN_DOUBLE: {
             double dv = 0.0;
             std::memcpy(&dv, &_val_payload, 8);
             return Var(dv);
         }
-        case VEA_STRING: {
+        case BIN_STRING: {
             const auto sv = getStringView();
             return Var(std::string(sv));
         }
-        case VEA_BIN:
+        case BIN_BYTES:
             return Var(getBin());
-        case VEA_LIST: {
+        case BIN_LIST:
+        case BIN_DICT: {
             const uint8_t* base = assetBase(this, _self_id);
-            const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
-            const std::size_t pool_sz = static_cast<std::size_t>(hdr->payload_pool_size);
-            if (_val_payload > pool_sz) return Var();
-            const uint8_t* pool = base + hdr->payload_pool_off;
-            std::size_t pos = static_cast<std::size_t>(_val_payload);
-            uint32_t cnt = 0;
-            if (!readU32(pool, pool_sz, pos, cnt) || cnt > pool_sz - pos) return Var();
-            Var::ListV list;
-            list.reserve(cnt);
-            for (uint32_t i = 0; i < cnt; ++i) {
-                Var item;
-                if (!decodeTlvVar(pool, pool_sz, pos, item, 0)) return Var();
-                list.push_back(std::move(item));
-            }
-            return Var(std::move(list));
-        }
-        case VEA_DICT: {
-            const uint8_t* base = assetBase(this, _self_id);
-            const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
-            const std::size_t pool_sz = static_cast<std::size_t>(hdr->payload_pool_size);
-            if (_val_payload > pool_sz) return Var();
-            const uint8_t* pool = base + hdr->payload_pool_off;
-            std::size_t pos = static_cast<std::size_t>(_val_payload);
-            uint32_t cnt = 0;
-            if (!readU32(pool, pool_sz, pos, cnt) || cnt > (pool_sz - pos) / 5) return Var();
-            Var::DictV dict;
-            for (uint32_t i = 0; i < cnt; ++i) {
-                uint32_t klen = 0;
-                if (!readU32(pool, pool_sz, pos, klen) || klen > pool_sz - pos) return Var();
-                std::string k(reinterpret_cast<const char*>(pool + pos), klen);
-                pos += klen;
-                Var val;
-                if (!decodeTlvVar(pool, pool_sz, pos, val, 0)) return Var();
-                dict[std::move(k)] = std::move(val);
-            }
-            return Var(std::move(dict));
+            const auto* hdr = reinterpret_cast<const BinHeader*>(base);
+            const uint64_t pool_sz = hdr->payload_pool_size;
+            if (_val_payload > pool_sz || pool_sz - _val_payload < 4) return Var();
+            const uint8_t* p = base + hdr->payload_pool_off + _val_payload;
+            uint32_t len = 0;
+            std::memcpy(&len, p, 4);
+            if (len > pool_sz - _val_payload - 4) return Var();
+            const uint8_t* ptr = p + 4;
+            const uint8_t* end = ptr + len;
+            Var out = impl::bin::readVar(ptr, end);
+            if (!ptr) return Var();
+            return out;
         }
         default:
             return Var();
@@ -990,48 +810,48 @@ Var Asset::get() const
 
 bool Asset::getBool(bool def) const
 {
-    if (_val_type == VEA_BOOL) return _val_payload != 0;
-    if (_val_type == VEA_NONE) return def;
+    if (_val_type == BIN_BOOL) return _val_payload != 0;
+    if (_val_type == BIN_NONE) return def;
     return get().toBool(def);
 }
 
 int Asset::getInt(int def) const
 {
-    if (_val_type == VEA_INT) {
+    if (_val_type == BIN_INT) {
         int64_t iv = 0;
         std::memcpy(&iv, &_val_payload, 8);
         return static_cast<int>(iv);
     }
-    if (_val_type == VEA_NONE) return def;
+    if (_val_type == BIN_NONE) return def;
     return get().toInt(def);
 }
 
 int64_t Asset::getInt64(int64_t def) const
 {
-    if (_val_type == VEA_INT) {
+    if (_val_type == BIN_INT) {
         int64_t iv = 0;
         std::memcpy(&iv, &_val_payload, 8);
         return iv;
     }
-    if (_val_type == VEA_NONE) return def;
+    if (_val_type == BIN_NONE) return def;
     return get().toInt64(def);
 }
 
 double Asset::getDouble(double def) const
 {
-    if (_val_type == VEA_DOUBLE) {
+    if (_val_type == BIN_DOUBLE) {
         double dv = 0.0;
         std::memcpy(&dv, &_val_payload, 8);
         return dv;
     }
-    if (_val_type == VEA_NONE) return def;
+    if (_val_type == BIN_NONE) return def;
     return get().toDouble(def);
 }
 
 std::string Asset::getString(const std::string& def) const
 {
-    if (_val_type == VEA_STRING) return std::string(getStringView());
-    if (_val_type == VEA_NONE) return def;
+    if (_val_type == BIN_STRING) return std::string(getStringView());
+    if (_val_type == BIN_NONE) return def;
     return get().toString(def);
 }
 
@@ -1041,7 +861,7 @@ std::string Asset::getString(const std::string& def) const
 
 Asset* Asset::parent() const
 {
-    if (_parent_id == VEA_INVALID_IDX) return nullptr;
+    if (_parent_id == BIN_INVALID_IDX) return nullptr;
     const auto* hdr = assetHeader(this, _self_id);
     if (_parent_id >= hdr->node_count) return nullptr;
     return const_cast<Asset*>(assetRoot(this, _self_id) + _parent_id);
@@ -1065,20 +885,20 @@ Asset* Asset::child(std::string_view name, int overlap) const
     if (_child_count == 0 || overlap < 0) return nullptr;
 
     const uint8_t* base = assetBase(this, _self_id);
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
+    const auto* hdr = reinterpret_cast<const BinHeader*>(base);
     const Asset* nodes = assetRoot(this, _self_id);
 
     // O(1) open-addressing hash lookup (strict insertion order guaranteed)
-    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != VEA_INVALID_IDX) {
+    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != BIN_INVALID_IDX) {
         const uint32_t cap = 1u << _hash_pow2;
         if (_hash_off <= hdr->hash_entry_count && cap <= hdr->hash_entry_count - _hash_off) {
-            const auto* table = reinterpret_cast<const VeaHashEntry*>(base + hdr->hash_table_off) + _hash_off;
+            const auto* table = reinterpret_cast<const BinHashEntry*>(base + hdr->hash_table_off) + _hash_off;
             const uint32_t mask = cap - 1u;
             const uint32_t h = hashNameNonZero(name);
             uint32_t slot = h & mask;
             int seen = 0;
             for (uint32_t probe = 0; probe < cap; ++probe) {
-                const VeaHashEntry& e = table[slot];
+                const BinHashEntry& e = table[slot];
                 if (e.hash == 0u) return nullptr;
                 if (e.hash == h && e.child_idx < hdr->node_count) {
                     const Asset* c = nodes + e.child_idx;
@@ -1132,22 +952,22 @@ std::string Asset::keyOf(const Asset* child_a, int guess) const
     if (nm.empty()) return toKey("", gi);
 
     const uint8_t* base = assetBase(this, _self_id);
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
+    const auto* hdr = reinterpret_cast<const BinHeader*>(base);
     const Asset* nodes = assetRoot(this, _self_id);
     const uint32_t target_idx = _child_start + static_cast<uint32_t>(gi);
 
     int total_same = 0;
     int rank = 0;
 
-    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != VEA_INVALID_IDX) {
+    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != BIN_INVALID_IDX) {
         const uint32_t cap = 1u << _hash_pow2;
         if (_hash_off <= hdr->hash_entry_count && cap <= hdr->hash_entry_count - _hash_off) {
-            const auto* table = reinterpret_cast<const VeaHashEntry*>(base + hdr->hash_table_off) + _hash_off;
+            const auto* table = reinterpret_cast<const BinHashEntry*>(base + hdr->hash_table_off) + _hash_off;
             const uint32_t mask = cap - 1u;
             const uint32_t h = hashNameNonZero(nm);
             uint32_t slot = h & mask;
             for (uint32_t probe = 0; probe < cap; ++probe) {
-                const VeaHashEntry& e = table[slot];
+                const BinHashEntry& e = table[slot];
                 if (e.hash == 0u) break;
                 if (e.hash == h && e.child_idx < hdr->node_count && nodes[e.child_idx].name() == nm) {
                     if (e.child_idx == target_idx) rank = total_same;
@@ -1180,19 +1000,19 @@ int Asset::count(std::string_view name) const
     if (_child_count == 0) return 0;
 
     const uint8_t* base = assetBase(this, _self_id);
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
+    const auto* hdr = reinterpret_cast<const BinHeader*>(base);
     const Asset* nodes = assetRoot(this, _self_id);
 
-    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != VEA_INVALID_IDX) {
+    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != BIN_INVALID_IDX) {
         const uint32_t cap = 1u << _hash_pow2;
         if (_hash_off <= hdr->hash_entry_count && cap <= hdr->hash_entry_count - _hash_off) {
-            const auto* table = reinterpret_cast<const VeaHashEntry*>(base + hdr->hash_table_off) + _hash_off;
+            const auto* table = reinterpret_cast<const BinHashEntry*>(base + hdr->hash_table_off) + _hash_off;
             const uint32_t mask = cap - 1u;
             const uint32_t h = hashNameNonZero(name);
             uint32_t slot = h & mask;
             int cnt = 0;
             for (uint32_t probe = 0; probe < cap; ++probe) {
-                const VeaHashEntry& e = table[slot];
+                const BinHashEntry& e = table[slot];
                 if (e.hash == 0u) break;
                 if (e.hash == h && e.child_idx < hdr->node_count && nodes[e.child_idx].name() == name) {
                     ++cnt;
@@ -1241,19 +1061,19 @@ Asset::Assets Asset::children(std::string_view name) const
     if (_child_count == 0) return {};
 
     const uint8_t* base = assetBase(this, _self_id);
-    const auto* hdr = reinterpret_cast<const VeaHeader*>(base);
+    const auto* hdr = reinterpret_cast<const BinHeader*>(base);
     const Asset* nodes = assetRoot(this, _self_id);
     Assets out;
 
-    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != VEA_INVALID_IDX) {
+    if (_hash_pow2 != 0 && _hash_pow2 <= 30 && _hash_off != BIN_INVALID_IDX) {
         const uint32_t cap = 1u << _hash_pow2;
         if (_hash_off <= hdr->hash_entry_count && cap <= hdr->hash_entry_count - _hash_off) {
-            const auto* table = reinterpret_cast<const VeaHashEntry*>(base + hdr->hash_table_off) + _hash_off;
+            const auto* table = reinterpret_cast<const BinHashEntry*>(base + hdr->hash_table_off) + _hash_off;
             const uint32_t mask = cap - 1u;
             const uint32_t h = hashNameNonZero(name);
             uint32_t slot = h & mask;
             for (uint32_t probe = 0; probe < cap; ++probe) {
-                const VeaHashEntry& e = table[slot];
+                const BinHashEntry& e = table[slot];
                 if (e.hash == 0u) break;
                 if (e.hash == h && e.child_idx < hdr->node_count && nodes[e.child_idx].name() == name) {
                     out.push_back(const_cast<Asset*>(nodes + e.child_idx));

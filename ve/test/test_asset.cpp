@@ -1,7 +1,8 @@
-// test_asset.cpp — unit tests for ve::Asset, VEA2 format, mount table & Data::fromAsset
+// test_asset.cpp — unit tests for ve::Asset, unified VE bin format, mount table & Data::fromAsset
 #include "ve_test.h"
 #include "ve/core/asset.h"
 #include "ve/core/data.h"
+#include "ve/core/schema.h"
 
 #include <atomic>
 #include <cmath>
@@ -14,9 +15,9 @@ using namespace ve;
 
 namespace {
 
-std::string makeTempVeaPath(const std::string& tag)
+std::string makeTempBinPath(const std::string& tag)
 {
-    auto p = std::filesystem::temp_directory_path() / ("ve_asset_test_" + tag + ".vea");
+    auto p = std::filesystem::temp_directory_path() / ("ve_asset_test_" + tag + ".bin");
     std::error_code ec;
     std::filesystem::remove(p, ec);
     return p.u8string();
@@ -237,7 +238,7 @@ VE_TEST(asset_hash_table_and_siblings)
 }
 
 // ============================================================================
-// 4. Persistence (.vea file), OS mmap, deterministic unmap/delete on Windows
+// 4. Persistence (.bin file), OS mmap, deterministic unmap/delete on Windows
 // ============================================================================
 
 VE_TEST(asset_save_open_mmap_and_deterministic_unmap)
@@ -248,7 +249,7 @@ VE_TEST(asset_save_open_mmap_and_deterministic_unmap)
         src.at("items/item_" + std::to_string(i) + "/label")->set("lbl_" + std::to_string(i));
     }
 
-    const std::string filepath = makeTempVeaPath("mmap_中文");
+    const std::string filepath = makeTempBinPath("mmap_中文");
     {
         auto built = Asset::fromData(&src, /*with_checksum=*/true);
         VE_ASSERT(built.valid());
@@ -447,4 +448,65 @@ VE_TEST(asset_data_from_asset)
     shallow.fromAsset(pack.root(), Data::COPY_DEFAULT, /*depth=*/1);
     VE_ASSERT(shallow.find("player") != nullptr);
     VE_ASSERT(shallow.find("player/hp") == nullptr);
+}
+
+// ============================================================================
+// 8. Unified BinS <-> Asset interop & GZIP compression auto-detection
+// ============================================================================
+
+VE_TEST(asset_and_bins_unified_with_compression)
+{
+    Data src("unified");
+    src.set("root-val");
+    for (int i = 0; i < 64; ++i) {
+        auto* n = src.append("node_" + std::to_string(i));
+        n->at("score")->set(i * 3.5);
+        n->at("title")->set("item_" + std::to_string(i));
+    }
+    src.append("dup")->set(100);
+    src.append("dup")->set(200);
+
+    // 1. BinS::fromData (uncompressed) -> Asset::fromBytes directly
+    schema::BinS::ExportOptions opts_raw;
+    opts_raw.compress = false;
+    opts_raw.checksum = true;
+    const Bytes raw_bin = schema::fromData<schema::BinS>(&src, opts_raw);
+    VE_ASSERT(raw_bin.size() > 128);
+    VE_ASSERT(raw_bin[0] == 'V' && raw_bin[1] == 'E' && raw_bin[2] == 'B' && raw_bin[3] == 'N');
+
+    auto pack_from_bins = Asset::fromBytes(raw_bin.data(), raw_bin.size());
+    VE_ASSERT(pack_from_bins.valid());
+    VE_ASSERT_EQ(pack_from_bins->getStringView(), std::string_view("root-val"));
+    VE_ASSERT_EQ(pack_from_bins->at("node_42/score")->getDouble(), 42 * 3.5);
+    VE_ASSERT_EQ(pack_from_bins->at("dup#1")->getInt(), 200);
+
+    // 2. BinS::fromData (compressed = true) -> GZIP magic (1F 8B) + smaller size
+    schema::BinS::ExportOptions opts_gz;
+    opts_gz.compress = true;
+    opts_gz.checksum = true;
+    const Bytes gz_bin = schema::fromData<schema::BinS>(&src, opts_gz);
+    VE_ASSERT(gz_bin.size() > 18);
+    VE_ASSERT(gz_bin[0] == 0x1Fu && gz_bin[1] == 0x8Bu);
+    VE_ASSERT(gz_bin.size() < raw_bin.size());
+
+    // Both Asset::fromBytes and BinS::toData auto-detect GZIP transparently!
+    auto pack_from_gz = Asset::fromBytes(gz_bin.data(), gz_bin.size());
+    VE_ASSERT(pack_from_gz.valid());
+    VE_ASSERT_EQ(pack_from_gz->at("node_63/title")->getStringView(), std::string_view("item_63"));
+
+    Data dst("dst");
+    VE_ASSERT(schema::toData<schema::BinS>(&dst, gz_bin.data(), gz_bin.size(), Data::COPY_STRICT));
+    VE_ASSERT_EQ(dst.getString(), std::string("root-val"));
+    VE_ASSERT_EQ(dst.get("node_10/score").toDouble(), 35.0);
+    VE_ASSERT_EQ(dst.get("dup#1").toInt(), 200);
+
+    // 3. Asset::Pack::save(..., compress=true) -> Asset::open auto-decompresses
+    const std::string gz_file = makeTempBinPath("compressed_bin");
+    VE_ASSERT(pack_from_bins.save(gz_file, /*compress=*/true));
+    auto opened_gz = Asset::open(gz_file);
+    VE_ASSERT(opened_gz.valid());
+    VE_ASSERT(!opened_gz.isMapped());
+    VE_ASSERT_EQ(opened_gz->at("node_5/title")->getStringView(), std::string_view("item_5"));
+    std::error_code ec;
+    std::filesystem::remove(std::filesystem::u8path(gz_file), ec);
 }

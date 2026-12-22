@@ -1,6 +1,6 @@
 """Pure Python VE Asset layer — immutable read-only tree shards and mount table.
 
-Mirrors C++ ve::Asset VEA_HASH_THRESHOLD = 12:
+Mirrors C++ ve::Asset BIN_HASH_THRESHOLD = 12 and unified VEBN v1 binary format:
   - Leaf nodes (0 children): zero dict (_named = None, _children = ()).
   - Small nodes (1..12 children): zero dict (_named = None), linear scan over tuple.
   - Large nodes (> 12 children): dict mapping name -> child Asset (or tuple on overlap).
@@ -11,11 +11,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
-from .asset_codec import AssetCodec, DEFAULT_CODEC
+from .bin_format import BIN_HASH_THRESHOLD, decode_bin_records, encode_bin_tree
 from .data import Data, KEY_SEP, PATH_SEP, parse_key, split_path, to_key
 
 AssetNameSlot = Union["Asset", Tuple["Asset", ...]]
-ASSET_HASH_THRESHOLD = 12
+ASSET_HASH_THRESHOLD = BIN_HASH_THRESHOLD
 
 
 class Asset:
@@ -63,9 +63,13 @@ class Asset:
     # --- factories ---
 
     @classmethod
-    def from_data(cls, root: Data) -> "Asset":
+    def from_data(cls, root: Data, *, auto_ignore: bool = False) -> "Asset":
         def _build(node: Data) -> Asset:
-            ch = tuple(_build(c) for c in node)
+            ch = tuple(
+                _build(c)
+                for c in node
+                if not (auto_ignore and c.name().startswith("_"))
+            )
             return cls(node.name(), node.get(), ch)
 
         return _build(root)
@@ -77,40 +81,44 @@ class Asset:
         return cls.from_data(tmp)
 
     @classmethod
-    def from_bytes(cls, raw: bytes, codec: AssetCodec = DEFAULT_CODEC) -> "Asset":
-        records = codec.decode(raw)
+    def from_bytes(cls, raw: Union[bytes, bytearray, memoryview]) -> "Asset":
+        records = decode_bin_records(raw)
         if not records:
             return cls("", None, ())
-        children_by_parent: List[List[int]] = [[] for _ in range(len(records))]
-        for i, (parent_id, _name, _val) in enumerate(records):
-            if parent_id >= 0:
-                children_by_parent[parent_id].append(i)
-
-        def _build(idx: int) -> Asset:
-            _p, name, val = records[idx]
-            ch = tuple(_build(ci) for ci in children_by_parent[idx])
-            return cls(name, val, ch)
-
-        return _build(0)
+        # Bottom-up construction from BFS table (zero recursion)
+        built: List[Optional[Asset]] = [None] * len(records)
+        for idx in range(len(records) - 1, -1, -1):
+            nm, val, ch_start, ch_count = records[idx]
+            if ch_count > 0:
+                ch = tuple(built[ci] for ci in range(ch_start, ch_start + ch_count))  # type: ignore[misc]
+            else:
+                ch = ()
+            built[idx] = cls(nm, val, ch)
+        return built[0]  # type: ignore[return-value]
 
     @classmethod
-    def open(cls, filepath: Union[str, Path], codec: AssetCodec = DEFAULT_CODEC) -> "Asset":
-        return cls.from_bytes(Path(filepath).read_bytes(), codec)
+    def open(cls, filepath: Union[str, Path]) -> "Asset":
+        return cls.from_bytes(Path(filepath).read_bytes())
 
-    def to_bytes(self, codec: AssetCodec = DEFAULT_CODEC) -> bytes:
-        records: List[Tuple[int, str, Any]] = []
+    def to_bytes(self, *, compress: bool = False, checksum: bool = False) -> bytes:
+        return encode_bin_tree(
+            self,
+            lambda n: n._name,
+            lambda n: n._value,
+            lambda n: n._children,
+            auto_ignore=False,
+            compress=compress,
+            checksum=checksum,
+        )
 
-        def _walk(node: Asset, parent_id: int) -> None:
-            my_id = len(records)
-            records.append((parent_id, node._name, node._value))
-            for ch in node._children:
-                _walk(ch, my_id)
-
-        _walk(self, -1)
-        return codec.encode(records)
-
-    def save(self, filepath: Union[str, Path], codec: AssetCodec = DEFAULT_CODEC) -> None:
-        Path(filepath).write_bytes(self.to_bytes(codec))
+    def save(
+        self,
+        filepath: Union[str, Path],
+        *,
+        compress: bool = False,
+        checksum: bool = False,
+    ) -> None:
+        Path(filepath).write_bytes(self.to_bytes(compress=compress, checksum=checksum))
 
     def to_data(self, depth: int = -1) -> Data:
         def _build(node: Asset, cur_depth: int) -> Data:

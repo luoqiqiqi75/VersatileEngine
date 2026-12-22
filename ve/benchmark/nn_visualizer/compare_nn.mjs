@@ -302,7 +302,7 @@ uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_vi
 | 实测指标 | 普通版 (FastAPI + WS) | VE 版 (\`ve-py\` + \`ve-js\`) | 说明 |
 | --- | ---: | ---: | --- |
 | 首次连接 + 数据集加载耗时 | \`${plainRes.initMs.toFixed(1)} ms\` | \`${veRes.initMs.toFixed(1)} ms\` | 均在毫秒级 |
-| 静态数据集体积（3 套 × 120 点） | \`${plainRes.datasetKB.toFixed(1)} KB\` (JSON) | \`${veRes.datasetKB.toFixed(1)} KB\` (二进制 VEAB \`Asset\`) | 点集作为叶子值存进只读 \`Asset\`，体积与 JSON 持平且零响应式开销 |
+| 静态数据集体积（3 套 × 120 点） | \`${plainRes.datasetKB.toFixed(1)} KB\` (JSON) | \`${veRes.datasetKB.toFixed(1)} KB\` (二进制 bin \`Asset\`) | 点集作为叶子值存进只读 \`Asset\`，与 \`schema("bin")\` 统一格式且零响应式开销 |
 | 25 步训练总耗时 | \`${plainRes.stepsMs.toFixed(1)} ms\` | \`${veRes.stepsMs.toFixed(1)} ms\` | 含 25 次指令/请求 + 全网权重/梯度/决策边界同步 |
 | 25 步训练推送总流量 | \`${plainRes.stepsKB.toFixed(1)} KB\` (\`${plainRes.kbPerStep.toFixed(2)} KB/步\`) | \`${veRes.stepsKB.toFixed(1)} KB\` (\`${veRes.kbPerStep.toFixed(2)} KB/步\`) | 神经网络每步 100% 权重与决策边界都在变，两者同量级 |
 | 动态改架构 \`2-8-6-4-1\` 流量 | \`${plainRes.archKB.toFixed(1)} KB\` | \`${veRes.archKB.toFixed(1)} KB\` | 离线建好子树节点再一次性 \`insert\`，消除拆零同步开销 |

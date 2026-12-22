@@ -30,7 +30,7 @@ def seed_large_tree(device_count: int = 500, fields_per_device: int = 10) -> int
 
 
 def seed_readonly_asset() -> None:
-    """Mount a read-only Asset shard served via /asset/catalog as VEAB binary."""
+    """Mount a read-only Asset shard served via /asset/catalog as unified VE bin."""
     shard = Asset.from_native(
         {
             "version": "3.0.0",

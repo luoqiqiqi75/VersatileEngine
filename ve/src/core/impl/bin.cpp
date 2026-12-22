@@ -1,7 +1,11 @@
 // ----------------------------------------------------------------------------
-// bin.cpp — Binary serialization for Var and Data (MessagePack-based)
+// bin.cpp — Binary serialization for Var (MessagePack) and Data tree (VEBN)
+// ----------------------------------------------------------------------------
+// Tree format ("bin") and ve::Asset share the exact same flat indexed VEBN v1
+// layout (with optional transparent RFC 1952 GZIP outer compression).
 // ----------------------------------------------------------------------------
 #include "ve/core/impl/bin.h"
+#include "ve/core/asset.h"
 #include "ve/core/data.h"
 
 #define MSGPACK_NO_BOOST
@@ -126,110 +130,7 @@ static Var unpackVar(const msgpack::object& obj)
 }
 
 // ============================================================================
-// Data tree → MessagePack (format: {_v: value, _c: [[name, node], ...]})
-// ============================================================================
-
-static bool isIgnoredChild(const Data* child, bool auto_ignore)
-{
-    return auto_ignore
-        && child
-        && !child->name().empty()
-        && child->name()[0] == '_';
-}
-
-static void packData(const Data* d, msgpack::packer<msgpack::sbuffer>& pk, bool auto_ignore)
-{
-    int fieldCount = 0;
-    const Var& nodeValue = d->get();
-    bool hasValue = !nodeValue.isNull();
-
-    auto all_children = d->children();
-    Vector<const Data*> visible_children;
-    visible_children.reserve(all_children.sizeAsInt());
-    for (auto* child : all_children) {
-        if (!isIgnoredChild(child, auto_ignore)) {
-            visible_children.push_back(child);
-        }
-    }
-    bool hasChildren = !visible_children.empty();
-
-    if (hasValue) fieldCount++;
-    if (hasChildren) fieldCount++;
-
-    pk.pack_map(fieldCount);
-
-    if (hasValue) {
-        pk.pack_str(2);
-        pk.pack_str_body("_v", 2);
-        packVar(nodeValue, pk);
-    }
-
-    if (hasChildren) {
-        pk.pack_str(2);
-        pk.pack_str_body("_c", 2);
-        pk.pack_array(static_cast<uint32_t>(visible_children.size()));
-        for (const Data* child : visible_children) {
-            pk.pack_array(2);
-            const std::string& name = child->name();
-            pk.pack_str(static_cast<uint32_t>(name.size()));
-            pk.pack_str_body(name.data(), name.size());
-            packData(child, pk, auto_ignore);
-        }
-    }
-}
-
-// ============================================================================
-// MessagePack → Data tree
-// ============================================================================
-
-static void unpackData(const msgpack::object& obj, Data* d)
-{
-    if (obj.type != msgpack::type::MAP) {
-        return;
-    }
-
-    msgpack::object_map map = obj.via.map;
-    for (uint32_t i = 0; i < map.size; ++i) {
-        const msgpack::object_kv& kv = map.ptr[i];
-        if (kv.key.type != msgpack::type::STR) {
-            continue;
-        }
-
-        msgpack::object_str key_str = kv.key.via.str;
-        std::string key(key_str.ptr, key_str.size);
-
-        if (key == "_v") {
-            Var v = unpackVar(kv.val);
-            if (!v.isNull()) {
-                d->set(std::move(v));
-            }
-        }
-        else if (key == "_c") {
-            if (kv.val.type == msgpack::type::ARRAY) {
-                msgpack::object_array children = kv.val.via.array;
-                d->reserve(static_cast<int>(children.size));
-                for (uint32_t j = 0; j < children.size; ++j) {
-                    const msgpack::object& child_pair = children.ptr[j];
-                    if (child_pair.type == msgpack::type::ARRAY && child_pair.via.array.size == 2) {
-                        const msgpack::object& name_obj = child_pair.via.array.ptr[0];
-                        const msgpack::object& node_obj = child_pair.via.array.ptr[1];
-
-                        if (name_obj.type == msgpack::type::STR) {
-                            msgpack::object_str name_str = name_obj.via.str;
-                            std::string name(name_str.ptr, name_str.size);
-                            Data* child = d->append(name);
-                            child->silent(true);
-                            unpackData(node_obj, child);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ============================================================================
-// Public API
+// Public Var & Unified Tree API
 // ============================================================================
 
 void writeVar(const Var& v, Bytes& buf)
@@ -245,33 +146,24 @@ Var readVar(const uint8_t*& ptr, const uint8_t* end)
     if (!ptr || ptr >= end) {
         return Var();
     }
-
     try {
         size_t offset = 0;
         msgpack::object_handle oh = msgpack::unpack(reinterpret_cast<const char*>(ptr), end - ptr, offset);
         const msgpack::object& obj = oh.get();
-
         ptr += offset;
-
         return unpackVar(obj);
-    }
-    catch (...) {
+    } catch (...) {
         ptr = nullptr;
         return Var();
     }
 }
 
-Bytes exportTree(const Data* d, bool auto_ignore)
+Bytes exportTree(const Data* d, bool auto_ignore, bool compress, bool checksum)
 {
-    if (!d) {
-        return {};
-    }
-
-    msgpack::sbuffer sbuf;
-    msgpack::packer<msgpack::sbuffer> pk(&sbuf);
-    packData(d, pk, auto_ignore);
-
-    return Bytes(sbuf.data(), sbuf.data() + sbuf.size());
+    if (!d) return {};
+    auto pack = Asset::fromData(d, checksum, auto_ignore);
+    if (!pack.valid()) return {};
+    return pack.toBytes(compress);
 }
 
 bool importTree(Data* d, const uint8_t* data, size_t len)
@@ -281,31 +173,11 @@ bool importTree(Data* d, const uint8_t* data, size_t len)
 
 bool importTree(Data* d, const uint8_t* data, size_t len, int copy_flags)
 {
-    if (!d || !data || len == 0) {
-        return false;
-    }
-
-    try {
-        msgpack::object_handle oh = msgpack::unpack(reinterpret_cast<const char*>(data), len);
-        const msgpack::object& obj = oh.get();
-
-        // Fast path: silent empty destination can unpack directly without building a duplicate tree.
-        if (d->isSilent() && d->empty() && d->get().isNull()
-            && flags::get(copy_flags, Data::COPY_INSERT)) {
-            unpackData(obj, d);
-            return true;
-        }
-
-        Data parsed("bin_import");
-        parsed.silent(true);
-        unpackData(obj, &parsed);
-
-        d->copy(&parsed, copy_flags);
-        return true;
-    }
-    catch (...) {
-        return false;
-    }
+    if (!d || !data || len == 0) return false;
+    auto pack = Asset::fromBytes(data, len);
+    if (!pack.valid()) return false;
+    d->fromAsset(pack.root(), copy_flags);
+    return true;
 }
 
 } // namespace ve::impl::bin

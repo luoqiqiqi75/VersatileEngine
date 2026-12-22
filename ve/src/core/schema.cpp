@@ -77,6 +77,16 @@ bool JsonS::toData(Data* d, const std::string& data, int copy_flags)
 // BinS
 // ============================================================================
 
+BinS::ExportOptions BinS::ExportOptions::fromData(const Data* opts)
+{
+    ExportOptions out;
+    if (!opts) return out;
+    if (auto* n = opts->find("auto_ignore")) out.auto_ignore = n->getBool(out.auto_ignore);
+    if (auto* n = opts->find("compress"))    out.compress    = n->getBool(out.compress);
+    if (auto* n = opts->find("checksum"))    out.checksum    = n->getBool(out.checksum);
+    return out;
+}
+
 Bytes BinS::fromData(const Data* d)
 {
     return impl::bin::exportTree(d);
@@ -84,7 +94,7 @@ Bytes BinS::fromData(const Data* d)
 
 Bytes BinS::fromData(const Data* d, const BinS::ExportOptions& options)
 {
-    return impl::bin::exportTree(d, options.auto_ignore);
+    return impl::bin::exportTree(d, options.auto_ignore, options.compress, options.checksum);
 }
 
 bool BinS::toData(Data* d, const uint8_t* data, size_t len)
@@ -376,10 +386,10 @@ static struct BuiltinFormatRegistrar {
             [](const Data* n, const Data* o) { return n->dump(o ? o->get("depth").toInt(-1) : -1); },
             {}
         });
-        // bin: raw bytes in std::string both ways
+        // bin: unified VEBN flat indexed binary (optional transparent gzip)
         registerSchemaFormat("bin", {
-            [](const Data* n, const Data*) {
-                auto bytes = impl::bin::exportTree(n);
+            [](const Data* n, const Data* o) {
+                auto bytes = BinS::fromData(n, BinS::ExportOptions::fromData(o));
                 return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
             },
             [](Data* n, const std::string& d) {

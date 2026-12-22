@@ -29,8 +29,8 @@ export {
   type WireNode,
 } from "./data.js";
 
-export { Asset, AssetMountTable, a, asset } from "./asset.js";
-export { DEFAULT_CODEC, VeabCodec, type AssetCodec, type AssetRecord } from "./asset-codec.js";
+export { Asset, AssetMountTable, a, asset, type AssetExportOptions } from "./asset.js";
+export { gzipCompress, gzipDecompress, isGzip } from "./bin-format.js";
 
 export {
   CMD_SEP,

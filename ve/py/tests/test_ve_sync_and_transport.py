@@ -11,8 +11,61 @@ PY_ROOT = Path(__file__).resolve().parents[1]
 if str(PY_ROOT) not in sys.path:
     sys.path.insert(0, str(PY_ROOT))
 
-from ve import Asset, asset, batch, cmd, create_app, d, data  # noqa: E402
+from ve import Asset, COPY_STRICT, Data, asset, batch, cmd, create_app, d, data, schema  # noqa: E402
 from ve.sync import SyncHub  # noqa: E402
+
+
+def test_unified_bin_schema_and_asset_with_gzip_and_checksum() -> None:
+    src = Data("unified", "root-val")
+    for i in range(20):
+        n = src.append(f"node_{i}")
+        n.at("score").set(i * 3.5)
+        n.at("title").set(f"item_{i}")
+    src.append("dup").set(100)
+    src.append("dup").set(200)
+    src.append("_hidden").set(999)
+    src.at("meta/list").set([1, "two", True, {"k": 2.5}])
+    src.at("meta/bytes").set(b"\x00\x01\xfe\xff")
+
+    # 1. Uncompressed schema("bin") -> magic "VEBN" -> directly readable by Asset.from_bytes!
+    raw = schema.from_data("bin", src, auto_ignore=True, compress=False, checksum=True)
+    assert raw[:4] == b"VEBN"
+    a_raw = Asset.from_bytes(raw)
+    assert a_raw.get() == "root-val"
+    assert a_raw.find("_hidden") is None
+    assert a_raw.at("node_19/score").get() == 19 * 3.5
+    assert a_raw.at("dup#1").get() == 200
+    assert a_raw.at("meta/list").get() == [1, "two", True, {"k": 2.5}]
+    assert a_raw.at("meta/bytes").get() == b"\x00\x01\xfe\xff"
+
+    # 2. Compressed schema("bin", compress=True) -> GZIP magic (1F 8B) -> auto-detected by both Asset and schema!
+    gz = schema.from_data("bin", src, auto_ignore=True, compress=True, checksum=True)
+    assert gz[:2] == b"\x1f\x8b"
+    assert len(gz) < len(raw)
+
+    a_gz = Asset.from_bytes(gz)
+    assert a_gz.at("node_15/title").get() == "item_15"
+
+    dst = Data("dst")
+    assert schema.to_data("bin", dst, gz, COPY_STRICT) is True
+    assert dst.get() == "root-val"
+    assert dst.at("dup#1").get() == 200
+
+    # 3. Asset.to_bytes(compress=True) -> schema.to_data("bin")
+    a_repacked_gz = a_raw.to_bytes(compress=True, checksum=True)
+    assert a_repacked_gz[:2] == b"\x1f\x8b"
+    dst2 = Data("dst2")
+    assert schema.to_data("bin", dst2, a_repacked_gz, COPY_STRICT) is True
+    assert dst2.at("meta/list").get() == [1, "two", True, {"k": 2.5}]
+
+    # 4. Corrupted checksum is rejected cleanly without mutating target Data
+    corrupted = bytearray(raw)
+    corrupted[-1] ^= 0xFF
+    dst.at("marker").set(777)
+    assert schema.to_data("bin", dst, bytes(corrupted)) is False
+    assert dst.at("marker").get() == 777
+    with pytest.raises(ValueError):
+        Asset.from_bytes(bytes(corrupted))
 
 
 def test_fastapi_http_and_ws_adapter() -> None:
@@ -58,11 +111,18 @@ def test_fastapi_http_and_ws_adapter() -> None:
     cmds = client.post("/ve", json={"op": "commands", "id": 2}).json()
     assert any(c["name"] == "robot.set_mode" for c in cmds["data"]["commands"])
 
-    # /asset binary endpoint roundtrip
+    # /asset binary endpoint roundtrip (raw VEBN + ?compress=true GZIP auto-detect)
     raw = client.get("/asset/hw/arm").content
+    assert raw[:4] == b"VEBN"
     reloaded = Asset.from_bytes(raw)
     assert reloaded.get("name") == "arm6"
     assert reloaded.get("dof") == 6
+
+    raw_gz = client.get("/asset/hw/arm?compress=true").content
+    assert raw_gz[:2] == b"\x1f\x8b"
+    reloaded_gz = Asset.from_bytes(raw_gz)
+    assert reloaded_gz.get("name") == "arm6"
+    assert reloaded_gz.get("dof") == 6
 
     # WebSocket subscribe + live delta push via Data bubbling
     with client.websocket_connect("/ws") as ws:

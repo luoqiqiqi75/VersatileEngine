@@ -11,7 +11,7 @@ class Data;
 
 namespace impl::bin {
 
-VE_API Bytes exportTree(const Data* d, bool auto_ignore = true);
+VE_API Bytes exportTree(const Data* d, bool auto_ignore = true, bool compress = false, bool checksum = false);
 VE_API bool  importTree(Data* d, const uint8_t* data, size_t len);
 VE_API bool  importTree(Data* d, const uint8_t* data, size_t len, int copy_flags);
 

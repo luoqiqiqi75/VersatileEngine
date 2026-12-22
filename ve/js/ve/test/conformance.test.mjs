@@ -188,9 +188,69 @@ for (const tc of spec.cases) {
           assert.equal(schema.toData("json", d(step.to), raw), true);
           break;
         }
-        default:
+      default:
           throw new Error(`Unknown conformance op: ${step.op}`);
       }
     }
   });
 }
+
+test("unified bin schema <-> Asset interop + GZIP compression & checksum auto-detection", () => {
+  const src = new ve_Data_helper();
+  function ve_Data_helper() {
+    data.reset();
+    const r = d("unified");
+    r.set("root-val");
+    for (let i = 0; i < 20; i++) {
+      const n = r.append(`node_${i}`);
+      n.at("score").set(i * 3.5);
+      n.at("title").set(`item_${i}`);
+    }
+    r.append("dup").set(100);
+    r.append("dup").set(200);
+    r.append("_hidden").set(999);
+    r.at("meta/list").set([1, "two", true, { k: 2.5 }]);
+    r.at("meta/bytes").set(new Uint8Array([0x00, 0x01, 0xfe, 0xff]));
+    return r;
+  }
+
+  // 1. Uncompressed VEBN -> Asset.fromBytes directly
+  const raw = schema.fromData("bin", src, { autoIgnore: true, compress: false, checksum: true });
+  assert.equal(String.fromCharCode(raw[0], raw[1], raw[2], raw[3]), "VEBN");
+  const aRaw = Asset.fromBytes(raw);
+  assert.equal(aRaw.get(), "root-val");
+  assert.equal(aRaw.find("_hidden"), null);
+  assert.equal(aRaw.at("node_19/score").get(), 19 * 3.5);
+  assert.equal(aRaw.at("dup#1").get(), 200);
+  assert.deepEqual(aRaw.at("meta/list").get(), [1, "two", true, { k: 2.5 }]);
+  assert.deepEqual(aRaw.at("meta/bytes").get(), new Uint8Array([0x00, 0x01, 0xfe, 0xff]));
+
+  // 2. Compressed GZIP -> auto-detected by both Asset.fromBytes and schema.toData("bin")
+  const gz = schema.fromData("bin", src, { autoIgnore: true, compress: true, checksum: true });
+  assert.equal(gz[0], 0x1f);
+  assert.equal(gz[1], 0x8b);
+  assert.ok(gz.byteLength < raw.byteLength);
+
+  const aGz = Asset.fromBytes(gz);
+  assert.equal(aGz.at("node_15/title").get(), "item_15");
+
+  const dst = d("dst");
+  assert.equal(schema.toData("bin", dst, gz, COPY_STRICT), true);
+  assert.equal(dst.get(), "root-val");
+  assert.equal(dst.at("dup#1").get(), 200);
+
+  // 3. Asset.toBytes({ compress: true, checksum: true }) -> schema.toData("bin")
+  const repacked = aRaw.toBytes({ compress: true, checksum: true });
+  assert.equal(repacked[0], 0x1f);
+  const dst2 = d("dst2");
+  assert.equal(schema.toData("bin", dst2, repacked, COPY_STRICT), true);
+  assert.deepEqual(dst2.at("meta/list").get(), [1, "two", true, { k: 2.5 }]);
+
+  // 4. Corrupted checksum rejected cleanly
+  const bad = raw.slice();
+  bad[bad.byteLength - 1] ^= 0xff;
+  dst.at("marker").set(777);
+  assert.equal(schema.toData("bin", dst, bad), false);
+  assert.equal(dst.at("marker").get(), 777);
+  assert.throws(() => Asset.fromBytes(bad));
+});

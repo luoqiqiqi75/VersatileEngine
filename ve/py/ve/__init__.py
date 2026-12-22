@@ -1,7 +1,6 @@
 """Pure Python VersatileEngine — Data / Asset / Command layering & cross-process sync."""
 
 from .asset import Asset, AssetMountTable, a, asset
-from .asset_codec import AssetCodec, DEFAULT_CODEC, VeabCodec
 from .command import CommandRegistry, Result, cmd, command
 from .data import (
     COPY_DEFAULT,
@@ -84,9 +83,6 @@ __all__ = [
     "DataEvent",
     "Asset",
     "AssetMountTable",
-    "AssetCodec",
-    "VeabCodec",
-    "DEFAULT_CODEC",
     "CommandRegistry",
     "Result",
     "CopyFlag",

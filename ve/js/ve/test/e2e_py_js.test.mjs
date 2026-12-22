@@ -9,7 +9,7 @@
  *  3. Bidirectional Data write-back (JS set -> Python sees it, zero echo loop)
  *  4. Dynamic Command CRUD in Python (reg / update / unreg) live-reflected in JS
  *  5. Reverse RPC: JS registers `ui.toast`, Python backend calls it and gets JS result!
- *  6. Cross-language binary Asset (Python VEAB bytes over HTTP -> JS Asset.fromBytes -> ve.a())
+ *  6. Cross-language binary Asset (Python VE bin bytes over HTTP -> JS Asset.fromBytes -> ve.a())
  */
 
 import test from "node:test";
@@ -181,7 +181,7 @@ test("E2E Python backend <-> JS frontend: 5500+ nodes, delta bubbling, bidirecti
     });
     assert.deepEqual(receivedToasts, ["Hello from Python!"]);
 
-    // 7. Cross-language binary Asset (Python VEAB -> HTTP -> JS Asset.fromBytes -> ve.a())
+    // 7. Cross-language binary Asset (Python VE bin -> HTTP -> JS Asset.fromBytes -> ve.a())
     const catalog = await Asset.fetch(`http://127.0.0.1:${port}/asset/catalog`);
     asset.mount("catalog", catalog);
     assert.equal(a("catalog/version")?.get(), "3.0.0");

@@ -1,5 +1,5 @@
 // ----------------------------------------------------------------------------
-// asset.h — ve::Asset (immutable flat read-only tree shard, VEA2 format)
+// asset.h — ve::Asset (immutable flat read-only tree shard, unified VE bin format)
 // ----------------------------------------------------------------------------
 // Copyright (c) 2023-present Thilo and VersatileEngine contributors.
 // Licensed under the GNU Lesser General Public License v3.0 (LGPL-3.0).
@@ -10,7 +10,7 @@
 //   - Asset inherits ve::Node<Asset> (zero-byte EBO) and shares all key/path
 //     structure semantics (VE_NODE_PATH_SEP / VE_NODE_KEY_SEP / RefT) with Data.
 //   - Every Asset is a fixed 40-byte standard-layout record living directly inside
-//     a contiguous VEA2 slab (mmap or aligned RAM buffer). Zero pointers are
+//     a contiguous VE bin slab (mmap or aligned RAM buffer). Zero pointers are
 //     stored on disk; any Asset* computes its header/root via `this - _self_id`.
 //   - Read-only by construction: all public methods are const; ctors, copy,
 //     assignment and destructor are private/deleted so callers cannot mutate
@@ -29,7 +29,7 @@ namespace ve {
 
 class Data;
 
-class VE_API Asset : public Node<Asset>
+class VE_API VE_EMPTY_BASES Asset : public Node<Asset>
 {
 public:
     using NodeT  = Node<Asset>;
@@ -42,7 +42,7 @@ public:
     };
     using ChildEntries = Vector<ChildEntry>;
 
-    // Deterministic move-only RAII owner of one VEA2 shard (OS mmap or RAM buffer).
+    // Deterministic move-only RAII owner of one VE bin shard (OS mmap or RAM buffer).
     class VE_API Pack
     {
     public:
@@ -64,8 +64,8 @@ public:
         std::size_t byteSize() const;
         bool        isMapped() const;   // true if backed by OS mmap, false if RAM buffer
 
-        bool  save(const std::string& filepath) const;
-        Bytes toBytes() const;
+        bool  save(const std::string& filepath, bool compress = false) const;
+        Bytes toBytes(bool compress = false) const;
 
         void reset();                   // deterministically unmap / release now
 
@@ -79,7 +79,7 @@ public:
     static Pack open(const std::string& filepath, bool use_mmap = true);
     static Pack fromBytes(const void* bytes, std::size_t size);
     static Pack fromBytes(Bytes&& bytes);
-    static Pack fromData(const Data* root, bool with_checksum = false);
+    static Pack fromData(const Data* root, bool with_checksum = false, bool auto_ignore = false);
 
     // --- identity & value (all const, zero mutators) ---
     std::string_view name() const;
@@ -236,13 +236,13 @@ public:
 
 private:
     // Non-constructible, non-copyable, non-deletable from outside.
-    // Asset instances exist solely inside a VEA2 slab owned by Asset::Pack.
+    // Asset instances exist solely inside a VE bin slab owned by Asset::Pack.
     Asset() = delete;
     Asset(const Asset&) = delete;
     Asset& operator=(const Asset&) = delete;
     ~Asset() = default;
     friend class Pack;
-    friend struct VeaLayoutCheck;
+    friend struct BinLayoutCheck;
 
     // Fixed 40-byte little-endian on-disk / in-memory layout (zero pointers).
     uint32_t _self_id;      // index in nodes[0..N-1]; root = this - _self_id
@@ -252,7 +252,7 @@ private:
     uint32_t _child_start;  // first direct child index in nodes[] (contiguous)
     uint32_t _child_count;  // number of direct children
     uint32_t _hash_off;     // start index in hash_entries[], or 0xFFFFFFFFu
-    uint8_t  _val_type;     // VEA2 wire value type
+    uint8_t  _val_type;     // VE bin wire value type
     uint8_t  _flags;        // reserved (0)
     uint16_t _hash_pow2;    // log2(hash slot count), 0 if linear scan
     uint64_t _val_payload;  // inline bool/int64/double bits, or byte offset into payload pool

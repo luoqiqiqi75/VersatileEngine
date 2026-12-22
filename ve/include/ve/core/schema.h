@@ -71,7 +71,14 @@ struct JsonS
 
 struct BinS
 {
-    struct ExportOptions { bool auto_ignore = true; };
+    struct ExportOptions
+    {
+        bool auto_ignore = true;
+        bool compress    = false;
+        bool checksum    = false;
+
+        VE_API static ExportOptions fromData(const Data* opts);
+    };
 
     VE_API static Bytes fromData(const Data* d);
     VE_API static Bytes fromData(const Data* d, const ExportOptions& options);
