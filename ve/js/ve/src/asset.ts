@@ -1,43 +1,73 @@
 /**
  * Pure TypeScript VE Asset layer — immutable read-only tree shards & mount table.
- * Aligned 1:1 with C++ ve::Asset / ve::asset / ve::a(path).
+ *
+ * Mirrors C++ ve::Asset VEA_HASH_THRESHOLD = 12:
+ *   - Leaves (0 children): zero array, zero Map.
+ *   - Small nodes (1..12 children): pure { name, value, children[] } with zero Map (linear scan).
+ *   - Large nodes (> 12 children): Map<string, Asset | Asset[]> direct pointer lookup
+ *     (avoids V8 string internalization overhead on sliced path segments).
  */
 
 import { type AssetCodec, type AssetRecord, DEFAULT_CODEC } from "./asset-codec.js";
 import { Data, KEY_SEP, PATH_SEP, parseKey, splitPath, toKey, type Unsub } from "./data.js";
+
+type AssetNameSlot = Asset | Asset[];
+const EMPTY_ASSETS: readonly Asset[] = Object.freeze([]);
+const ASSET_HASH_THRESHOLD = 12;
 
 export class Asset {
   private readonly _name: string;
   private readonly _value: unknown;
   private _parent: Asset | null = null;
   private readonly _children: readonly Asset[];
-  private readonly _nameIndex: ReadonlyMap<string, readonly number[]>;
+  private readonly _named: Map<string, AssetNameSlot> | null;
+  private readonly _hasOverlap: boolean;
 
   constructor(name: string, value: unknown, children: Asset[]) {
     this._name = name;
     this._value = value === undefined ? null : value;
-    this._children = Object.freeze([...children]);
-    const map = new Map<string, number[]>();
-    for (let i = 0; i < this._children.length; i++) {
-      const ch = this._children[i];
+    const len = children.length;
+    if (len === 0) {
+      this._children = EMPTY_ASSETS;
+      this._named = null;
+      this._hasOverlap = false;
+      return;
+    }
+    const frozen = Object.freeze([...children]);
+    this._children = frozen;
+    if (len <= ASSET_HASH_THRESHOLD) {
+      for (let i = 0; i < len; i++) frozen[i]._parent = this;
+      this._named = null;
+      this._hasOverlap = false;
+      return;
+    }
+    const map = new Map<string, AssetNameSlot>();
+    let hasOverlap = false;
+    for (let i = 0; i < len; i++) {
+      const ch = frozen[i];
       ch._parent = this;
-      if (ch._name) {
-        let arr = map.get(ch._name);
-        if (!arr) {
-          arr = [];
-          map.set(ch._name, arr);
+      const nm = ch._name;
+      if (nm) {
+        const existing = map.get(nm);
+        if (existing === undefined) {
+          map.set(nm, ch);
+        } else {
+          hasOverlap = true;
+          if (Array.isArray(existing)) existing.push(ch);
+          else map.set(nm, [existing, ch]);
         }
-        arr.push(i);
       }
     }
-    this._nameIndex = map;
+    this._named = map.size > 0 ? map : null;
+    this._hasOverlap = hasOverlap;
   }
 
   // --- factories ---
 
   static fromData(root: Data): Asset {
     const build = (node: Data): Asset => {
-      const ch = node.children().map(build);
+      const ch: Asset[] = [];
+      for (const c of node) ch.push(build(c));
       return new Asset(node.name(), node.get(), ch);
     };
     return build(root);
@@ -85,7 +115,7 @@ export class Asset {
   toData(depth: number = -1): Data {
     const build = (node: Asset, curDepth: number): Data => {
       const d = new Data(node._name, node._value);
-      if (curDepth !== 0) {
+      if (curDepth !== 0 && node._children.length > 0) {
         const next = curDepth < 0 ? -1 : curDepth - 1;
         for (const ch of node._children) d.insert(build(ch, next));
       }
@@ -94,7 +124,7 @@ export class Asset {
     return build(this, depth);
   }
 
-  // --- read-only navigation & value access (mirrors Data read API) ---
+  // --- read-only navigation & value access ---
 
   name(): string {
     return this._name;
@@ -125,22 +155,40 @@ export class Asset {
   }
 
   keyOf(child: Asset, keySep: string = KEY_SEP): string {
-    const pos = this._children.indexOf(child);
+    const children = this._children;
+    const pos = children.indexOf(child);
     if (pos < 0) return "";
-    if (!child._name) return toKey("", pos, keySep);
-    const positions = this._nameIndex.get(child._name);
-    const ov = positions ? positions.indexOf(pos) : 0;
-    return toKey(child._name, ov < 0 ? 0 : ov, keySep);
+    const nm = child._name;
+    if (!nm) return toKey("", pos, keySep);
+    const named = this._named;
+    if (named !== null) {
+      const slot = named.get(nm);
+      if (slot === undefined || !Array.isArray(slot)) return nm;
+      const ov = slot.indexOf(child);
+      return toKey(nm, ov < 0 ? 0 : ov, keySep);
+    }
+    let total = 0;
+    let rank = 0;
+    for (let i = 0; i < children.length; i++) {
+      if (children[i]._name === nm) {
+        if (i === pos) rank = total;
+        total++;
+      }
+    }
+    return total <= 1 ? nm : toKey(nm, rank, keySep);
   }
 
   count(name?: string): number {
-    if (name === undefined) return this._children.length;
-    if (name === "") {
+    const children = this._children;
+    if (name === undefined) return children.length;
+    if (name === "" || this._named === null) {
       let c = 0;
-      for (const ch of this._children) if (ch._name === "") c++;
+      for (let i = 0; i < children.length; i++) if (children[i]._name === name) c++;
       return c;
     }
-    return this._nameIndex.get(name)?.length ?? 0;
+    const slot = this._named.get(name);
+    if (slot === undefined) return 0;
+    return Array.isArray(slot) ? slot.length : 1;
   }
 
   size(): number {
@@ -152,27 +200,68 @@ export class Asset {
   }
 
   child(keyOrIndex: number | string, overlap: number = 0): Asset | null {
-    if (typeof keyOrIndex === "number") {
-      let idx = keyOrIndex < 0 ? keyOrIndex + this._children.length : keyOrIndex;
-      return idx >= 0 && idx < this._children.length ? this._children[idx] : null;
+    if (typeof keyOrIndex === "string") {
+      if (keyOrIndex.length === 0) return this.child(overlap);
+      const named = this._named;
+      if (named !== null) {
+        const slot = named.get(keyOrIndex);
+        if (slot === undefined) return null;
+        if (!this._hasOverlap || !Array.isArray(slot)) {
+          return overlap === 0 || overlap === -1 ? (slot as Asset) : null;
+        }
+        const ov = overlap < 0 ? overlap + slot.length : overlap;
+        return ov >= 0 && ov < slot.length ? slot[ov] : null;
+      }
+      const children = this._children;
+      const len = children.length;
+      if (len === 0) return null;
+      if (overlap === 0) {
+        for (let i = 0; i < len; i++) {
+          if (children[i]._name === keyOrIndex) return children[i];
+        }
+        return null;
+      }
+      if (overlap > 0) {
+        let seen = 0;
+        for (let i = 0; i < len; i++) {
+          if (children[i]._name === keyOrIndex) {
+            if (seen === overlap) return children[i];
+            seen++;
+          }
+        }
+        return null;
+      }
+      let target = -1 - overlap;
+      for (let i = len - 1; i >= 0; i--) {
+        if (children[i]._name === keyOrIndex) {
+          if (target === 0) return children[i];
+          target--;
+        }
+      }
+      return null;
     }
-    if (keyOrIndex === "") return this.child(overlap);
-    const positions = this._nameIndex.get(keyOrIndex);
-    if (!positions || positions.length === 0) return null;
-    let ov = overlap < 0 ? overlap + positions.length : overlap;
-    return ov >= 0 && ov < positions.length ? this._children[positions[ov]] : null;
+    const children = this._children;
+    const len = children.length;
+    if (len === 0) return null;
+    const idx = keyOrIndex < 0 ? keyOrIndex + len : keyOrIndex;
+    return idx >= 0 && idx < len ? children[idx] : null;
   }
 
   children(nameOrOffset: string | number = 0, limit: number = -1): Asset[] {
+    const children = this._children;
+    if (children.length === 0) return [];
     if (typeof nameOrOffset === "string") {
-      if (nameOrOffset === "") return this._children.filter((c) => c._name === "");
-      return (this._nameIndex.get(nameOrOffset) ?? []).map((i) => this._children[i]);
+      if (nameOrOffset === "" || this._named === null) {
+        return children.filter((c) => c._name === nameOrOffset);
+      }
+      const slot = this._named.get(nameOrOffset);
+      if (slot === undefined) return [];
+      return Array.isArray(slot) ? [...slot] : [slot];
     }
-    const n = this._children.length;
-    let offset = nameOrOffset < 0 ? Math.max(0, n + nameOrOffset) : nameOrOffset;
+    const n = children.length;
+    const offset = nameOrOffset < 0 ? Math.max(0, n + nameOrOffset) : nameOrOffset;
     if (offset >= n) return [];
-    if (limit < 0) return this._children.slice(offset);
-    return this._children.slice(offset, offset + limit);
+    return limit < 0 ? children.slice(offset) : children.slice(offset, offset + limit);
   }
 
   childEntries(offset: number = 0, limit: number = -1): Array<{ key: string; asset: Asset }> {
@@ -188,9 +277,9 @@ export class Asset {
       if (ch._name) {
         const ov = seen.get(ch._name) ?? 0;
         seen.set(ch._name, ov + 1);
-        key = toKey(ch._name, ov);
+        key = ov === 0 ? ch._name : `${ch._name}#${ov}`;
       } else {
-        key = toKey("", i);
+        key = `#${i}`;
       }
       if (i >= start && i < end) out.push({ key, asset: ch });
     }
@@ -222,20 +311,77 @@ export class Asset {
   }
 
   findKey(key: string, keySep: string = KEY_SEP): Asset | null {
+    if (key.indexOf(keySep) === -1) {
+      const named = this._named;
+      if (named !== null) {
+        const slot = named.get(key);
+        if (slot === undefined) return null;
+        return this._hasOverlap && Array.isArray(slot) ? slot[0] : (slot as Asset);
+      }
+      const children = this._children;
+      for (let i = 0; i < children.length; i++) {
+        if (children[i]._name === key) return children[i];
+      }
+      return null;
+    }
     const [name, idx] = parseKey(key, keySep);
     return !name ? this.child(idx) : this.child(name, idx);
   }
 
   find(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
-    let cur: Asset | null = this;
-    for (const seg of splitPath(path, pathSep)) {
-      if (!cur) return null;
-      cur = cur.findKey(seg, keySep);
+    const len = path.length;
+    if (len === 0) return this;
+    let cur: Asset = this;
+    if (path.indexOf(keySep) === -1) {
+      let start = 0;
+      while (start < len) {
+        const end = path.indexOf(pathSep, start);
+        const segEnd = end === -1 ? len : end;
+        if (segEnd > start) {
+          const seg = start === 0 && segEnd === len ? path : path.slice(start, segEnd);
+          const named = cur._named;
+          if (named !== null) {
+            const slot = named.get(seg);
+            if (slot === undefined) return null;
+            cur = cur._hasOverlap && Array.isArray(slot) ? slot[0] : (slot as Asset);
+          } else {
+            const children = cur._children;
+            const clen = children.length;
+            let found: Asset | null = null;
+            for (let i = 0; i < clen; i++) {
+              if (children[i]._name === seg) {
+                found = children[i];
+                break;
+              }
+            }
+            if (found === null) return null;
+            cur = found;
+          }
+        }
+        if (end === -1) break;
+        start = end + 1;
+      }
+      return cur;
+    }
+    let start = 0;
+    while (start < len) {
+      const end = path.indexOf(pathSep, start);
+      const segEnd = end === -1 ? len : end;
+      if (segEnd > start) {
+        const seg = start === 0 && segEnd === len ? path : path.slice(start, segEnd);
+        const nxt = cur.findKey(seg, keySep);
+        if (!nxt) return null;
+        cur = nxt;
+      }
+      if (end === -1) break;
+      start = end + 1;
     }
     return cur;
   }
 
-  at = this.find.bind(this); // Read-only: matches C++ Node<Asset>::at
+  at(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
+    return this.find(path, pathSep, keySep);
+  }
 
   has(key: string): boolean {
     return this.findKey(key) !== null;

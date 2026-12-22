@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import inspect
-from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Tuple, Union
 
 from .data import Data, data as global_data
 
@@ -93,6 +93,14 @@ def infer_input_schema(fn: Callable[..., Any]) -> Dict[str, Any]:
     return {"type": "object", "properties": props, "required": required}
 
 
+def _analyze_fn(fn: Callable[..., Any]) -> Tuple[Optional[FrozenSet[str]], bool]:
+    """Extract accepted keyword parameter names (None if **kwargs) and async flag once at reg time."""
+    sig = inspect.signature(fn)
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    param_names = None if has_var_kw else frozenset(sig.parameters.keys())
+    return param_names, inspect.iscoroutinefunction(fn)
+
+
 @dataclass
 class CommandEntry:
     name: str
@@ -102,6 +110,8 @@ class CommandEntry:
     output_schema: Dict[str, Any]
     origin: str = "local"  # "local" or remote peer/mount id
     raw: bool = False  # True if fn takes (ctx, in_data, out_data)
+    param_names: Optional[FrozenSet[str]] = field(default=None, repr=False)
+    is_async: bool = field(default=False, repr=False)
 
     def to_meta(self) -> Dict[str, Any]:
         return {
@@ -122,7 +132,8 @@ class CommandRegistry:
     def __init__(self, root_getter: Callable[[], Data] = global_data.root) -> None:
         self._root_getter = root_getter
         self._local: Dict[str, CommandEntry] = {}
-        self._remote: Dict[str, Tuple[CommandEntry, RemoteRunner]] = {}
+        # name -> (origin -> (entry, runner)) so multiple connected peers never clobber each other
+        self._remote: Dict[str, Dict[str, Tuple[CommandEntry, RemoteRunner]]] = {}
         self._listeners: List[Callable[[str, str, Optional[Dict[str, Any]]], None]] = []
 
     def _factory_root(self) -> Data:
@@ -175,6 +186,7 @@ class CommandRegistry:
             schema_in = input_schema if input_schema is not None else (
                 {"type": "object", "properties": {}} if raw else infer_input_schema(func)
             )
+            param_names, is_async = (None, inspect.iscoroutinefunction(func)) if raw else _analyze_fn(func)
             entry = CommandEntry(
                 name=key,
                 fn=func,
@@ -183,6 +195,8 @@ class CommandRegistry:
                 output_schema=output_schema or {"type": "object"},
                 origin="local",
                 raw=raw,
+                param_names=param_names,
+                is_async=is_async,
             )
             self._local[key] = entry
             self._sync_entry_to_data(entry)
@@ -230,6 +244,9 @@ class CommandRegistry:
             if input_schema is not None
             else (infer_input_schema(new_fn) if (fn is not None and not new_raw) else existing.input_schema)
         )
+        param_names, is_async = (
+            (None, inspect.iscoroutinefunction(new_fn)) if new_raw else _analyze_fn(new_fn)
+        )
         entry = CommandEntry(
             name=key,
             fn=new_fn,
@@ -238,6 +255,8 @@ class CommandRegistry:
             output_schema=output_schema if output_schema is not None else existing.output_schema,
             origin="local",
             raw=new_raw,
+            param_names=param_names,
+            is_async=is_async,
         )
         self._local[key] = entry
         self._sync_entry_to_data(entry)
@@ -255,6 +274,12 @@ class CommandRegistry:
 
     # --- remote peer command mirroring ---
 
+    def _pick_remote(self, key: str) -> Optional[Tuple[CommandEntry, RemoteRunner]]:
+        by_origin = self._remote.get(key)
+        if not by_origin:
+            return None
+        return next(iter(by_origin.values()))
+
     def reg_remote(self, meta: Dict[str, Any], origin: str, runner: RemoteRunner) -> None:
         name = meta["name"]
         entry = CommandEntry(
@@ -265,37 +290,47 @@ class CommandRegistry:
             output_schema=meta.get("output_schema", {"type": "object"}),
             origin=origin,
         )
-        existed = name in self._remote
-        self._remote[name] = (entry, runner)
+        by_origin = self._remote.get(name)
+        existed = bool(by_origin)
+        if by_origin is None:
+            by_origin = {}
+            self._remote[name] = by_origin
+        by_origin[origin] = (entry, runner)
         if name not in self._local:
             self._sync_entry_to_data(entry)
         self._notify("update" if existed else "reg", name, entry.to_meta())
 
     def unreg_remote(self, name: str, origin: Optional[str] = None) -> None:
-        cur = self._remote.get(name)
-        if cur is None:
+        by_origin = self._remote.get(name)
+        if not by_origin:
             return
-        if origin is not None and cur[0].origin != origin:
-            return
+        if origin is not None:
+            if origin not in by_origin:
+                return
+            del by_origin[origin]
+            if by_origin:
+                return
         del self._remote[name]
         if name not in self._local:
             self._remove_entry_from_data(name)
         self._notify("unreg", name, None)
 
     def clear_remote_origin(self, origin: str) -> None:
-        names = [k for k, (entry, _r) in self._remote.items() if entry.origin == origin]
+        names = [k for k, by_origin in list(self._remote.items()) if origin in by_origin]
         for name in names:
             self.unreg_remote(name, origin)
 
     # --- introspection ---
 
     def has(self, key: str) -> bool:
-        return key in self._local or key in self._remote
+        return key in self._local or self._pick_remote(key) is not None
 
     def keys(self, prefix: str = "", local_only: bool = False) -> List[str]:
         all_keys = set(self._local.keys())
         if not local_only:
-            all_keys.update(self._remote.keys())
+            for k, by_origin in self._remote.items():
+                if by_origin:
+                    all_keys.add(k)
         out = sorted(all_keys)
         if prefix:
             out = [k for k in out if k.startswith(prefix)]
@@ -304,8 +339,9 @@ class CommandRegistry:
     def describe(self, key: str) -> Optional[Dict[str, Any]]:
         if key in self._local:
             return self._local[key].to_meta()
-        if key in self._remote:
-            return self._remote[key][0].to_meta()
+        picked = self._pick_remote(key)
+        if picked is not None:
+            return picked[0].to_meta()
         return None
 
     def list_meta(self, local_only: bool = False) -> List[Dict[str, Any]]:
@@ -331,8 +367,9 @@ class CommandRegistry:
 
         if key in self._local:
             return await self._run_local(self._local[key], merged)
-        if key in self._remote:
-            _entry, runner = self._remote[key]
+        picked = self._pick_remote(key)
+        if picked is not None:
+            _entry, runner = picked
             return await runner(key, merged)
         return Result.fail(f"command not found: {key}", code=-3)
 
@@ -355,14 +392,16 @@ class CommandRegistry:
                     return ret
                 return Result.ok(out_d.to_native() if ret is None else ret)
 
-            sig = inspect.signature(fn)
-            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-            if has_var_kw:
-                call_kwargs = params
+            pnames = entry.param_names
+            if pnames is None or not params:
+                ret = fn(**params) if params else fn()
             else:
-                call_kwargs = {k: v for k, v in params.items() if k in sig.parameters}
-            ret = fn(**call_kwargs)
-            if inspect.isawaitable(ret):
+                # Fast path: skip allocating a filtered dict when all keys are valid params
+                if pnames.issuperset(params):
+                    ret = fn(**params)
+                else:
+                    ret = fn(**{k: v for k, v in params.items() if k in pnames})
+            if entry.is_async or inspect.isawaitable(ret):
                 ret = await ret
             if isinstance(ret, Result):
                 return ret

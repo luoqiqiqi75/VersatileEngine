@@ -170,6 +170,7 @@ export class VeLink {
   private _unsubFlush: Unsub | null = null;
   private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private _stateListeners: Array<(connected: boolean) => void> = [];
+  private _onCmdSync: (() => void) | null = null;
 
   constructor(url: string, mountPath: string = "", options: ConnectOptions = {}) {
     this.url = url;
@@ -208,6 +209,14 @@ export class VeLink {
     this._closed = false;
     return new Promise((resolve, reject) => {
       let settled = false;
+      let cmdSyncDone = false;
+      const cmdSyncPromise = new Promise<void>((res) => {
+        this._onCmdSync = () => {
+          cmdSyncDone = true;
+          this._onCmdSync = null;
+          res();
+        };
+      });
       const factory = this._opts.socketFactory ?? createWebSocketAdapter;
       const sock = factory(this.url);
       this._sock = sock;
@@ -227,6 +236,12 @@ export class VeLink {
             }
           } else if (this._opts.subscribeRoot) {
             await this.subscribe("");
+          } else if (!cmdSyncDone) {
+            // Wait briefly for server's initial cmd.sync (fallback for legacy servers)
+            await Promise.race([
+              cmdSyncPromise,
+              new Promise<void>((r) => setTimeout(r, 150)),
+            ]);
           }
           if (!settled) {
             settled = true;
@@ -295,13 +310,13 @@ export class VeLink {
     });
     const payload = resp.data as Record<string, unknown> | undefined;
     if (payload && payload.wire) {
-      const target = p ? this._mountNode().at(p) : this._mountNode();
       batch(() => {
+        const target = p ? this._mountNode().at(p) : this._mountNode();
         target.copy(Data.fromWireTree(payload.wire as WireNode), COPY_STRICT | COPY_UPDATE);
       }, this._origin);
     } else if (payload && payload.tree !== undefined) {
-      const target = p ? this._mountNode().at(p) : this._mountNode();
       batch(() => {
+        const target = p ? this._mountNode().at(p) : this._mountNode();
         target.fromNative(payload.tree, COPY_STRICT | COPY_UPDATE);
       }, this._origin);
     }
@@ -444,8 +459,8 @@ export class VeLink {
     } else if ((ev === "data.changed" || ev === "node.changed") && "data" in msg) {
       // Compatibility with C++ VE snapshot pushes
       const p = normPath(String(msg.path ?? ""));
-      const target = p ? this._mountNode().at(p) : this._mountNode();
       batch(() => {
+        const target = p ? this._mountNode().at(p) : this._mountNode();
         target.fromNative(msg.data, COPY_STRICT | COPY_UPDATE);
       }, this._origin);
     } else if (ev === "cmd.sync") {
@@ -454,6 +469,7 @@ export class VeLink {
       for (const meta of list) {
         this._cmd.regRemote(meta, this._origin, (k, p) => this.callRemoteCmd(k, p));
       }
+      this._onCmdSync?.();
     } else if (ev === "cmd.reg" || ev === "cmd.update") {
       const meta = msg.command as CommandMeta | undefined;
       if (meta) {

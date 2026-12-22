@@ -86,7 +86,8 @@ interface LocalEntry {
 export class CommandRegistry {
   private _rootGetter: () => Data;
   private _local = new Map<string, LocalEntry>();
-  private _remote = new Map<string, { meta: CommandMeta; runner: RemoteRunner }>();
+  // name -> (origin -> { meta, runner }) so multiple connections can expose the same command safely
+  private _remote = new Map<string, Map<string, { meta: CommandMeta; runner: RemoteRunner }>>();
   private _listeners: Array<(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta) => void> = [];
 
   constructor(rootGetter: () => Data = globalData.root) {
@@ -193,6 +194,13 @@ export class CommandRegistry {
 
   // --- remote peer mirroring ---
 
+  private _pickRemote(key: string): { meta: CommandMeta; runner: RemoteRunner } | undefined {
+    const byOrigin = this._remote.get(key);
+    if (!byOrigin || byOrigin.size === 0) return undefined;
+    for (const v of byOrigin.values()) return v;
+    return undefined;
+  }
+
   regRemote(meta: CommandMeta, origin: string, runner: RemoteRunner): void {
     const fullMeta: CommandMeta = {
       name: meta.name,
@@ -201,44 +209,54 @@ export class CommandRegistry {
       output_schema: meta.output_schema ?? { type: "object" },
       origin,
     };
-    const existed = this._remote.has(meta.name);
-    this._remote.set(meta.name, { meta: fullMeta, runner });
+    let byOrigin = this._remote.get(meta.name);
+    const existed = Boolean(byOrigin && byOrigin.size > 0);
+    if (!byOrigin) {
+      byOrigin = new Map();
+      this._remote.set(meta.name, byOrigin);
+    }
+    byOrigin.set(origin, { meta: fullMeta, runner });
     if (!this._local.has(meta.name)) this._syncToData(fullMeta);
     this._notify(existed ? "update" : "reg", meta.name, fullMeta);
   }
 
   unregRemote(name: string, origin?: string): void {
-    const cur = this._remote.get(name);
-    if (!cur) return;
-    if (origin !== undefined && cur.meta.origin !== origin) return;
+    const byOrigin = this._remote.get(name);
+    if (!byOrigin) return;
+    if (origin !== undefined) {
+      if (!byOrigin.delete(origin)) return;
+      if (byOrigin.size > 0) return;
+    }
     this._remote.delete(name);
     if (!this._local.has(name)) this._removeFromData(name);
     this._notify("unreg", name);
   }
 
   clearRemoteOrigin(origin: string): void {
-    for (const [k, v] of [...this._remote.entries()]) {
-      if (v.meta.origin === origin) this.unregRemote(k, origin);
+    for (const [k, byOrigin] of [...this._remote.entries()]) {
+      if (byOrigin.has(origin)) this.unregRemote(k, origin);
     }
   }
 
   // --- introspection ---
 
   has(key: string): boolean {
-    return this._local.has(key) || this._remote.has(key);
+    return this._local.has(key) || this._pickRemote(key) !== undefined;
   }
 
   keys(prefix: string = "", localOnly: boolean = false): string[] {
     const set = new Set<string>(this._local.keys());
     if (!localOnly) {
-      for (const k of this._remote.keys()) set.add(k);
+      for (const [k, byOrigin] of this._remote.entries()) {
+        if (byOrigin.size > 0) set.add(k);
+      }
     }
     const sorted = [...set].sort();
     return prefix ? sorted.filter((k) => k.startsWith(prefix)) : sorted;
   }
 
   describe(key: string): CommandMeta | null {
-    return this._local.get(key)?.meta ?? this._remote.get(key)?.meta ?? null;
+    return this._local.get(key)?.meta ?? this._pickRemote(key)?.meta ?? null;
   }
 
   listMeta(localOnly: boolean = false): CommandMeta[] {
@@ -257,7 +275,7 @@ export class CommandRegistry {
   async run<T = unknown>(key: string, params: Record<string, unknown> = {}): Promise<Result<T>> {
     const local = this._local.get(key);
     if (local) return this._runLocal<T>(local, params);
-    const remote = this._remote.get(key);
+    const remote = this._pickRemote(key);
     if (remote) return (await remote.runner(key, params)) as Result<T>;
     return Result.fail<T>(`command not found: ${key}`, -3);
   }
