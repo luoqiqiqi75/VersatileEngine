@@ -21,7 +21,7 @@ for p in (str(HERE), str(PY_ROOT)):
         sys.path.insert(0, p)
 
 from mlp import TinyMLP, make_datasets  # noqa: E402
-from ve import Asset, Data, asset, batch, cmd, create_app, d, default_hub  # noqa: E402
+from ve import Asset, Data, asset, batch, cmd, create_app, d  # noqa: E402
 
 
 class Trainer:
@@ -166,7 +166,7 @@ def build_app():
     from fastapi.responses import FileResponse
     from fastapi.staticfiles import StaticFiles
 
-    app = create_app(default_hub, lifespan=lifespan)
+    app = create_app(lifespan=lifespan)
     app.mount("/ve-js", StaticFiles(directory=str(HERE.parents[1] / "js" / "ve" / "dist")), name="ve-js")
     app.mount("/static", StaticFiles(directory=str(HERE / "frontend")), name="static")
 

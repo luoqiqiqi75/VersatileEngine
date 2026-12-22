@@ -1,9 +1,19 @@
 /**
  * Swappable transport-agnostic VE Sync client for Browser & Node.js.
  * Uses standard WebSocket by default (zero third-party dependencies).
+ * All internal protocol frames, wire codecs, and RPC multiplexing use ES2022 `#private` slots.
  */
 
-import { type CommandMeta, CommandRegistry, Result, command as globalCommand } from "./command.js";
+import {
+  type CommandMeta,
+  CommandRegistry,
+  Result,
+  _clearRemoteOrigin,
+  _listCommandMeta,
+  _regRemoteCommand,
+  _unregRemoteCommand,
+  command as globalCommand,
+} from "./command.js";
 import {
   COPY_STRICT,
   COPY_UPDATE,
@@ -13,21 +23,27 @@ import {
   Data,
   type DataEvent,
   type Unsub,
-  type WireNode,
-  addBatchFlushHook,
+  _addBatchFlushHook,
+  _currentBatchDepth,
   batch,
-  currentBatchDepth,
   data as globalData,
   splitPath,
 } from "./data.js";
 
-export interface DeltaOp {
+type WireTuple =
+  | [name: string]
+  | [name: string, value: unknown]
+  | [name: string, value: unknown, children: WireTuple[]];
+
+type WirePayload = WireTuple | { n?: string; v?: unknown; c?: WirePayload[] };
+
+interface DeltaOp {
   op: "set" | "add" | "remove" | "clear";
   path: string;
   value?: unknown;
   key?: string;
   index?: number;
-  wire?: WireNode | null;
+  wire?: WirePayload | null;
 }
 
 export interface SocketAdapter {
@@ -39,7 +55,7 @@ export interface SocketAdapter {
   onError(fn: (err: unknown) => void): void;
 }
 
-export function createWebSocketAdapter(url: string): SocketAdapter {
+function createWebSocketAdapter(url: string): SocketAdapter {
   const WS = globalThis.WebSocket;
   if (!WS) throw new Error("Global WebSocket not available; provide a custom socketFactory");
   const ws = new WS(url);
@@ -67,6 +83,43 @@ function normPath(path: string): string {
   return splitPath(path).join("/");
 }
 
+function encodeWireTree(node: Data, depth: number = -1, autoIgnore: boolean = false): WireTuple {
+  const nm = node.name();
+  const val = node.get();
+  if (depth !== 0 && !node.empty()) {
+    const nextDepth = depth < 0 ? -1 : depth - 1;
+    const ch: WireTuple[] = [];
+    for (const c of node) {
+      if (autoIgnore && c.name().startsWith("_")) continue;
+      ch.push(encodeWireTree(c, nextDepth, autoIgnore));
+    }
+    if (ch.length > 0) return [nm, val, ch];
+  }
+  if (val === null) return [nm];
+  return [nm, val];
+}
+
+function decodeWireTree(wire: WirePayload): Data {
+  if (Array.isArray(wire)) {
+    const name = wire.length > 0 ? String(wire[0] ?? "") : "";
+    const val = wire.length > 1 ? wire[1] : null;
+    const node = new Data(name, val);
+    if (wire.length > 2 && Array.isArray(wire[2])) {
+      for (let i = 0; i < wire[2].length; i++) {
+        node.insert(decodeWireTree(wire[2][i]));
+      }
+    }
+    return node;
+  }
+  const node = new Data(wire.n ?? "", wire.v === undefined ? null : wire.v);
+  if (wire.c && wire.c.length > 0) {
+    for (let i = 0; i < wire.c.length; i++) {
+      node.insert(decodeWireTree(wire.c[i]));
+    }
+  }
+  return node;
+}
+
 function eventToDelta(ev: DataEvent): DeltaOp | null {
   if (ev.signal === DATA_CHANGED) {
     return { op: "set", path: ev.path, value: ev.value };
@@ -78,7 +131,7 @@ function eventToDelta(ev: DataEvent): DeltaOp | null {
       path: ev.path,
       key: ev.key,
       index: ev.index,
-      wire: child ? child.toWireTree() : null,
+      wire: child ? encodeWireTree(child) : null,
     };
   }
   if (ev.signal === DATA_REMOVED) {
@@ -88,7 +141,7 @@ function eventToDelta(ev: DataEvent): DeltaOp | null {
   return null;
 }
 
-export function applyDelta(root: Data, delta: DeltaOp, origin?: string): void {
+function applyDelta(root: Data, delta: DeltaOp, origin?: string): void {
   const p = normPath(delta.path ?? "");
   batch(() => {
     if (delta.op === "set") {
@@ -97,7 +150,7 @@ export function applyDelta(root: Data, delta: DeltaOp, origin?: string): void {
     } else if (delta.op === "add") {
       const parent = p ? root.at(p) : root;
       if (delta.wire) {
-        const incoming = Data.fromWireTree(delta.wire);
+        const incoming = decodeWireTree(delta.wire);
         const existing = delta.key ? parent.findKey(delta.key) : null;
         if (existing) {
           existing.copy(incoming, COPY_STRICT | COPY_UPDATE);
@@ -149,33 +202,33 @@ export class VeLink {
     deltaOpsReceived: 0,
   };
 
-  private _opts: Required<Pick<ConnectOptions, "subscribeRoot" | "reconnect" | "reconnectMs" | "timeoutMs">> &
+  #opts: Required<Pick<ConnectOptions, "subscribeRoot" | "reconnect" | "reconnectMs" | "timeoutMs">> &
     Pick<ConnectOptions, "subscribePaths" | "socketFactory">;
-  private _rootGetter: () => Data;
-  private _cmd: CommandRegistry;
-  private _origin: string;
-  private _sock: SocketAdapter | null = null;
-  private _connected = false;
-  private _closed = false;
-  private _nextId = 1;
-  private _pending = new Map<
+  #rootGetter: () => Data;
+  #cmd: CommandRegistry;
+  #origin: string;
+  #sock: SocketAdapter | null = null;
+  #connected = false;
+  #closed = false;
+  #nextId = 1;
+  #pending = new Map<
     number,
     { resolve: (msg: Record<string, unknown>) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
-  private _subscriptions = new Set<string>();
-  private _queuedOutbound: DeltaOp[] = [];
-  private _outboundScheduled = false;
-  private _unsubBubble: Unsub | null = null;
-  private _unsubCmd: Unsub | null = null;
-  private _unsubFlush: Unsub | null = null;
-  private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private _stateListeners: Array<(connected: boolean) => void> = [];
-  private _onCmdSync: (() => void) | null = null;
+  #subscriptions = new Set<string>();
+  #queuedOutbound: DeltaOp[] = [];
+  #outboundScheduled = false;
+  #unsubBubble: Unsub | null = null;
+  #unsubCmd: Unsub | null = null;
+  #unsubFlush: Unsub | null = null;
+  #reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  #stateListeners: Array<(connected: boolean) => void> = [];
+  #onCmdSync: (() => void) | null = null;
 
   constructor(url: string, mountPath: string = "", options: ConnectOptions = {}) {
     this.url = url;
     this.mountPath = normPath(mountPath);
-    this._opts = {
+    this.#opts = {
       subscribeRoot: options.subscribeRoot ?? true,
       subscribePaths: options.subscribePaths,
       reconnect: options.reconnect ?? true,
@@ -183,61 +236,59 @@ export class VeLink {
       timeoutMs: options.timeoutMs ?? 15000,
       socketFactory: options.socketFactory,
     };
-    this._rootGetter = options.rootGetter ?? globalData.root;
-    this._cmd = options.registry ?? globalCommand;
-    this._origin = `link:${this.mountPath || "root"}:${Math.random().toString(36).slice(2, 8)}`;
+    this.#rootGetter = options.rootGetter ?? globalData.root;
+    this.#cmd = options.registry ?? globalCommand;
+    this.#origin = `link:${this.mountPath || "root"}:${Math.random().toString(36).slice(2, 8)}`;
   }
 
   get connected(): boolean {
-    return this._connected;
+    return this.#connected;
   }
 
   onStateChange(fn: (connected: boolean) => void): Unsub {
-    this._stateListeners.push(fn);
+    this.#stateListeners.push(fn);
     return () => {
-      const idx = this._stateListeners.indexOf(fn);
-      if (idx >= 0) this._stateListeners.splice(idx, 1);
+      const idx = this.#stateListeners.indexOf(fn);
+      if (idx >= 0) this.#stateListeners.splice(idx, 1);
     };
   }
 
-  private _mountNode(): Data {
-    const root = this._rootGetter();
+  #mountNode(): Data {
+    const root = this.#rootGetter();
     return this.mountPath ? root.at(this.mountPath) : root;
   }
 
   connect(): Promise<this> {
-    this._closed = false;
+    this.#closed = false;
     return new Promise((resolve, reject) => {
       let settled = false;
       let cmdSyncDone = false;
       const cmdSyncPromise = new Promise<void>((res) => {
-        this._onCmdSync = () => {
+        this.#onCmdSync = () => {
           cmdSyncDone = true;
-          this._onCmdSync = null;
+          this.#onCmdSync = null;
           res();
         };
       });
-      const factory = this._opts.socketFactory ?? createWebSocketAdapter;
+      const factory = this.#opts.socketFactory ?? createWebSocketAdapter;
       const sock = factory(this.url);
-      this._sock = sock;
+      this.#sock = sock;
 
       sock.onOpen(async () => {
-        this._connected = true;
-        for (const fn of [...this._stateListeners]) fn(true);
-        this._attachLocalHooks();
+        this.#connected = true;
+        for (const fn of [...this.#stateListeners]) fn(true);
+        this.#attachLocalHooks();
 
-        // Announce our local commands to server
-        this._send({ event: "cmd.sync", commands: this._cmd.listMeta(true) });
+        this.#send({ event: "cmd.sync", commands: _listCommandMeta(this.#cmd, true) });
 
         try {
-          if (this._opts.subscribePaths && this._opts.subscribePaths.length > 0) {
-            for (const p of this._opts.subscribePaths) {
+          if (this.#opts.subscribePaths && this.#opts.subscribePaths.length > 0) {
+            for (const p of this.#opts.subscribePaths) {
               await this.subscribe(p);
             }
-          } else if (this._opts.subscribeRoot) {
+          } else if (this.#opts.subscribeRoot) {
             await this.subscribe("");
           } else if (!cmdSyncDone) {
-            // Wait briefly for server's initial cmd.sync (fallback for legacy servers)
             await Promise.race([
               cmdSyncPromise,
               new Promise<void>((r) => setTimeout(r, 150)),
@@ -260,7 +311,7 @@ export class VeLink {
         this.stats.messagesReceived += 1;
         try {
           const msg = JSON.parse(text) as Record<string, unknown>;
-          void this._handleIncoming(msg);
+          void this.#handleIncoming(msg);
         } catch {
           // ignore malformed frame
         }
@@ -274,64 +325,64 @@ export class VeLink {
       });
 
       sock.onClose(() => {
-        this._connected = false;
-        for (const fn of [...this._stateListeners]) fn(false);
-        this._rejectAllPending(new Error("Disconnected"));
-        this._cmd.clearRemoteOrigin(this._origin);
-        if (!this._closed && this._opts.reconnect) {
-          this._reconnectTimer = setTimeout(() => {
-            if (!this._closed) void this.connect().catch(() => {});
-          }, this._opts.reconnectMs);
+        this.#connected = false;
+        for (const fn of [...this.#stateListeners]) fn(false);
+        this.#rejectAllPending(new Error("Disconnected"));
+        _clearRemoteOrigin(this.#cmd, this.#origin);
+        if (!this.#closed && this.#opts.reconnect) {
+          this.#reconnectTimer = setTimeout(() => {
+            if (!this.#closed) void this.connect().catch(() => {});
+          }, this.#opts.reconnectMs);
         }
       });
     });
   }
 
   close(): void {
-    this._closed = true;
-    if (this._reconnectTimer) {
-      clearTimeout(this._reconnectTimer);
-      this._reconnectTimer = null;
+    this.#closed = true;
+    if (this.#reconnectTimer) {
+      clearTimeout(this.#reconnectTimer);
+      this.#reconnectTimer = null;
     }
-    this._detachLocalHooks();
-    this._rejectAllPending(new Error("Closed"));
-    this._cmd.clearRemoteOrigin(this._origin);
-    this._sock?.close();
-    this._sock = null;
-    this._connected = false;
+    this.#detachLocalHooks();
+    this.#rejectAllPending(new Error("Closed"));
+    _clearRemoteOrigin(this.#cmd, this.#origin);
+    this.#sock?.close();
+    this.#sock = null;
+    this.#connected = false;
   }
 
   async subscribe(remotePath: string = "", depth: number = -1, immediate: boolean = true): Promise<void> {
     const p = normPath(remotePath);
-    this._subscriptions.add(p);
-    const resp = await this.request({
+    this.#subscriptions.add(p);
+    const resp = await this.#request({
       op: "subscribe",
       params: { path: p, depth, immediate, delta: true },
     });
     const payload = resp.data as Record<string, unknown> | undefined;
     if (payload && payload.wire) {
       batch(() => {
-        const target = p ? this._mountNode().at(p) : this._mountNode();
-        target.copy(Data.fromWireTree(payload.wire as WireNode), COPY_STRICT | COPY_UPDATE);
-      }, this._origin);
+        const target = p ? this.#mountNode().at(p) : this.#mountNode();
+        target.copy(decodeWireTree(payload.wire as WirePayload), COPY_STRICT | COPY_UPDATE);
+      }, this.#origin);
     } else if (payload && payload.tree !== undefined) {
       batch(() => {
-        const target = p ? this._mountNode().at(p) : this._mountNode();
+        const target = p ? this.#mountNode().at(p) : this.#mountNode();
         target.fromNative(payload.tree, COPY_STRICT | COPY_UPDATE);
-      }, this._origin);
+      }, this.#origin);
     }
   }
 
   async unsubscribe(remotePath: string = ""): Promise<void> {
     const p = normPath(remotePath);
-    this._subscriptions.delete(p);
-    if (this._connected) {
-      await this.request({ op: "unsubscribe", params: { path: p } });
+    this.#subscriptions.delete(p);
+    if (this.#connected) {
+      await this.#request({ op: "unsubscribe", params: { path: p } });
     }
   }
 
-  async callRemoteCmd(key: string, params: Record<string, unknown>): Promise<Result> {
-    const resp = await this.request({ cmd: key, params });
+  async #callRemoteCmd(key: string, params: Record<string, unknown>): Promise<Result> {
+    const resp = await this.#request({ cmd: key, params });
     return new Result(
       typeof resp.code === "number" ? resp.code : 0,
       typeof resp.message === "string" ? resp.message : "",
@@ -339,50 +390,49 @@ export class VeLink {
     );
   }
 
-  request(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  #request(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
-      if (!this._sock || !this._connected) {
+      if (!this.#sock || !this.#connected) {
         reject(new Error("Not connected"));
         return;
       }
-      const id = this._nextId++;
+      const id = this.#nextId++;
       const timer = setTimeout(() => {
-        this._pending.delete(id);
-        reject(new Error(`Request timeout (${this._opts.timeoutMs}ms)`));
-      }, this._opts.timeoutMs);
-      this._pending.set(id, { resolve, reject, timer });
-      this._send({ ...payload, id });
+        this.#pending.delete(id);
+        reject(new Error(`Request timeout (${this.#opts.timeoutMs}ms)`));
+      }, this.#opts.timeoutMs);
+      this.#pending.set(id, { resolve, reject, timer });
+      this.#send({ ...payload, id });
     });
   }
 
-  private _send(payload: Record<string, unknown>): void {
-    if (!this._sock || !this._connected) return;
+  #send(payload: Record<string, unknown>): void {
+    if (!this.#sock || !this.#connected) return;
     const text = JSON.stringify(payload);
     this.stats.bytesSent += text.length;
-    this._sock.send(text);
+    this.#sock.send(text);
   }
 
-  private _attachLocalHooks(): void {
-    this._detachLocalHooks();
-    const mountNode = this._mountNode();
+  #attachLocalHooks(): void {
+    this.#detachLocalHooks();
+    const mountNode = this.#mountNode();
     mountNode.watch(true);
-    this._unsubBubble = mountNode.onActivated((ev) => this._onLocalMutation(ev));
-    this._unsubCmd = this._cmd.onChange((op, name, meta) => this._onLocalCmdChange(op, name, meta));
-    this._unsubFlush = addBatchFlushHook(() => this._flushOutbound());
+    this.#unsubBubble = mountNode.onActivated((ev) => this.#onLocalMutation(ev));
+    this.#unsubCmd = this.#cmd.onChange((op, name, meta) => this.#onLocalCmdChange(op, name, meta));
+    this.#unsubFlush = _addBatchFlushHook(() => this.#flushOutbound());
   }
 
-  private _detachLocalHooks(): void {
-    this._unsubBubble?.();
-    this._unsubBubble = null;
-    this._unsubCmd?.();
-    this._unsubCmd = null;
-    this._unsubFlush?.();
-    this._unsubFlush = null;
+  #detachLocalHooks(): void {
+    this.#unsubBubble?.();
+    this.#unsubBubble = null;
+    this.#unsubCmd?.();
+    this.#unsubCmd = null;
+    this.#unsubFlush?.();
+    this.#unsubFlush = null;
   }
 
-  private _onLocalMutation(ev: DataEvent): void {
-    if (!this._connected || ev.origin === this._origin) return;
-    if (ev.path.startsWith("_ve/")) return;
+  #onLocalMutation(ev: DataEvent): void {
+    if (!this.#connected || ev.origin === this.#origin) return;
     const delta = eventToDelta(ev);
     if (!delta) return;
     if (this.mountPath) {
@@ -391,101 +441,97 @@ export class VeLink {
         delta.path = delta.path.slice(this.mountPath.length + 1);
       }
     }
-    this._queuedOutbound.push(delta);
-    if (currentBatchDepth() === 0 && !this._outboundScheduled) {
-      this._outboundScheduled = true;
-      queueMicrotask(() => this._flushOutbound());
+    this.#queuedOutbound.push(delta);
+    if (_currentBatchDepth() === 0 && !this.#outboundScheduled) {
+      this.#outboundScheduled = true;
+      queueMicrotask(() => this.#flushOutbound());
     }
   }
 
-  private _flushOutbound(): void {
-    this._outboundScheduled = false;
-    if (!this._connected || this._queuedOutbound.length === 0) return;
-    const ops = this._queuedOutbound;
-    this._queuedOutbound = [];
+  #flushOutbound(): void {
+    this.#outboundScheduled = false;
+    if (!this.#connected || this.#queuedOutbound.length === 0) return;
+    const ops = this.#queuedOutbound;
+    this.#queuedOutbound = [];
     if (ops.length === 1) {
-      this._send({ event: "data.delta", ...ops[0] });
+      this.#send({ event: "data.delta", ...ops[0] });
     } else {
-      this._send({ event: "data.batch", ops });
+      this.#send({ event: "data.batch", ops });
     }
   }
 
-  private _onLocalCmdChange(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta): void {
-    if (!this._connected) return;
+  #onLocalCmdChange(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta): void {
+    if (!this.#connected) return;
     if (meta && meta.origin !== "local") return;
     if (op === "unreg") {
-      this._send({ event: "cmd.unreg", name });
+      this.#send({ event: "cmd.unreg", name });
     } else if (meta) {
-      this._send({ event: `cmd.${op}`, command: meta });
+      this.#send({ event: `cmd.${op}`, command: meta });
     }
   }
 
-  private async _handleIncoming(msg: Record<string, unknown>): Promise<void> {
-    // 1. Reply to our pending request
+  async #handleIncoming(msg: Record<string, unknown>): Promise<void> {
     if ("code" in msg && "id" in msg && !("cmd" in msg) && !("op" in msg)) {
       const id = msg.id as number;
-      const pending = this._pending.get(id);
+      const pending = this.#pending.get(id);
       if (pending) {
         clearTimeout(pending.timer);
-        this._pending.delete(id);
+        this.#pending.delete(id);
         pending.resolve(msg);
       }
       return;
     }
 
-    // 2. Reverse RPC from server -> execute our local command & reply
     if ("cmd" in msg) {
-      const res = await this._cmd.run(
+      const res = await this.#cmd.run(
         String(msg.cmd),
         (msg.params as Record<string, unknown>) ?? {}
       );
       const reply: Record<string, unknown> = res.toJSON();
       if ("id" in msg) reply.id = msg.id;
-      this._send(reply);
+      this.#send(reply);
       return;
     }
 
-    // 3. Push events
     const ev = msg.event;
     if (ev === "data.delta") {
       this.stats.deltaOpsReceived += 1;
-      applyDelta(this._mountNode(), msg as unknown as DeltaOp, this._origin);
+      applyDelta(this.#mountNode(), msg as unknown as DeltaOp, this.#origin);
     } else if (ev === "data.batch") {
       const ops = (msg.ops as DeltaOp[]) ?? [];
       this.stats.deltaOpsReceived += ops.length;
       batch(() => {
-        for (const opItem of ops) applyDelta(this._mountNode(), opItem, this._origin);
-      }, this._origin);
+        for (const opItem of ops) applyDelta(this.#mountNode(), opItem, this.#origin);
+      }, this.#origin);
     } else if ((ev === "data.changed" || ev === "node.changed") && "data" in msg) {
-      // Compatibility with C++ VE snapshot pushes
       const p = normPath(String(msg.path ?? ""));
       batch(() => {
-        const target = p ? this._mountNode().at(p) : this._mountNode();
+        const target = p ? this.#mountNode().at(p) : this.#mountNode();
         target.fromNative(msg.data, COPY_STRICT | COPY_UPDATE);
-      }, this._origin);
+      }, this.#origin);
     } else if (ev === "cmd.sync") {
-      this._cmd.clearRemoteOrigin(this._origin);
+      _clearRemoteOrigin(this.#cmd, this.#origin);
       const list = (msg.commands as CommandMeta[]) ?? [];
       for (const meta of list) {
-        this._cmd.regRemote(meta, this._origin, (k, p) => this.callRemoteCmd(k, p));
+        _regRemoteCommand(this.#cmd, meta, this.#origin, (k, p) => this.#callRemoteCmd(k, p));
       }
-      this._onCmdSync?.();
+      this.#onCmdSync?.();
     } else if (ev === "cmd.reg" || ev === "cmd.update") {
       const meta = msg.command as CommandMeta | undefined;
       if (meta) {
-        this._cmd.regRemote(meta, this._origin, (k, p) => this.callRemoteCmd(k, p));
+        _regRemoteCommand(this.#cmd, meta, this.#origin, (k, p) => this.#callRemoteCmd(k, p));
       }
     } else if (ev === "cmd.unreg") {
-      this._cmd.unregRemote(String(msg.name ?? ""), this._origin);
+      _unregRemoteCommand(this.#cmd, String(msg.name ?? ""), this.#origin);
     }
   }
 
-  private _rejectAllPending(err: Error): void {
-    for (const [, p] of this._pending) {
+  #rejectAllPending(err: Error): void {
+    for (const [, p] of this.#pending) {
       clearTimeout(p.timer);
       p.reject(err);
     }
-    this._pending.clear();
+    this.#pending.clear();
   }
 }
 

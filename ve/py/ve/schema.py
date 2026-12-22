@@ -25,7 +25,7 @@ class SchemaFormat(Protocol):
     def to_data(self, node: Data, raw: Any, copy_flags: int = COPY_DEFAULT) -> bool: ...
 
 
-class JsonFormat:
+class _JsonFormat:
     def from_data(
         self,
         node: Data,
@@ -46,7 +46,7 @@ class JsonFormat:
         return True
 
 
-class BinFormat:
+class _BinFormat:
     """Unified VEBN v1 binary schema shared by C++ BinS/Asset, Python, and JS (optional GZIP)."""
 
     def from_data(
@@ -102,8 +102,8 @@ class BinFormat:
 class SchemaRegistry:
     def __init__(self) -> None:
         self._formats: Dict[str, SchemaFormat] = {}
-        self.register("json", JsonFormat())
-        self.register("bin", BinFormat())
+        self.register("json", _JsonFormat())
+        self.register("bin", _BinFormat())
 
     def register(self, name: str, fmt: SchemaFormat) -> None:
         self._formats[name.lower()] = fmt

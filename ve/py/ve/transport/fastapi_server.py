@@ -124,9 +124,7 @@ def attach_to(
 
     @app.get("/asset/{mount_path:path}")
     async def ve_asset_get(mount_path: str, compress: bool = False) -> Response:
-        shard = assets.get_shard(mount_path)
-        if shard is None:
-            shard = assets.find(mount_path)
+        shard = assets.find(mount_path)
         if shard is None:
             return JSONResponse({"error": f"asset not found: {mount_path}"}, status_code=404)
         return Response(content=shard.to_bytes(compress=compress), media_type="application/octet-stream")

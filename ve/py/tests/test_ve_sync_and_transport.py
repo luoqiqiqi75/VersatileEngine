@@ -147,3 +147,49 @@ def test_fastapi_http_and_ws_adapter() -> None:
         assert len(push["ops"]) == 2
         assert push["ops"][0]["path"] == "robot/joints/#0/pos"
         assert push["ops"][0]["value"] == 0.99
+
+
+def test_encapsulation_and_awaitable_once() -> None:
+    import asyncio
+    from ve import DATA_ADDED, Asset, a, asset, cmd, d, data
+
+    data.reset()
+    cmd.clear()
+    asset.unmount_all()
+
+    # 1. Command registration does not pollute d().ls() with '_ve'
+    cmd.reg("demo.ping", lambda: "pong", desc="Ping")
+    assert d().ls() == []
+    assert cmd.list() == ["demo.ping"]
+
+    # 2. Internal wire / remote sync methods are not exposed on public surfaces
+    node = d("sensor/temp")
+    assert not hasattr(node, "to_wire_tree")
+    assert not hasattr(Data, "from_wire_tree")
+    assert not hasattr(node, "then")
+    assert not hasattr(cmd, "reg_remote")
+    assert not hasattr(cmd, "unreg_remote")
+    assert not hasattr(cmd, "clear_remote_origin")
+    assert not hasattr(asset, "get_shard")
+
+    # 3. Virtual mount directories & awaitable once()
+    asset.mount("knowledge/law", Asset.from_native({"宪法": "1982"}, "法律"))
+    asset.mount("knowledge/taxonomy", Asset.from_native({"动物界": 1}, "分类"))
+    assert a().ls() == ["knowledge"]
+    assert a("knowledge").ls() == ["law", "taxonomy"]
+    assert a("knoledge") is None
+
+    async def _exercise_once() -> None:
+        fut_chg = node.once()
+        asyncio.get_running_loop().call_soon(lambda: node.set(36.8))
+        ev = await fut_chg
+        assert ev.value == 36.8
+
+        items = d("items")
+        fut_add = items.once(DATA_ADDED)
+        asyncio.get_running_loop().call_soon(lambda: items.append("item1").set(7))
+        add_ev = await fut_add
+        assert add_ev.key == "item1"
+
+    asyncio.run(_exercise_once())
+    asset.unmount_all()

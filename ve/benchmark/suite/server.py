@@ -29,7 +29,7 @@ PY_ROOT = HERE.parents[1] / "py"
 if str(PY_ROOT) not in sys.path:
     sys.path.insert(0, str(PY_ROOT))
 
-from ve import Asset, CommandRegistry, Data, asset, batch, cmd, create_app, d, default_hub, schema  # noqa: E402
+from ve import Asset, CommandRegistry, Data, asset, batch, cmd, create_app, d, schema  # noqa: E402
 
 
 # ============================================================================
@@ -411,8 +411,7 @@ async def cmd_py_cmd(cmd_count: int = 1000, calls: int = 20000) -> Dict[str, Any
     plain_unreg_ms = (time.perf_counter() - t0) * 1000
 
     # --- 2. VE CommandRegistry ---
-    local_root = Data("")
-    vr = CommandRegistry(lambda: local_root)
+    vr = CommandRegistry()
     t0 = time.perf_counter()
     for i in range(n_cmd):
         vr.reg(f"op.{i}", lambda a=0, b=0: a + b, desc=f"op {i}")
@@ -511,7 +510,7 @@ async def lifespan(_app):
 
 
 def build_app():
-    app = create_app(default_hub, lifespan=lifespan)
+    app = create_app(lifespan=lifespan)
 
     @app.middleware("http")
     async def no_cache_static(request: Request, call_next):

@@ -16,7 +16,6 @@ export {
   Data,
   KEY_SEP,
   PATH_SEP,
-  addBatchFlushHook,
   batch,
   d,
   data,
@@ -26,11 +25,9 @@ export {
   type DataEvent,
   type Listener,
   type Unsub,
-  type WireNode,
 } from "./data.js";
 
 export { Asset, AssetMountTable, a, asset, type AssetExportOptions } from "./asset.js";
-export { gzipCompress, gzipDecompress, isGzip } from "./bin-format.js";
 
 export {
   CMD_SEP,
@@ -42,12 +39,9 @@ export {
   type CommandMeta,
   type CommandRegOptions,
   type RawCommandHandler,
-  type RemoteRunner,
 } from "./command.js";
 
 export {
-  BinFormat,
-  JsonFormat,
   SchemaRegistry,
   schema,
   type BinSchemaOptions,
@@ -57,13 +51,10 @@ export {
 
 export {
   VeLink,
-  applyDelta,
   connect,
-  createWebSocketAdapter,
   mount,
   unmount,
   type ConnectOptions,
-  type DeltaOp,
   type LinkStats,
   type SocketAdapter,
 } from "./sync.js";

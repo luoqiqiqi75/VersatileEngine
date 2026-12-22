@@ -1,8 +1,9 @@
 /**
  * Pure TypeScript VE Command layer — CRUD registry + schema + bidirectional RPC.
+ * All internal maps and remote sync hooks are encapsulated via ES2022 `#private` slots.
  */
 
-import { Data, data as globalData, type Unsub } from "./data.js";
+import { Data, type Unsub } from "./data.js";
 
 export const CMD_SEP = ".";
 
@@ -75,7 +76,9 @@ export interface CommandRegOptions {
 
 export type CommandHandler<P = Record<string, any>> = (params: P) => unknown | Promise<unknown>;
 export type RawCommandHandler = (ctx: Data, input: Data, output: Data) => unknown | Promise<unknown>;
-export type RemoteRunner = (key: string, params: Record<string, unknown>) => Promise<Result>;
+
+/** @internal */
+export type _RemoteRunner = (key: string, params: Record<string, unknown>) => Promise<Result>;
 
 interface LocalEntry {
   meta: CommandMeta;
@@ -83,44 +86,41 @@ interface LocalEntry {
   raw: boolean;
 }
 
+/** @internal */
+export let _regRemoteCommand!: (
+  reg: CommandRegistry,
+  meta: CommandMeta,
+  origin: string,
+  runner: _RemoteRunner
+) => void;
+/** @internal */
+export let _unregRemoteCommand!: (reg: CommandRegistry, name: string, origin?: string) => void;
+/** @internal */
+export let _clearRemoteOrigin!: (reg: CommandRegistry, origin: string) => void;
+/** @internal */
+export let _listCommandMeta!: (reg: CommandRegistry, localOnly?: boolean) => CommandMeta[];
+
 export class CommandRegistry {
-  private _rootGetter: () => Data;
-  private _local = new Map<string, LocalEntry>();
-  // name -> (origin -> { meta, runner }) so multiple connections can expose the same command safely
-  private _remote = new Map<string, Map<string, { meta: CommandMeta; runner: RemoteRunner }>>();
-  private _listeners: Array<(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta) => void> = [];
+  #local = new Map<string, LocalEntry>();
+  #remote = new Map<string, Map<string, { meta: CommandMeta; runner: _RemoteRunner }>>();
+  #listeners: Array<(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta) => void> = [];
 
-  constructor(rootGetter: () => Data = globalData.root) {
-    this._rootGetter = rootGetter;
+  static {
+    _regRemoteCommand = (reg, meta, origin, runner) => reg.#regRemote(meta, origin, runner);
+    _unregRemoteCommand = (reg, name, origin) => reg.#unregRemote(name, origin);
+    _clearRemoteOrigin = (reg, origin) => reg.#clearRemoteOrigin(origin);
+    _listCommandMeta = (reg, localOnly = false) => reg.#listMeta(localOnly);
   }
 
-  private _factoryRoot(): Data {
-    return this._rootGetter().at("_ve/factory/cmd");
-  }
-
-  private _syncToData(meta: CommandMeta): void {
-    const path = meta.name.replaceAll(CMD_SEP, "/");
-    const node = this._factoryRoot().at(path);
-    node.set(meta.origin);
-    const inst = node.at("instruction");
-    inst.set("description", meta.description);
-    inst.set("input_schema", meta.input_schema);
-    inst.set("output_schema", meta.output_schema);
-  }
-
-  private _removeFromData(name: string): void {
-    this._factoryRoot().erase(name.replaceAll(CMD_SEP, "/"));
-  }
-
-  private _notify(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta): void {
-    for (const fn of [...this._listeners]) fn(op, name, meta);
+  #notify(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta): void {
+    for (const fn of [...this.#listeners]) fn(op, name, meta);
   }
 
   onChange(fn: (op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta) => void): Unsub {
-    this._listeners.push(fn);
+    this.#listeners.push(fn);
     return () => {
-      const idx = this._listeners.indexOf(fn);
-      if (idx >= 0) this._listeners.splice(idx, 1);
+      const idx = this.#listeners.indexOf(fn);
+      if (idx >= 0) this.#listeners.splice(idx, 1);
     };
   }
 
@@ -131,18 +131,14 @@ export class CommandRegistry {
     fn: CommandHandler<P>,
     opts?: (Omit<CommandRegOptions, "raw"> & { raw?: false }) | string
   ): this;
-  reg(
-    key: string,
-    fn: RawCommandHandler,
-    opts: CommandRegOptions & { raw: true }
-  ): this;
+  reg(key: string, fn: RawCommandHandler, opts: CommandRegOptions & { raw: true }): this;
   reg<P = Record<string, any>>(
     key: string,
     fn: CommandHandler<P> | RawCommandHandler,
     opts: CommandRegOptions | string = {}
   ): this {
     const options: CommandRegOptions = typeof opts === "string" ? { description: opts } : opts;
-    const existed = this._local.has(key);
+    const existed = this.#local.has(key);
     const meta: CommandMeta = {
       name: key,
       description: options.description ?? options.desc ?? "",
@@ -150,9 +146,12 @@ export class CommandRegistry {
       output_schema: options.output_schema ?? { type: "object" },
       origin: "local",
     };
-    this._local.set(key, { meta, fn: fn as CommandHandler<any> | RawCommandHandler, raw: Boolean(options.raw) });
-    this._syncToData(meta);
-    this._notify(existed ? "update" : "reg", key, meta);
+    this.#local.set(key, {
+      meta,
+      fn: fn as CommandHandler<any> | RawCommandHandler,
+      raw: Boolean(options.raw),
+    });
+    this.#notify(existed ? "update" : "reg", key, meta);
     return this;
   }
 
@@ -162,7 +161,7 @@ export class CommandRegistry {
     opts: CommandRegOptions | string = {}
   ): boolean {
     const options: CommandRegOptions = typeof opts === "string" ? { description: opts } : opts;
-    const existing = this._local.get(key);
+    const existing = this.#local.get(key);
     if (!existing) {
       if (!fn) return false;
       this.reg(key, fn as CommandHandler<P>, options as Omit<CommandRegOptions, "raw">);
@@ -175,33 +174,31 @@ export class CommandRegistry {
       output_schema: options.output_schema ?? existing.meta.output_schema,
       origin: "local",
     };
-    this._local.set(key, {
+    this.#local.set(key, {
       meta,
       fn: (fn as CommandHandler<any> | RawCommandHandler) ?? existing.fn,
       raw: options.raw ?? existing.raw,
     });
-    this._syncToData(meta);
-    this._notify("update", key, meta);
+    this.#notify("update", key, meta);
     return true;
   }
 
   unreg(key: string): boolean {
-    if (!this._local.delete(key)) return false;
-    if (!this._remote.has(key)) this._removeFromData(key);
-    this._notify("unreg", key);
+    if (!this.#local.delete(key)) return false;
+    this.#notify("unreg", key);
     return true;
   }
 
-  // --- remote peer mirroring ---
+  // --- internal remote peer mirroring ---
 
-  private _pickRemote(key: string): { meta: CommandMeta; runner: RemoteRunner } | undefined {
-    const byOrigin = this._remote.get(key);
+  #pickRemote(key: string): { meta: CommandMeta; runner: _RemoteRunner } | undefined {
+    const byOrigin = this.#remote.get(key);
     if (!byOrigin || byOrigin.size === 0) return undefined;
     for (const v of byOrigin.values()) return v;
     return undefined;
   }
 
-  regRemote(meta: CommandMeta, origin: string, runner: RemoteRunner): void {
+  #regRemote(meta: CommandMeta, origin: string, runner: _RemoteRunner): void {
     const fullMeta: CommandMeta = {
       name: meta.name,
       description: meta.description ?? "",
@@ -209,45 +206,49 @@ export class CommandRegistry {
       output_schema: meta.output_schema ?? { type: "object" },
       origin,
     };
-    let byOrigin = this._remote.get(meta.name);
+    let byOrigin = this.#remote.get(meta.name);
     const existed = Boolean(byOrigin && byOrigin.size > 0);
     if (!byOrigin) {
       byOrigin = new Map();
-      this._remote.set(meta.name, byOrigin);
+      this.#remote.set(meta.name, byOrigin);
     }
     byOrigin.set(origin, { meta: fullMeta, runner });
-    if (!this._local.has(meta.name)) this._syncToData(fullMeta);
-    this._notify(existed ? "update" : "reg", meta.name, fullMeta);
+    this.#notify(existed ? "update" : "reg", meta.name, fullMeta);
   }
 
-  unregRemote(name: string, origin?: string): void {
-    const byOrigin = this._remote.get(name);
+  #unregRemote(name: string, origin?: string): void {
+    const byOrigin = this.#remote.get(name);
     if (!byOrigin) return;
     if (origin !== undefined) {
       if (!byOrigin.delete(origin)) return;
       if (byOrigin.size > 0) return;
     }
-    this._remote.delete(name);
-    if (!this._local.has(name)) this._removeFromData(name);
-    this._notify("unreg", name);
+    this.#remote.delete(name);
+    this.#notify("unreg", name);
   }
 
-  clearRemoteOrigin(origin: string): void {
-    for (const [k, byOrigin] of [...this._remote.entries()]) {
-      if (byOrigin.has(origin)) this.unregRemote(k, origin);
+  #clearRemoteOrigin(origin: string): void {
+    for (const [k, byOrigin] of [...this.#remote.entries()]) {
+      if (byOrigin.has(origin)) this.#unregRemote(k, origin);
     }
+  }
+
+  #listMeta(localOnly: boolean = false): CommandMeta[] {
+    return this.keys("", localOnly)
+      .map((k) => this.describe(k))
+      .filter((m): m is CommandMeta => m !== null);
   }
 
   // --- introspection ---
 
   has(key: string): boolean {
-    return this._local.has(key) || this._pickRemote(key) !== undefined;
+    return this.#local.has(key) || this.#pickRemote(key) !== undefined;
   }
 
   keys(prefix: string = "", localOnly: boolean = false): string[] {
-    const set = new Set<string>(this._local.keys());
+    const set = new Set<string>(this.#local.keys());
     if (!localOnly) {
-      for (const [k, byOrigin] of this._remote.entries()) {
+      for (const [k, byOrigin] of this.#remote.entries()) {
         if (byOrigin.size > 0) set.add(k);
       }
     }
@@ -255,32 +256,30 @@ export class CommandRegistry {
     return prefix ? sorted.filter((k) => k.startsWith(prefix)) : sorted;
   }
 
-  describe(key: string): CommandMeta | null {
-    return this._local.get(key)?.meta ?? this._pickRemote(key)?.meta ?? null;
+  list(prefix: string = ""): string[] {
+    return this.keys(prefix);
   }
 
-  listMeta(localOnly: boolean = false): CommandMeta[] {
-    return this.keys("", localOnly)
-      .map((k) => this.describe(k))
-      .filter((m): m is CommandMeta => m !== null);
+  describe(key: string): CommandMeta | null {
+    return this.#local.get(key)?.meta ?? this.#pickRemote(key)?.meta ?? null;
   }
 
   clear(): void {
-    this._local.clear();
-    this._remote.clear();
+    this.#local.clear();
+    this.#remote.clear();
   }
 
   // --- execution ---
 
   async run<T = unknown>(key: string, params: Record<string, unknown> = {}): Promise<Result<T>> {
-    const local = this._local.get(key);
-    if (local) return this._runLocal<T>(local, params);
-    const remote = this._pickRemote(key);
+    const local = this.#local.get(key);
+    if (local) return this.#runLocal<T>(local, params);
+    const remote = this.#pickRemote(key);
     if (remote) return (await remote.runner(key, params)) as Result<T>;
     return Result.fail<T>(`command not found: ${key}`, -3);
   }
 
-  private async _runLocal<T>(entry: LocalEntry, params: Record<string, unknown>): Promise<Result<T>> {
+  async #runLocal<T>(entry: LocalEntry, params: Record<string, unknown>): Promise<Result<T>> {
     try {
       if (entry.raw) {
         const ctx = new Data("_ctx");

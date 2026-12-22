@@ -9,6 +9,8 @@ import {
   COPY_DEFAULT,
   COPY_STRICT,
   COPY_UPDATE,
+  DATA_ADDED,
+  Data,
   a,
   asset,
   cmd,
@@ -273,4 +275,56 @@ test("unified bin schema <-> Asset interop + GZIP compression & checksum auto-de
   assert.equal(lawShard.path(), "");
   assert.equal(a("knoledge"), null);
   asset.unmountAll();
+});
+
+test("encapsulation & idiomatic Promise once() (zero leaked _private / WireTree / thenChanged / _ve)", async () => {
+  data.reset();
+  cmd.clear();
+  asset.unmountAll();
+
+  // 1. Registering commands never pollutes d().ls() with internal '_ve' node
+  cmd.reg("demo.ping", () => "pong", "Ping");
+  assert.deepEqual(d().ls(), []);
+  assert.deepEqual(cmd.list(), ["demo.ping"]);
+
+  // 2. Zero _private properties or internal methods on Data / Asset / CommandRegistry
+  const node = d("sensor/temp");
+  assert.deepEqual(Object.keys(node), []);
+  for (const prop of Object.getOwnPropertyNames(Data.prototype)) {
+    assert.equal(prop.startsWith("_"), false, `Leaked Data method: ${prop}`);
+  }
+  assert.equal("toWireTree" in node, false);
+  assert.equal("fromWireTree" in Data, false);
+  assert.equal("thenChanged" in node, false);
+  assert.equal("then" in node, false);
+
+  const shard = Asset.fromNative({ a: 1 }, "s");
+  assert.deepEqual(Object.keys(shard), []);
+  for (const prop of Object.getOwnPropertyNames(Asset.prototype)) {
+    assert.equal(prop.startsWith("_"), false, `Leaked Asset method: ${prop}`);
+  }
+  for (const prop of Object.getOwnPropertyNames(Asset)) {
+    assert.equal(prop.startsWith("_"), false, `Leaked static Asset member: ${prop}`);
+  }
+  for (const prop of Object.getOwnPropertyNames( cmd.constructor.prototype )) {
+    assert.equal(prop.startsWith("_"), false, `Leaked CommandRegistry method: ${prop}`);
+  }
+  assert.equal("regRemote" in cmd, false);
+  assert.equal("unregRemote" in cmd, false);
+  assert.equal("clearRemoteOrigin" in cmd, false);
+
+  // 3. Idiomatic Promise once() + callback once() + safe async return of Data (not Thenable!)
+  const returnedNode = await (async () => node)();
+  assert.equal(returnedNode, node);
+
+  const pChanged = node.once();
+  queueMicrotask(() => node.set(42.5));
+  const ev = await pChanged;
+  assert.equal(ev.value, 42.5);
+
+  const listNode = d("items");
+  const pAdded = listNode.once(DATA_ADDED);
+  queueMicrotask(() => listNode.append("x").set(1));
+  const addEv = await pAdded;
+  assert.equal(addEv.key, "x");
 });

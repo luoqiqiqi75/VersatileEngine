@@ -10,24 +10,24 @@
 
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import { Asset, a, asset } from "./asset.js";
-import { type CommandMeta, cmd } from "./command.js";
+import { type CommandMeta, _listCommandMeta, cmd } from "./command.js";
 import {
   DATA_ADDED,
   DATA_CHANGED,
   DATA_REMOVED,
   Data,
-  addBatchFlushHook,
-  currentBatchDepth,
+  _addBatchFlushHook,
+  _currentBatchDepth,
   d,
 } from "./data.js";
 
 function createCoalescedNotify(onStoreChange: () => void): () => void {
   let pendingInBatch = false;
   return () => {
-    if (currentBatchDepth() > 0) {
+    if (_currentBatchDepth() > 0) {
       if (pendingInBatch) return;
       pendingInBatch = true;
-      const unsub = addBatchFlushHook(() => {
+      const unsub = _addBatchFlushHook(() => {
         unsub();
         pendingInBatch = false;
         onStoreChange();
@@ -179,7 +179,7 @@ export function useCommands(prefix: string = ""): CommandMeta[] {
 
   const getSnapshot = useCallback(() => {
     if (cacheRef.current.prefix !== prefix || cacheRef.current.version !== versionRef.current) {
-      const all = cmd.listMeta();
+      const all = _listCommandMeta(cmd);
       cacheRef.current = {
         prefix,
         version: versionRef.current,

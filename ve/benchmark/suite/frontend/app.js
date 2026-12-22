@@ -522,12 +522,13 @@ async function runDataMix() {
   }
 
   const benchRoot = new Data("");
+  const benchCmd = new CommandRegistry();
   const veLink = new VeLink(wsUrl, "", {
     subscribeRoot: false,
     subscribePaths: ["bench"],
     reconnect: false,
     rootGetter: () => benchRoot,
-    registry: new CommandRegistry(() => benchRoot),
+    registry: benchCmd,
   });
   await veLink.connect();
 
@@ -546,7 +547,7 @@ async function runDataMix() {
   for (let tick = 1; tick <= ticks; tick++) {
     const tStart = performance.now();
     const got = new Promise((r) => (resolveVe = r));
-    await veLink.callRemoteCmd("bench.ve_burst", { count: leaves, tick });
+    await benchCmd.run("bench.ve_burst", { count: leaves, tick });
     await got;
     veRtts.push(performance.now() - tStart);
   }
@@ -579,7 +580,7 @@ async function runDataMix() {
     subscribePaths: ["big"],
     reconnect: false,
     rootGetter: () => fullRoot,
-    registry: new CommandRegistry(() => fullRoot),
+    registry: new CommandRegistry(),
   });
   await fullLink.connect();
   const fullKB = fullLink.stats.bytesReceived / 1024;
@@ -592,7 +593,7 @@ async function runDataMix() {
     subscribePaths: ["big/g00"],
     reconnect: false,
     rootGetter: () => lazyRoot,
-    registry: new CommandRegistry(() => lazyRoot),
+    registry: new CommandRegistry(),
   });
   await lazyLink.connect();
   const lazyKB = lazyLink.stats.bytesReceived / 1024;
@@ -609,7 +610,7 @@ async function runDataMix() {
       subscribePaths: ["collab"],
       reconnect: false,
       rootGetter: () => r,
-      registry: new CommandRegistry(() => r),
+      registry: new CommandRegistry(),
     });
     await l.connect();
     let evs = 0;
@@ -626,16 +627,29 @@ async function runDataMix() {
 
   // Reconnect recovery
   const recRoot = new Data("");
+  let activeWs = null;
   const recLink = new VeLink(wsUrl, "", {
     subscribeRoot: false,
     subscribePaths: ["reconnect"],
     reconnect: true,
     reconnectMs: 120,
     rootGetter: () => recRoot,
-    registry: new CommandRegistry(() => recRoot),
+    registry: new CommandRegistry(),
+    socketFactory: (url) => {
+      const ws = new WebSocket(url);
+      activeWs = ws;
+      return {
+        send: (t) => ws.send(t),
+        close: () => ws.close(),
+        onOpen: (fn) => ws.addEventListener("open", () => fn()),
+        onMessage: (fn) => ws.addEventListener("message", (e) => fn(String(e.data))),
+        onClose: (fn) => ws.addEventListener("close", () => fn()),
+        onError: (fn) => ws.addEventListener("error", (e) => fn(e)),
+      };
+    },
   });
   await recLink.connect();
-  recLink._sock?.close();
+  activeWs?.close();
   await sleep(60);
   const bumpedVal = Math.floor(Math.random() * 9000) + 500;
   await cmd.run("bench.reconnect_bump", { value: bumpedVal });
@@ -753,8 +767,7 @@ async function runCmdJs() {
   const plainUnregMs = performance.now() - t0;
 
   // VE CommandRegistry
-  const localRoot = new Data("");
-  const reg = new CommandRegistry(() => localRoot);
+  const reg = new CommandRegistry();
   t0 = performance.now();
   for (let i = 0; i < nCmd; i++) reg.reg(`op.${i}`, ({ a, b }) => a + b, { desc: `op ${i}` });
   const veRegMs = performance.now() - t0;

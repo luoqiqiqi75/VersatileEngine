@@ -20,9 +20,9 @@ from .data import (
     DATA_REMOVED,
     Data,
     DataEvent,
-    add_batch_flush_hook,
+    _add_batch_flush_hook,
+    _current_batch_depth,
     batch,
-    current_batch_depth,
     data as global_data,
     split_path,
 )
@@ -44,12 +44,46 @@ def _is_under(path: str, sub: str) -> bool:
     return path == sub or path.startswith(sub + "/")
 
 
+def _encode_wire_tree(node: Data, depth: int = -1, auto_ignore: bool = False) -> List[Any]:
+    nm = node.name()
+    val = node.get()
+    if depth != 0 and not node.empty():
+        next_depth = -1 if depth < 0 else depth - 1
+        ch = [
+            _encode_wire_tree(c, next_depth, auto_ignore)
+            for c in node
+            if not (auto_ignore and c.name().startswith("_"))
+        ]
+        if ch:
+            return [nm, val, ch]
+    if val is None:
+        return [nm]
+    return [nm, val]
+
+
+def _decode_wire_tree(wire: Any) -> Data:
+    if isinstance(wire, list):
+        name = str(wire[0]) if len(wire) > 0 else ""
+        val = wire[1] if len(wire) > 1 else None
+        node = Data(name, val)
+        if len(wire) > 2 and wire[2]:
+            for ch_wire in wire[2]:
+                node.insert(_decode_wire_tree(ch_wire))
+        return node
+    node = Data(wire.get("n", ""), wire.get("v", None))
+    raw_c = wire.get("c")
+    if raw_c:
+        for ch_wire in raw_c:
+            node.insert(_decode_wire_tree(ch_wire))
+    return node
+
+
 def _event_to_delta(ev: DataEvent) -> Optional[Dict[str, Any]]:
     if ev.signal == DATA_CHANGED:
         return {"op": "set", "path": ev.path, "value": ev.value}
     if ev.signal == DATA_ADDED:
         child = ev.value
-        wire = child.to_wire_tree() if isinstance(child, Data) else None
+        wire = _encode_wire_tree(child) if isinstance(child, Data) else None
         return {
             "op": "add",
             "path": ev.path,
@@ -64,7 +98,7 @@ def _event_to_delta(ev: DataEvent) -> Optional[Dict[str, Any]]:
     return None
 
 
-def apply_delta(root: Data, delta: Dict[str, Any], origin: Optional[str] = None) -> None:
+def _apply_delta(root: Data, delta: Dict[str, Any], origin: Optional[str] = None) -> None:
     """Apply a single delta op onto root with echo-suppression origin."""
     op = delta.get("op")
     path = _norm_path(delta.get("path", ""))
@@ -78,7 +112,7 @@ def apply_delta(root: Data, delta: Dict[str, Any], origin: Optional[str] = None)
             key = delta.get("key", "")
             idx = delta.get("index", -1)
             if wire is not None:
-                incoming = Data.from_wire_tree(wire)
+                incoming = _decode_wire_tree(wire)
                 existing = parent.find_key(key) if key else None
                 if existing is not None:
                     existing.copy(incoming, COPY_STRICT | COPY_UPDATE)
@@ -139,7 +173,7 @@ class SyncHub:
         if self._unsub_cmd is None:
             self._unsub_cmd = self._cmd.on_change(self._on_cmd_change)
         if self._unsub_flush is None:
-            self._unsub_flush = add_batch_flush_hook(self._flush_all_deltas)
+            self._unsub_flush = _add_batch_flush_hook(self._flush_all_deltas)
 
     # --- peer lifecycle ---
 
@@ -148,10 +182,9 @@ class SyncHub:
         self._loop = asyncio.get_running_loop()
         session = _PeerSession(conn)
         self._peers[conn.peer_id] = session
-        # Announce our local commands to the newly connected peer
         await self._safe_send(
             conn,
-            {"event": "cmd.sync", "commands": self._cmd.list_meta(local_only=True)},
+            {"event": "cmd.sync", "commands": self._cmd._list_meta(local_only=True)},
         )
 
     def on_disconnect(self, peer_id: str) -> None:
@@ -161,14 +194,12 @@ class SyncHub:
                 if not fut.done():
                     fut.set_result(Result.fail("peer disconnected"))
             session.pending_rpc.clear()
-        self._cmd.clear_remote_origin(f"peer:{peer_id}")
+        self._cmd._clear_remote_origin(f"peer:{peer_id}")
 
     # --- bubbling -> delta broadcast ---
 
     def _on_root_activated(self, ev: DataEvent) -> None:
         if not self._peers:
-            return
-        if ev.path.startswith("_ve/"):
             return
         delta = _event_to_delta(ev)
         if delta is None:
@@ -187,7 +218,7 @@ class SyncHub:
                 continue
             session.queued_deltas.append(delta)
 
-        if current_batch_depth() == 0:
+        if _current_batch_depth() == 0:
             self._schedule_flush()
 
     def _schedule_flush(self) -> None:
@@ -276,21 +307,21 @@ class SyncHub:
             origin = f"peer:{peer_id}"
             runner = lambda k, p, pid=peer_id: self._call_peer_cmd(pid, k, p)
             if ev == "cmd.sync":
-                self._cmd.clear_remote_origin(origin)
+                self._cmd._clear_remote_origin(origin)
                 for meta in msg.get("commands", ()):
-                    self._cmd.reg_remote(meta, origin, runner)
+                    self._cmd._reg_remote(meta, origin, runner)
             elif ev in ("cmd.reg", "cmd.update"):
                 meta = msg.get("command")
                 if meta:
-                    self._cmd.reg_remote(meta, origin, runner)
+                    self._cmd._reg_remote(meta, origin, runner)
             elif ev == "cmd.unreg":
-                self._cmd.unreg_remote(msg.get("name", ""), origin)
+                self._cmd._unreg_remote(msg.get("name", ""), origin)
             elif ev == "data.delta":
-                apply_delta(self._root_getter(), msg, origin=peer_id)
+                _apply_delta(self._root_getter(), msg, origin=peer_id)
             elif ev == "data.batch":
                 with batch(origin=peer_id):
                     for op_item in msg.get("ops", ()):
-                        apply_delta(self._root_getter(), op_item, origin=peer_id)
+                        _apply_delta(self._root_getter(), op_item, origin=peer_id)
             return None
 
         req_id = msg.get("id")
@@ -347,7 +378,7 @@ class SyncHub:
             depth = params.get("depth", -1)
             wire = bool(params.get("wire", False))
             if wire:
-                return {"code": 0, "data": {"wire": node.to_wire_tree(depth, auto_ignore=True)}}
+                return {"code": 0, "data": {"wire": _encode_wire_tree(node, depth, auto_ignore=True)}}
             return {"code": 0, "data": {"tree": node.to_native(depth, auto_ignore=True)}}
 
         if op == "import":
@@ -355,7 +386,7 @@ class SyncHub:
             with batch(origin=peer_id):
                 node = root if not path else root.at(path)
                 if "wire" in params:
-                    node.copy(Data.from_wire_tree(params["wire"]), flags)
+                    node.copy(_decode_wire_tree(params["wire"]), flags)
                 else:
                     node.from_native(params.get("tree"), flags)
             return {"code": 0, "data": {"path": path}}
@@ -424,7 +455,7 @@ class SyncHub:
             if immediate:
                 node = root if not path else root.find(path)
                 if node is not None:
-                    data_out["wire"] = node.to_wire_tree(depth, auto_ignore=True)
+                    data_out["wire"] = _encode_wire_tree(node, depth, auto_ignore=True)
             return {"code": 0, "data": data_out}
 
         if op == "unsubscribe":
@@ -435,7 +466,7 @@ class SyncHub:
         if op == "commands":
             cmds = [
                 {"name": m["name"], "help": m.get("description", "")}
-                for m in self._cmd.list_meta()
+                for m in self._cmd._list_meta()
             ]
             return {"code": 0, "data": {"commands": cmds}}
 

@@ -65,17 +65,6 @@ class Asset:
                 idx[k] = tuple(v)
         self._named = idx if idx else None
 
-    @classmethod
-    def _virtual_dir(
-        cls,
-        name: str,
-        entries: List[Tuple[str, "Asset", bool]],
-    ) -> "Asset":
-        children = tuple(e[1] for e in entries)
-        mount_names = tuple(e[0] for e in entries)
-        adopt_flags = tuple(e[2] for e in entries)
-        return cls(name, None, children, None, mount_names, adopt_flags)
-
     # --- factories ---
 
     @classmethod
@@ -462,6 +451,13 @@ class Asset:
         return f"Asset(name={self._name!r}, value={self._value!r}, count={len(self._children)})"
 
 
+def _create_virtual_dir(name: str, entries: List[Tuple[str, Asset, bool]]) -> Asset:
+    children = tuple(e[1] for e in entries)
+    mount_names = tuple(e[0] for e in entries)
+    adopt_flags = tuple(e[2] for e in entries)
+    return Asset(name, None, children, None, mount_names, adopt_flags)
+
+
 _EMPTY_ROOT_ASSET = Asset("", None, ())
 
 
@@ -508,7 +504,7 @@ class AssetMountTable:
                 elif sub is not None:
                     sub_asset = _materialize(sub)
                     items.append((seg, shard if shard is not None else sub_asset, shard is None))
-            vdir = _EMPTY_ROOT_ASSET if not items else Asset._virtual_dir(node["name"], items)
+            vdir = _EMPTY_ROOT_ASSET if not items else _create_virtual_dir(node["name"], items)
             dirs[node["path"]] = vdir
             return vdir
 
@@ -547,9 +543,6 @@ class AssetMountTable:
 
     def mounts(self) -> List[str]:
         return list(self._mounts.keys())
-
-    def get_shard(self, mount_path: str) -> Optional[Asset]:
-        return self._mounts.get(self._norm(mount_path))
 
     def find(self, path: str = "") -> Optional[Asset]:
         norm = self._norm(path)

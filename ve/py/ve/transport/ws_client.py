@@ -17,7 +17,7 @@ from ..data import (
     data as global_data,
     split_path,
 )
-from ..sync import _event_to_delta, apply_delta
+from ..sync import _apply_delta, _decode_wire_tree, _event_to_delta
 
 
 class WsLink:
@@ -60,7 +60,7 @@ class WsLink:
         self._unsub_cmd = self._cmd.on_change(self._on_local_cmd_change)
 
         # Announce our local commands to the server
-        await self._send({"event": "cmd.sync", "commands": self._cmd.list_meta(local_only=True)})
+        await self._send({"event": "cmd.sync", "commands": self._cmd._list_meta(local_only=True)})
 
         if subscribe_root:
             await self.subscribe("")
@@ -74,7 +74,7 @@ class WsLink:
         if self._unsub_cmd:
             self._unsub_cmd()
             self._unsub_cmd = None
-        self._cmd.clear_remote_origin(self._origin)
+        self._cmd._clear_remote_origin(self._origin)
         if self._ws is not None:
             await self._ws.close()
             self._ws = None
@@ -102,9 +102,9 @@ class WsLink:
         if "wire" in data:
             with batch(origin=self._origin):
                 target = self._mount_node() if not remote_path else self._mount_node().at(remote_path)
-                target.copy(Data.from_wire_tree(data["wire"]), COPY_STRICT | COPY_UPDATE)
+                target.copy(_decode_wire_tree(data["wire"]), COPY_STRICT | COPY_UPDATE)
 
-    async def call_remote_cmd(self, key: str, params: Dict[str, Any]) -> Result:
+    async def _call_remote_cmd(self, key: str, params: Dict[str, Any]) -> Result:
         resp = await self._request({"cmd": key, "params": params})
         return Result(
             code=resp.get("code", 0),
@@ -128,8 +128,6 @@ class WsLink:
 
     def _on_local_mutation(self, ev: DataEvent) -> None:
         if ev.origin == self._origin or self._ws is None:
-            return
-        if ev.path.startswith("_ve/"):
             return
         delta = _event_to_delta(ev)
         if delta is None:
@@ -188,27 +186,26 @@ class WsLink:
         # 3. Push events
         ev = msg.get("event")
         if ev == "data.delta":
-            apply_delta(self._mount_node(), msg, origin=self._origin)
+            _apply_delta(self._mount_node(), msg, origin=self._origin)
         elif ev == "data.batch":
             with batch(origin=self._origin):
                 for op_item in msg.get("ops", ()):
-                    apply_delta(self._mount_node(), op_item, origin=self._origin)
+                    _apply_delta(self._mount_node(), op_item, origin=self._origin)
         elif ev in ("data.changed", "node.changed") and "data" in msg:
-            # Compatibility with legacy/C++ snapshot pushes
             p = "/".join(split_path(msg.get("path", "")))
             with batch(origin=self._origin):
                 target = self._mount_node() if not p else self._mount_node().at(p)
                 target.from_native(msg["data"], COPY_STRICT | COPY_UPDATE)
         elif ev == "cmd.sync":
-            self._cmd.clear_remote_origin(self._origin)
+            self._cmd._clear_remote_origin(self._origin)
             for meta in msg.get("commands", ()):
-                self._cmd.reg_remote(meta, self._origin, self.call_remote_cmd)
+                self._cmd._reg_remote(meta, self._origin, self._call_remote_cmd)
         elif ev in ("cmd.reg", "cmd.update"):
             meta = msg.get("command")
             if meta:
-                self._cmd.reg_remote(meta, self._origin, self.call_remote_cmd)
+                self._cmd._reg_remote(meta, self._origin, self._call_remote_cmd)
         elif ev == "cmd.unreg":
-            self._cmd.unreg_remote(msg.get("name", ""), self._origin)
+            self._cmd._unreg_remote(msg.get("name", ""), self._origin)
 
 
 _links: Dict[str, WsLink] = {}

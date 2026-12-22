@@ -136,15 +136,15 @@ def batch(origin: Optional[str] = None) -> Iterator[None]:
             _batch_state.origin = prev_origin
 
 
-def current_batch_depth() -> int:
+def _current_batch_depth() -> int:
     return _batch_state.depth
 
 
-def current_origin() -> Optional[str]:
+def _current_origin() -> Optional[str]:
     return _batch_state.origin
 
 
-def add_batch_flush_hook(fn: Callable[[], None]) -> Callable[[], None]:
+def _add_batch_flush_hook(fn: Callable[[], None]) -> Callable[[], None]:
     return _batch_state.add_flush_hook(fn)
 
 
@@ -813,50 +813,6 @@ class Data:
     def from_native(self, val: Any, copy_flags: int = COPY_DEFAULT) -> "Data":
         return self.copy(_native_to_data(self._name, val), copy_flags)
 
-    def to_wire_tree(self, depth: int = -1, auto_ignore: bool = False) -> List[Any]:
-        children = self._children
-        if depth != 0 and children:
-            next_depth = -1 if depth < 0 else depth - 1
-            ch = [
-                c.to_wire_tree(next_depth, auto_ignore)
-                for c in children
-                if not (auto_ignore and c._name.startswith("_"))
-            ]
-            if ch:
-                return [self._name, self._value, ch]
-        if self._value is None:
-            return [self._name]
-        return [self._name, self._value]
-
-    @classmethod
-    def from_wire_tree(cls, wire: Union[List[Any], Dict[str, Any]]) -> "Data":
-        if isinstance(wire, list):
-            name = wire[0] if len(wire) > 0 else ""
-            val = wire[1] if len(wire) > 1 else None
-            node = cls(name, val)
-            if len(wire) > 2 and wire[2]:
-                ch_list: List[Data] = []
-                for ch_wire in wire[2]:
-                    child = cls.from_wire_tree(ch_wire)
-                    child._parent = node
-                    ch_list.append(child)
-                node._children = ch_list
-                node._index_dirty = True
-                node._has_overlap = True
-            return node
-        node = cls(wire.get("n", ""), wire.get("v", None))
-        raw_c = wire.get("c")
-        if raw_c:
-            ch_list = []
-            for ch_wire in raw_c:
-                child = cls.from_wire_tree(ch_wire)
-                child._parent = node
-                ch_list.append(child)
-            node._children = ch_list
-            node._index_dirty = True
-            node._has_overlap = True
-        return node
-
     def dump(self, depth: int = -1, indent: int = 2) -> str:
         lines: List[str] = []
 
@@ -953,15 +909,43 @@ class Data:
 
     connect = on
 
-    def once(self, signal: int, fn: Callable[..., Any]) -> Callable[[], None]:
+    def once(
+        self,
+        signal_or_fn: Union[int, Callable[..., Any]] = DATA_CHANGED,
+        fn: Optional[Callable[..., Any]] = None,
+    ) -> Union[Callable[[], None], "asyncio.Future[DataEvent]"]:
+        """Wait for or subscribe once to a signal (defaults to DATA_CHANGED).
+
+        - ``ev = await node.once()`` / ``await node.once(DATA_ADDED)`` -> Future[DataEvent]
+        - ``unsub = node.once(fn)`` / ``node.once(DATA_ADDED, fn)`` -> unsubscribe callback
+        """
+        if callable(signal_or_fn):
+            cb = signal_or_fn
+            sig = DATA_CHANGED
+        elif fn is not None:
+            cb = fn
+            sig = signal_or_fn
+        else:
+            sig = signal_or_fn
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[DataEvent] = loop.create_future()
+
+            def _resolve(ev: DataEvent) -> None:
+                if not fut.done():
+                    fut.set_result(ev)
+
+            unsub_fut = self.once(sig, _resolve)  # type: ignore[assignment]
+            fut.add_done_callback(lambda _: unsub_fut())  # type: ignore[misc]
+            return fut
+
         unsub_ref: List[Callable[[], None]] = []
 
         def wrapper(*args: Any) -> None:
             if unsub_ref:
                 unsub_ref[0]()
-            fn(*args)
+            cb(*args)
 
-        unsub = self.on(signal, wrapper)
+        unsub = self.on(sig, wrapper)
         unsub_ref.append(unsub)
         return unsub
 
@@ -976,18 +960,6 @@ class Data:
 
     def on_activated(self, fn: Callable[..., Any]) -> Callable[[], None]:
         return self.on(DATA_ACTIVATED, fn)
-
-    def then(self) -> "asyncio.Future[DataEvent]":
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future[DataEvent] = loop.create_future()
-
-        def handler(ev: DataEvent) -> None:
-            if not fut.done():
-                fut.set_result(ev)
-
-        unsub = self.once(DATA_CHANGED, handler)
-        fut.add_done_callback(lambda _: unsub())
-        return fut
 
     def _needs_emit(self, signal: int) -> bool:
         if self._silent:
@@ -1019,7 +991,7 @@ class Data:
                         path=src.path(),
                         op="activate",
                         value=src._value,
-                        origin=current_origin(),
+                        origin=_current_origin(),
                     )
                 cur._dispatch(DATA_ACTIVATED, ev)
             cur = cur._parent
@@ -1057,7 +1029,7 @@ class Data:
             key=key,
             index=index,
             overlap=overlap,
-            origin=current_origin(),
+            origin=_current_origin(),
         )
         self._dispatch(signal, ev)
         self.activate(signal, self, ev)

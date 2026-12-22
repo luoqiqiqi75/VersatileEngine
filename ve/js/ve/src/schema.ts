@@ -28,7 +28,7 @@ export interface JsonSchemaOptions {
   autoIgnore?: boolean;
 }
 
-export class JsonFormat implements SchemaFormat<string, JsonSchemaOptions> {
+class JsonFormat implements SchemaFormat<string, JsonSchemaOptions> {
   fromData(node: Data, opts: JsonSchemaOptions = {}): string {
     const val = node.toNative(opts.depth ?? -1, opts.autoIgnore ?? true);
     const indent = opts.indent ?? 2;
@@ -48,7 +48,7 @@ export interface BinSchemaOptions {
   checksum?: boolean;
 }
 
-export class BinFormat implements SchemaFormat<Uint8Array, BinSchemaOptions> {
+class BinFormat implements SchemaFormat<Uint8Array, BinSchemaOptions> {
   fromData(node: Data, opts: BinSchemaOptions = {}): Uint8Array {
     return encodeBinTree(
       node,
@@ -76,7 +76,6 @@ export class BinFormat implements SchemaFormat<Uint8Array, BinSchemaOptions> {
     }
     if (records.length === 0) return false;
 
-    // Bottom-up construction from BFS table (zero recursion)
     const built = new Array<Data>(records.length);
     for (let idx = records.length - 1; idx >= 0; idx--) {
       const rec = records[idx];
@@ -93,7 +92,7 @@ export class BinFormat implements SchemaFormat<Uint8Array, BinSchemaOptions> {
 }
 
 export class SchemaRegistry {
-  private _formats = new Map<string, SchemaFormat<any, any>>();
+  #formats = new Map<string, SchemaFormat<any, any>>();
 
   constructor() {
     this.register("json", new JsonFormat());
@@ -101,25 +100,25 @@ export class SchemaRegistry {
   }
 
   register(name: string, fmt: SchemaFormat<any, any>): void {
-    this._formats.set(name.toLowerCase(), fmt);
+    this.#formats.set(name.toLowerCase(), fmt);
   }
 
   has(name: string): boolean {
-    return this._formats.has(name.toLowerCase());
+    return this.#formats.has(name.toLowerCase());
   }
 
   formats(): string[] {
-    return [...this._formats.keys()].sort();
+    return [...this.#formats.keys()].sort();
   }
 
   fromData<T = unknown>(name: string, node: Data, opts?: Record<string, unknown>): T {
-    const fmt = this._formats.get(name.toLowerCase());
+    const fmt = this.#formats.get(name.toLowerCase());
     if (!fmt) throw new Error(`Unknown schema format: ${name}`);
     return fmt.fromData(node, opts) as T;
   }
 
   toData(name: string, node: Data, raw: unknown, copyFlags: number = COPY_DEFAULT): boolean {
-    const fmt = this._formats.get(name.toLowerCase());
+    const fmt = this.#formats.get(name.toLowerCase());
     if (!fmt) throw new Error(`Unknown schema format: ${name}`);
     return fmt.toData(node, raw, copyFlags);
   }
