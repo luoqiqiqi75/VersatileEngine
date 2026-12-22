@@ -25,12 +25,20 @@ export class Asset {
   private readonly _value: unknown;
   private _parent: Asset | null = null;
   private readonly _children: readonly Asset[];
+  private readonly _mountNames: readonly string[] | null = null;
   private readonly _named: Map<string, AssetNameSlot> | null;
   private readonly _hasOverlap: boolean;
 
-  constructor(name: string, value: unknown, children: Asset[]) {
+  constructor(
+    name: string,
+    value: unknown,
+    children: Asset[],
+    mountNames: readonly string[] | null = null,
+    adoptFlags: readonly boolean[] | null = null,
+  ) {
     this._name = name;
     this._value = value === undefined ? null : value;
+    this._mountNames = mountNames;
     const len = children.length;
     if (len === 0) {
       this._children = EMPTY_ASSETS;
@@ -41,7 +49,9 @@ export class Asset {
     const frozen = Object.freeze([...children]);
     this._children = frozen;
     if (len <= ASSET_HASH_THRESHOLD) {
-      for (let i = 0; i < len; i++) frozen[i]._parent = this;
+      for (let i = 0; i < len; i++) {
+        if (!adoptFlags || adoptFlags[i]) frozen[i]._parent = this;
+      }
       this._named = null;
       this._hasOverlap = false;
       return;
@@ -50,8 +60,8 @@ export class Asset {
     let hasOverlap = false;
     for (let i = 0; i < len; i++) {
       const ch = frozen[i];
-      ch._parent = this;
-      const nm = ch._name;
+      if (!adoptFlags || adoptFlags[i]) ch._parent = this;
+      const nm = mountNames ? mountNames[i] : ch._name;
       if (nm) {
         const existing = map.get(nm);
         if (existing === undefined) {
@@ -65,6 +75,17 @@ export class Asset {
     }
     this._named = map.size > 0 ? map : null;
     this._hasOverlap = hasOverlap;
+  }
+
+  /** @internal Build a virtual mount-prefix directory without mutating mounted shard parents. */
+  static _virtualDir(
+    name: string,
+    entries: Array<{ seg: string; target: Asset; isVirtual: boolean }>,
+  ): Asset {
+    const children = entries.map((e) => e.target);
+    const mountNames = Object.freeze(entries.map((e) => e.seg));
+    const adoptFlags = entries.map((e) => e.isVirtual);
+    return new Asset(name, null, children, mountNames, adoptFlags);
   }
 
   // --- factories ---
@@ -123,15 +144,18 @@ export class Asset {
   }
 
   toData(depth: number = -1): Data {
-    const build = (node: Asset, curDepth: number): Data => {
-      const d = new Data(node._name, node._value);
+    const build = (node: Asset, overrideName: string | null, curDepth: number): Data => {
+      const d = new Data(overrideName ?? node._name, node._value);
       if (curDepth !== 0 && node._children.length > 0) {
         const next = curDepth < 0 ? -1 : curDepth - 1;
-        for (const ch of node._children) d.insert(build(ch, next));
+        const mnames = node._mountNames;
+        for (let i = 0; i < node._children.length; i++) {
+          d.insert(build(node._children[i], mnames ? mnames[i] : null, next));
+        }
       }
       return d;
     };
-    return build(this, depth);
+    return build(this, null, depth);
   }
 
   // --- read-only navigation & value access ---
@@ -168,7 +192,8 @@ export class Asset {
     const children = this._children;
     const pos = children.indexOf(child);
     if (pos < 0) return "";
-    const nm = child._name;
+    const mnames = this._mountNames;
+    const nm = mnames ? mnames[pos] : child._name;
     if (!nm) return toKey("", pos, keySep);
     const named = this._named;
     if (named !== null) {
@@ -180,7 +205,7 @@ export class Asset {
     let total = 0;
     let rank = 0;
     for (let i = 0; i < children.length; i++) {
-      if (children[i]._name === nm) {
+      if ((mnames ? mnames[i] : children[i]._name) === nm) {
         if (i === pos) rank = total;
         total++;
       }
@@ -191,9 +216,12 @@ export class Asset {
   count(name?: string): number {
     const children = this._children;
     if (name === undefined) return children.length;
+    const mnames = this._mountNames;
     if (name === "" || this._named === null) {
       let c = 0;
-      for (let i = 0; i < children.length; i++) if (children[i]._name === name) c++;
+      for (let i = 0; i < children.length; i++) {
+        if ((mnames ? mnames[i] : children[i]._name) === name) c++;
+      }
       return c;
     }
     const slot = this._named.get(name);
@@ -225,16 +253,17 @@ export class Asset {
       const children = this._children;
       const len = children.length;
       if (len === 0) return null;
+      const mnames = this._mountNames;
       if (overlap === 0) {
         for (let i = 0; i < len; i++) {
-          if (children[i]._name === keyOrIndex) return children[i];
+          if ((mnames ? mnames[i] : children[i]._name) === keyOrIndex) return children[i];
         }
         return null;
       }
       if (overlap > 0) {
         let seen = 0;
         for (let i = 0; i < len; i++) {
-          if (children[i]._name === keyOrIndex) {
+          if ((mnames ? mnames[i] : children[i]._name) === keyOrIndex) {
             if (seen === overlap) return children[i];
             seen++;
           }
@@ -243,7 +272,7 @@ export class Asset {
       }
       let target = -1 - overlap;
       for (let i = len - 1; i >= 0; i--) {
-        if (children[i]._name === keyOrIndex) {
+        if ((mnames ? mnames[i] : children[i]._name) === keyOrIndex) {
           if (target === 0) return children[i];
           target--;
         }
@@ -262,6 +291,14 @@ export class Asset {
     if (children.length === 0) return [];
     if (typeof nameOrOffset === "string") {
       if (nameOrOffset === "" || this._named === null) {
+        const mnames = this._mountNames;
+        if (mnames) {
+          const out: Asset[] = [];
+          for (let i = 0; i < children.length; i++) {
+            if (mnames[i] === nameOrOffset) out.push(children[i]);
+          }
+          return out;
+        }
         return children.filter((c) => c._name === nameOrOffset);
       }
       const slot = this._named.get(nameOrOffset);
@@ -279,15 +316,17 @@ export class Asset {
     const start = offset < 0 ? Math.max(0, n + offset) : offset;
     if (start >= n) return [];
     const end = limit < 0 ? n : Math.min(n, start + limit);
+    const mnames = this._mountNames;
     const seen = new Map<string, number>();
     const out: Array<{ key: string; asset: Asset }> = [];
     for (let i = 0; i < n; i++) {
       const ch = this._children[i];
+      const nm = mnames ? mnames[i] : ch._name;
       let key: string;
-      if (ch._name) {
-        const ov = seen.get(ch._name) ?? 0;
-        seen.set(ch._name, ov + 1);
-        key = ov === 0 ? ch._name : `${ch._name}#${ov}`;
+      if (nm) {
+        const ov = seen.get(nm) ?? 0;
+        seen.set(nm, ov + 1);
+        key = ov === 0 ? nm : `${nm}#${ov}`;
       } else {
         key = `#${i}`;
       }
@@ -299,10 +338,12 @@ export class Asset {
   childNames(): string[] {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const ch of this._children) {
-      if (ch._name && !seen.has(ch._name)) {
-        seen.add(ch._name);
-        out.push(ch._name);
+    const mnames = this._mountNames;
+    for (let i = 0; i < this._children.length; i++) {
+      const nm = mnames ? mnames[i] : this._children[i]._name;
+      if (nm && !seen.has(nm)) {
+        seen.add(nm);
+        out.push(nm);
       }
     }
     return out;
@@ -329,8 +370,9 @@ export class Asset {
         return this._hasOverlap && Array.isArray(slot) ? slot[0] : (slot as Asset);
       }
       const children = this._children;
+      const mnames = this._mountNames;
       for (let i = 0; i < children.length; i++) {
-        if (children[i]._name === key) return children[i];
+        if ((mnames ? mnames[i] : children[i]._name) === key) return children[i];
       }
       return null;
     }
@@ -356,10 +398,11 @@ export class Asset {
             cur = cur._hasOverlap && Array.isArray(slot) ? slot[0] : (slot as Asset);
           } else {
             const children = cur._children;
+            const mnames = cur._mountNames;
             const clen = children.length;
             let found: Asset | null = null;
             for (let i = 0; i < clen; i++) {
-              if (children[i]._name === seg) {
+              if ((mnames ? mnames[i] : children[i]._name) === seg) {
                 found = children[i];
                 break;
               }
@@ -435,17 +478,75 @@ export class Asset {
   }
 }
 
+interface VDirNode {
+  name: string;
+  path: string;
+  entries: Map<string, { shard?: Asset; sub?: VDirNode }>;
+}
+
+const EMPTY_ROOT_ASSET = new Asset("", null, []);
+
 export class AssetMountTable {
   private _mounts = new Map<string, Asset>();
+  private _virtualDirs: Map<string, Asset> | null = null;
   private _listeners: Array<(op: "mount" | "unmount", mountPath: string) => void> = [];
 
   private static _norm(path: string): string {
     return splitPath(path).join("/");
   }
 
+  private _ensureVirtualDirs(): Map<string, Asset> {
+    if (this._virtualDirs !== null) return this._virtualDirs;
+    const dirs = new Map<string, Asset>();
+    const rootBuilder: VDirNode = { name: "", path: "", entries: new Map() };
+
+    for (const [mountPath, shard] of this._mounts) {
+      if (mountPath === "") continue;
+      const segs = mountPath.split("/");
+      let cur = rootBuilder;
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        let slot = cur.entries.get(seg);
+        if (!slot) {
+          slot = {};
+          cur.entries.set(seg, slot);
+        }
+        if (i === segs.length - 1) {
+          slot.shard = shard;
+        } else {
+          if (!slot.sub) {
+            const subPath = cur.path ? `${cur.path}/${seg}` : seg;
+            slot.sub = { name: seg, path: subPath, entries: new Map() };
+          }
+          cur = slot.sub;
+        }
+      }
+    }
+
+    const materialize = (node: VDirNode): Asset => {
+      const list: Array<{ seg: string; target: Asset; isVirtual: boolean }> = [];
+      for (const [seg, slot] of node.entries) {
+        if (slot.shard && !slot.sub) {
+          list.push({ seg, target: slot.shard, isVirtual: false });
+        } else if (slot.sub) {
+          const subAsset = materialize(slot.sub);
+          list.push({ seg, target: slot.shard ?? subAsset, isVirtual: !slot.shard });
+        }
+      }
+      const vdir = list.length === 0 ? EMPTY_ROOT_ASSET : Asset._virtualDir(node.name, list);
+      dirs.set(node.path, vdir);
+      return vdir;
+    };
+
+    materialize(rootBuilder);
+    this._virtualDirs = dirs;
+    return dirs;
+  }
+
   mount(mountPath: string, shard: Asset): boolean {
     const norm = AssetMountTable._norm(mountPath);
     this._mounts.set(norm, shard);
+    this._virtualDirs = null;
     for (const fn of [...this._listeners]) fn("mount", norm);
     return true;
   }
@@ -453,6 +554,7 @@ export class AssetMountTable {
   unmount(mountPath: string): boolean {
     const norm = AssetMountTable._norm(mountPath);
     if (!this._mounts.delete(norm)) return false;
+    this._virtualDirs = null;
     for (const fn of [...this._listeners]) fn("unmount", norm);
     return true;
   }
@@ -460,6 +562,7 @@ export class AssetMountTable {
   unmountAll(): void {
     const keys = [...this._mounts.keys()];
     this._mounts.clear();
+    this._virtualDirs = null;
     for (const k of keys) {
       for (const fn of [...this._listeners]) fn("unmount", k);
     }
@@ -473,7 +576,7 @@ export class AssetMountTable {
     return [...this._mounts.keys()];
   }
 
-  find(path: string): Asset | null {
+  find(path: string = ""): Asset | null {
     const norm = AssetMountTable._norm(path);
     let bestPrefix: string | null = null;
     let bestRel = "";
@@ -494,9 +597,12 @@ export class AssetMountTable {
         }
       }
     }
-    if (bestPrefix === null) return null;
-    const shard = this._mounts.get(bestPrefix)!;
-    return bestRel ? shard.find(bestRel) : shard;
+    if (bestPrefix !== null) {
+      const shard = this._mounts.get(bestPrefix)!;
+      const found = bestRel ? shard.find(bestRel) : shard;
+      if (found !== null) return found;
+    }
+    return this._ensureVirtualDirs().get(norm) ?? null;
   }
 
   onChange(fn: (op: "mount" | "unmount", mountPath: string) => void): Unsub {

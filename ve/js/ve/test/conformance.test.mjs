@@ -253,4 +253,24 @@ test("unified bin schema <-> Asset interop + GZIP compression & checksum auto-de
   assert.equal(schema.toData("bin", dst, bad), false);
   assert.equal(dst.at("marker").get(), 777);
   assert.throws(() => Asset.fromBytes(bad));
+
+  // 5. Virtual mount directories: a() root & intermediate prefix directories work like d()
+  asset.unmountAll();
+  assert.notEqual(a(), null);
+  assert.deepEqual(a().ls(), []);
+  assert.equal(a("knoledge"), null);
+
+  const lawShard = Asset.fromNative({ 宪法: "1982" }, "法律知识库");
+  const taxShard = Asset.fromNative({ 动物界: { 脊索动物门: "ok" } }, "动植物分类");
+  asset.mount("knowledge/law", lawShard);
+  asset.mount("knowledge/taxonomy", taxShard);
+
+  assert.deepEqual(a().ls(), ["knowledge"]);
+  assert.deepEqual(a("knowledge").ls(), ["law", "taxonomy"]);
+  assert.equal(a("knowledge").child("law"), lawShard);
+  assert.equal(a("knowledge").find("taxonomy/动物界/脊索动物门").get(), "ok");
+  assert.equal(lawShard.parent(), null);
+  assert.equal(lawShard.path(), "");
+  assert.equal(a("knoledge"), null);
+  asset.unmountAll();
 });

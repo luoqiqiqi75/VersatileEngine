@@ -21,7 +21,7 @@ ASSET_HASH_THRESHOLD = BIN_HASH_THRESHOLD
 class Asset:
     """Immutable read-only tree node matching the read surface of ve::Asset / ve::Data."""
 
-    __slots__ = ("_name", "_value", "_parent", "_children", "_named")
+    __slots__ = ("_name", "_value", "_parent", "_children", "_mount_names", "_named")
 
     def __init__(
         self,
@@ -29,24 +29,29 @@ class Asset:
         value: Any,
         children: Tuple["Asset", ...],
         parent: Optional["Asset"] = None,
+        mount_names: Optional[Tuple[str, ...]] = None,
+        adopt_flags: Optional[Tuple[bool, ...]] = None,
     ) -> None:
         self._name: str = name
         self._value: Any = value
         self._parent: Optional[Asset] = parent
         self._children: Tuple[Asset, ...] = children
+        self._mount_names: Optional[Tuple[str, ...]] = mount_names
         n = len(children)
         if n == 0:
             self._named: Optional[Dict[str, AssetNameSlot]] = None
             return
         if n <= ASSET_HASH_THRESHOLD:
-            for ch in children:
-                ch._parent = self
+            for i, ch in enumerate(children):
+                if adopt_flags is None or adopt_flags[i]:
+                    ch._parent = self
             self._named = None
             return
         idx: Dict[str, Any] = {}
-        for ch in children:
-            ch._parent = self
-            nm = ch._name
+        for i, ch in enumerate(children):
+            if adopt_flags is None or adopt_flags[i]:
+                ch._parent = self
+            nm = mount_names[i] if mount_names is not None else ch._name
             if nm:
                 existing = idx.get(nm)
                 if existing is None:
@@ -59,6 +64,17 @@ class Asset:
             if type(v) is list:
                 idx[k] = tuple(v)
         self._named = idx if idx else None
+
+    @classmethod
+    def _virtual_dir(
+        cls,
+        name: str,
+        entries: List[Tuple[str, "Asset", bool]],
+    ) -> "Asset":
+        children = tuple(e[1] for e in entries)
+        mount_names = tuple(e[0] for e in entries)
+        adopt_flags = tuple(e[2] for e in entries)
+        return cls(name, None, children, None, mount_names, adopt_flags)
 
     # --- factories ---
 
@@ -121,15 +137,16 @@ class Asset:
         Path(filepath).write_bytes(self.to_bytes(compress=compress, checksum=checksum))
 
     def to_data(self, depth: int = -1) -> Data:
-        def _build(node: Asset, cur_depth: int) -> Data:
-            d_node = Data(node._name, node._value)
+        def _build(node: Asset, override_name: Optional[str], cur_depth: int) -> Data:
+            d_node = Data(node._name if override_name is None else override_name, node._value)
             if cur_depth != 0 and node._children:
                 nxt = -1 if cur_depth < 0 else cur_depth - 1
-                for ch in node._children:
-                    d_node.insert(_build(ch, nxt))
+                mnames = node._mount_names
+                for i, ch in enumerate(node._children):
+                    d_node.insert(_build(ch, mnames[i] if mnames is not None else None, nxt))
             return d_node
 
-        return _build(self, depth)
+        return _build(self, None, depth)
 
     # --- read-only navigation & value access ---
 
@@ -163,7 +180,8 @@ class Asset:
         pos = self.index_of(child)
         if pos < 0:
             return ""
-        nm = child._name
+        mnames = self._mount_names
+        nm = mnames[pos] if mnames is not None else child._name
         if not nm:
             return to_key("", pos, key_sep)
         named = self._named
@@ -176,7 +194,8 @@ class Asset:
         total = 0
         rank = 0
         for i, ch in enumerate(self._children):
-            if ch._name == nm:
+            cnm = mnames[i] if mnames is not None else ch._name
+            if cnm == nm:
                 if i == pos:
                     rank = total
                 total += 1
@@ -186,7 +205,10 @@ class Asset:
         children = self._children
         if name is None:
             return len(children)
+        mnames = self._mount_names
         if name == "" or self._named is None:
+            if mnames is not None:
+                return sum(1 for i in range(len(children)) if mnames[i] == name)
             return sum(1 for c in children if c._name == name)
         slot = self._named.get(name)
         if slot is None:
@@ -224,22 +246,24 @@ class Asset:
             if 0 <= overlap < len(slot):
                 return slot[overlap]
             return None
+        mnames = self._mount_names
         if overlap == 0:
-            for ch in children:
-                if ch._name == key_or_index:
+            for i, ch in enumerate(children):
+                if (mnames[i] if mnames is not None else ch._name) == key_or_index:
                     return ch
             return None
         if overlap > 0:
             seen = 0
-            for ch in children:
-                if ch._name == key_or_index:
+            for i, ch in enumerate(children):
+                if (mnames[i] if mnames is not None else ch._name) == key_or_index:
                     if seen == overlap:
                         return ch
                     seen += 1
             return None
         target = -1 - overlap
-        for ch in reversed(children):
-            if ch._name == key_or_index:
+        for i in range(len(children) - 1, -1, -1):
+            ch = children[i]
+            if (mnames[i] if mnames is not None else ch._name) == key_or_index:
                 if target == 0:
                     return ch
                 target -= 1
@@ -255,6 +279,9 @@ class Asset:
             return []
         if isinstance(name_or_offset, str):
             if name_or_offset == "" or self._named is None:
+                mnames = self._mount_names
+                if mnames is not None:
+                    return [children[i] for i in range(len(children)) if mnames[i] == name_or_offset]
                 return [c for c in children if c._name == name_or_offset]
             slot = self._named.get(name_or_offset)
             if slot is None:
@@ -280,10 +307,11 @@ class Asset:
         if offset >= n:
             return []
         end = n if limit < 0 else min(n, offset + limit)
+        mnames = self._mount_names
         seen: Dict[str, int] = {}
         out: List[Tuple[str, Asset]] = []
         for i, ch in enumerate(children):
-            nm = ch._name
+            nm = mnames[i] if mnames is not None else ch._name
             if nm:
                 ov = seen.get(nm, 0)
                 seen[nm] = ov + 1
@@ -297,10 +325,12 @@ class Asset:
     def child_names(self) -> List[str]:
         seen = set()
         out: List[str] = []
-        for ch in self._children:
-            if ch._name and ch._name not in seen:
-                seen.add(ch._name)
-                out.append(ch._name)
+        mnames = self._mount_names
+        for i, ch in enumerate(self._children):
+            nm = mnames[i] if mnames is not None else ch._name
+            if nm and nm not in seen:
+                seen.add(nm)
+                out.append(nm)
         return out
 
     def children_names(self) -> List[str]:
@@ -320,8 +350,9 @@ class Asset:
                 if slot is None:
                     return None
                 return slot if type(slot) is Asset else slot[0]
-            for ch in self._children:
-                if ch._name == key:
+            mnames = self._mount_names
+            for i, ch in enumerate(self._children):
+                if (mnames[i] if mnames is not None else ch._name) == key:
                     return ch
             return None
         name, idx = parse_key(key, key_sep)
@@ -342,8 +373,9 @@ class Asset:
                         return None
                     cur = slot if type(slot) is Asset else slot[0]
                 else:
-                    for ch in cur._children:
-                        if ch._name == seg:
+                    mnames = cur._mount_names
+                    for i, ch in enumerate(cur._children):
+                        if (mnames[i] if mnames is not None else ch._name) == seg:
                             cur = ch
                             break
                     else:
@@ -360,8 +392,9 @@ class Asset:
                         return None
                     cur = slot if type(slot) is Asset else slot[0]
                 else:
-                    for ch in cur._children:
-                        if ch._name == seg:
+                    mnames = cur._mount_names
+                    for i, ch in enumerate(cur._children):
+                        if (mnames[i] if mnames is not None else ch._name) == seg:
                             cur = ch
                             break
                     else:
@@ -429,20 +462,64 @@ class Asset:
         return f"Asset(name={self._name!r}, value={self._value!r}, count={len(self._children)})"
 
 
+_EMPTY_ROOT_ASSET = Asset("", None, ())
+
+
 class AssetMountTable:
-    """Global read-only Asset mount table with longest-prefix lookup (symmetric with ve::asset)."""
+    """Global read-only Asset mount table with longest-prefix lookup & virtual mount directories."""
 
     def __init__(self) -> None:
         self._mounts: Dict[str, Asset] = {}
+        self._virtual_dirs: Optional[Dict[str, Asset]] = None
         self._listeners: List[Callable[[str, str], None]] = []
 
     @staticmethod
     def _norm(path: str) -> str:
         return "/".join(split_path(path))
 
+    def _ensure_virtual_dirs(self) -> Dict[str, Asset]:
+        if self._virtual_dirs is not None:
+            return self._virtual_dirs
+        dirs: Dict[str, Asset] = {}
+        root_node: Dict[str, Any] = {"name": "", "path": "", "entries": {}}
+
+        for mount_path, shard in self._mounts.items():
+            if mount_path == "":
+                continue
+            segs = mount_path.split("/")
+            cur = root_node
+            for i, seg in enumerate(segs):
+                slot = cur["entries"].setdefault(seg, {})
+                if i == len(segs) - 1:
+                    slot["shard"] = shard
+                else:
+                    if "sub" not in slot:
+                        sub_path = f"{cur['path']}/{seg}" if cur["path"] else seg
+                        slot["sub"] = {"name": seg, "path": sub_path, "entries": {}}
+                    cur = slot["sub"]
+
+        def _materialize(node: Dict[str, Any]) -> Asset:
+            items: List[Tuple[str, Asset, bool]] = []
+            for seg, slot in node["entries"].items():
+                shard = slot.get("shard")
+                sub = slot.get("sub")
+                if shard is not None and sub is None:
+                    items.append((seg, shard, False))
+                elif sub is not None:
+                    sub_asset = _materialize(sub)
+                    items.append((seg, shard if shard is not None else sub_asset, shard is None))
+            vdir = _EMPTY_ROOT_ASSET if not items else Asset._virtual_dir(node["name"], items)
+            dirs[node["path"]] = vdir
+            return vdir
+
+        _materialize(root_node)
+        self._virtual_dirs = dirs
+        return dirs
+
     def mount(self, mount_path: str, shard: Asset) -> bool:
         norm = self._norm(mount_path)
         self._mounts[norm] = shard
+        self._virtual_dirs = None
         for fn in list(self._listeners):
             fn("mount", norm)
         return True
@@ -452,6 +529,7 @@ class AssetMountTable:
         if norm not in self._mounts:
             return False
         del self._mounts[norm]
+        self._virtual_dirs = None
         for fn in list(self._listeners):
             fn("unmount", norm)
         return True
@@ -459,6 +537,7 @@ class AssetMountTable:
     def unmount_all(self) -> None:
         keys = list(self._mounts.keys())
         self._mounts.clear()
+        self._virtual_dirs = None
         for k in keys:
             for fn in list(self._listeners):
                 fn("unmount", k)
@@ -472,7 +551,7 @@ class AssetMountTable:
     def get_shard(self, mount_path: str) -> Optional[Asset]:
         return self._mounts.get(self._norm(mount_path))
 
-    def find(self, path: str) -> Optional[Asset]:
+    def find(self, path: str = "") -> Optional[Asset]:
         norm = self._norm(path)
         best_prefix: Optional[str] = None
         best_rel = ""
@@ -489,10 +568,12 @@ class AssetMountTable:
                 if best_prefix is None or len(prefix) > len(best_prefix):
                     best_prefix = prefix
                     best_rel = norm[len(prefix) + 1 :]
-        if best_prefix is None:
-            return None
-        shard = self._mounts[best_prefix]
-        return shard if not best_rel else shard.find(best_rel)
+        if best_prefix is not None:
+            shard = self._mounts[best_prefix]
+            found = shard if not best_rel else shard.find(best_rel)
+            if found is not None:
+                return found
+        return self._ensure_virtual_dirs().get(norm)
 
     def on_change(self, fn: Callable[[str, str], None]) -> Callable[[], None]:
         self._listeners.append(fn)
