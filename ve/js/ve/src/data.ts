@@ -770,22 +770,27 @@ export class Data {
     const visible = autoIgnore ? children.filter((c) => !c._name.startsWith("_")) : children;
     if (visible.length === 0) return this._value;
     const nextDepth = depth < 0 ? -1 : depth - 1;
-    if (visible.every((c) => c._name === "")) {
+    // First child anonymous => pure list (matches C++ JsonS / VarS)
+    if (visible[0]._name === "") {
       return visible.map((c) => c.toNative(nextDepth, autoIgnore));
     }
     const out: Record<string, unknown> = {};
-    const seen = new Map<string, number>();
+    if (this._value !== null && this._value !== undefined) {
+      out._value = this._value;
+    }
+    const seen = new Set<string>();
+    const anonTail: unknown[] = [];
     for (let i = 0; i < visible.length; i++) {
       const c = visible[i];
-      let key: string;
-      if (c._name) {
-        const ov = seen.get(c._name) ?? 0;
-        seen.set(c._name, ov + 1);
-        key = ov === 0 ? c._name : `${c._name}#${ov}`;
-      } else {
-        key = `#${i}`;
+      if (!c._name) {
+        anonTail.push(c.toNative(nextDepth, autoIgnore));
+      } else if (!seen.has(c._name)) {
+        seen.add(c._name);
+        out[c._name] = c.toNative(nextDepth, autoIgnore);
       }
-      out[key] = c.toNative(nextDepth, autoIgnore);
+    }
+    if (anonTail.length > 0) {
+      out[""] = anonTail;
     }
     return out;
   }
@@ -1056,7 +1061,15 @@ function nativeToData(name: string, obj: unknown): Data {
     for (const item of obj) node.insert(nativeToData("", item));
   } else if (obj !== null && typeof obj === "object" && !(obj instanceof Uint8Array)) {
     for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-      node.insert(nativeToData(k, v));
+      if (k === "_value") {
+        node.set(v === undefined ? null : v);
+      } else if (k === "") {
+        if (Array.isArray(v)) {
+          for (const elem of v) node.insert(nativeToData("", elem));
+        }
+      } else {
+        node.insert(nativeToData(k, v));
+      }
     }
   } else {
     node.set(obj === undefined ? null : obj);

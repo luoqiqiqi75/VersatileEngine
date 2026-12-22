@@ -791,19 +791,23 @@ class Data:
         if not visible:
             return self._value
         next_depth = -1 if depth < 0 else depth - 1
-        if all(c._name == "" for c in visible):
+        # First child anonymous => pure list (matches C++ JsonS / VarS)
+        if visible[0]._name == "":
             return [c.to_native(next_depth, auto_ignore) for c in visible]
         out: Dict[str, Any] = {}
-        seen: Dict[str, int] = {}
-        for i, c in enumerate(visible):
+        if self._value is not None:
+            out["_value"] = self._value
+        seen: Set[str] = set()
+        anon_tail: List[Any] = []
+        for c in visible:
             nm = c._name
-            if nm:
-                ov = seen.get(nm, 0)
-                seen[nm] = ov + 1
-                key = nm if ov == 0 else f"{nm}#{ov}"
-            else:
-                key = f"#{i}"
-            out[key] = c.to_native(next_depth, auto_ignore)
+            if not nm:
+                anon_tail.append(c.to_native(next_depth, auto_ignore))
+            elif nm not in seen:
+                seen.add(nm)
+                out[nm] = c.to_native(next_depth, auto_ignore)
+        if anon_tail:
+            out[""] = anon_tail
         return out
 
     def from_native(self, val: Any, copy_flags: int = COPY_DEFAULT) -> "Data":
@@ -1067,12 +1071,23 @@ def _native_to_data(name: str, obj: Any) -> Data:
     if isinstance(obj, dict):
         ch_list: List[Data] = []
         for k, v in obj.items():
-            ch = _native_to_data(str(k), v)
-            ch._parent = node
-            ch_list.append(ch)
+            ks = str(k)
+            if ks == "_value":
+                node._value = v
+            elif ks == "":
+                if isinstance(v, list):
+                    for elem in v:
+                        ch = _native_to_data("", elem)
+                        ch._parent = node
+                        ch_list.append(ch)
+            else:
+                ch = _native_to_data(ks, v)
+                ch._parent = node
+                ch_list.append(ch)
         if ch_list:
             node._children = ch_list
             node._index_dirty = True
+            node._has_overlap = True
     elif isinstance(obj, list):
         ch_list = []
         for v in obj:
