@@ -6,7 +6,7 @@ Implements the exact same Telemetry & Task Console as traditional/backend.py:
   - Editable system config (gain / mode)
   - Static read-only model catalog (Asset)
   - 50-leaf burst updates + reverse server->client toast notification
-  - Bonus: full live HTTP/WS/curl observability (/at, /cmd, /ve, /asset) for free
+  - Bonus: full live HTTP/WS/curl observability (/d, /a, /cmd, /data, /asset, /command, /ve) for free
 """
 
 from __future__ import annotations

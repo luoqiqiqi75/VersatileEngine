@@ -98,7 +98,7 @@ VE_TEST(entry_setup_modules_subtree_is_verbatim) {
     TempJson cfg("ve_entry_test_modules.json", R"({
         "version": 2,
         "modules": {
-            "ve":  { "server": { "data": { "http": { "config": { "port": 13000 } } } } },
+            "ve":  { "server": { "node": { "http": { "config": { "port": 13000 } } } } },
             "leo": { "robot": { "controller": { "backend": "external" } } }
         }
     })");
@@ -106,7 +106,7 @@ VE_TEST(entry_setup_modules_subtree_is_verbatim) {
     VE_ASSERT(entry::setup(cfg.str()));
 
     Data* m = d("ve/entry/modules");
-    VE_ASSERT_EQ(m->get("ve/server/data/http/config/port").toInt(0), 13000);
+    VE_ASSERT_EQ(m->get("ve/server/node/http/config/port").toInt(0), 13000);
     VE_ASSERT_EQ(m->get("leo/robot/controller/backend").toString(), std::string("external"));
 }
 
@@ -221,7 +221,7 @@ VE_TEST(entry_cli_overrides_config_file) {
         "version": 2,
         "app": "from_file",
         "verbose": false,
-        "modules": { "ve": { "server": { "data": { "http": { "config": { "port": 12000 } } } } } }
+        "modules": { "ve": { "server": { "node": { "http": { "config": { "port": 12000 } } } } } }
     })");
 
     Argv a{"ve", "-c", "PLACEHOLDER", "-v"};
@@ -233,7 +233,7 @@ VE_TEST(entry_cli_overrides_config_file) {
     Data* e = d("ve/entry");
     // Untouched by CLI: the file's value stands.
     VE_ASSERT_EQ(e->get("app").toString(), std::string("from_file"));
-    VE_ASSERT_EQ(e->get("modules/ve/server/data/http/config/port").toInt(0), 12000);
+    VE_ASSERT_EQ(e->get("modules/ve/server/node/http/config/port").toInt(0), 12000);
     // Set by both: the CLI wins.
     VE_ASSERT(e->get("verbose").toBool(false));
     VE_ASSERT(entry::verbose());

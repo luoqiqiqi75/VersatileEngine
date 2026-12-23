@@ -1,12 +1,13 @@
 /**
- * Swappable transport-agnostic VE Envelope v2.1 client for Browser & Node.js.
+ * Unified VE NodeClient for Browser & Node.js (Data + Asset + Command).
  *
- * Speaks 100% standard C++ Envelope v2.1 (`docs/SERVICE.md` & `ve/res/service/op.json`),
- * interoperating directly with both C++ `DataWsServer` and Python `SyncHub`:
- *   - Client parameters live at `ve/client/data/ws/<linkKey>/config/{url,mount_path,subscribe_root,subscribe_paths,reconnect,reconnect_ms,timeout_ms}`.
- *   - Live telemetry & state live at `ve/client/data/ws/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,events_received}`.
+ * Speaks standard C++ Envelope v2.1 + NodeHttpServer routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`),
+ * interoperating directly with both C++ `NodeWsServer` / `NodeHttpServer` and Python `SyncHub`:
+ *   - Client parameters live at `ve/client/node/<linkKey>/config/{url,http_url,mount_path,subscribe_root,subscribe_paths,reconnect,reconnect_ms,timeout_ms}`.
+ *   - Live telemetry & state live at `ve/client/node/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,events_received}`.
  */
 
+import { Asset, AssetMountTable, asset as globalAsset } from "./asset.js";
 import {
   type CommandMeta,
   CommandRegistry,
@@ -56,13 +57,24 @@ function createWebSocketAdapter(url: string): SocketAdapter {
       ws.addEventListener("close", () => fn());
     },
     onError: (fn) => {
-      ws.addEventListener("error", (ev) => fn(ev));
+      ws.addEventListener("error", (ev: unknown) => fn(ev));
     },
   };
 }
 
 function normPath(path: string): string {
   return splitPath(path).join("/");
+}
+
+function deriveHttpUrl(wsUrl: string): string {
+  if (!wsUrl) return "";
+  try {
+    const u = new URL(wsUrl);
+    const proto = u.protocol === "wss:" || u.protocol === "https:" ? "https:" : "http:";
+    return `${proto}//${u.host}`;
+  } catch {
+    return "";
+  }
 }
 
 /** Sync incoming root snapshot without clobbering the local process's own `ve/` system subtree. */
@@ -115,6 +127,7 @@ export interface ChildrenOptions {
 }
 
 export interface ConnectOptions {
+  httpUrl?: string;
   subscribeRoot?: boolean;
   subscribePaths?: SubscribeTarget[];
   reconnect?: boolean;
@@ -122,6 +135,7 @@ export interface ConnectOptions {
   timeoutMs?: number;
   socketFactory?: (url: string) => SocketAdapter;
   rootGetter?: () => Data;
+  assets?: AssetMountTable;
   registry?: CommandRegistry;
 }
 
@@ -132,8 +146,9 @@ export interface LinkStats {
   eventsReceived: number;
 }
 
-export class VeLink {
+export class NodeClient {
   readonly url: string;
+  readonly httpUrl: string;
   readonly mountPath: string;
   readonly stats: LinkStats = {
     bytesReceived: 0,
@@ -144,6 +159,7 @@ export class VeLink {
 
   #socketFactory?: (url: string) => SocketAdapter;
   #rootGetter: () => Data;
+  #assets: AssetMountTable;
   #cmd: CommandRegistry;
   #linkPath: string;
   #origin: string;
@@ -169,41 +185,38 @@ export class VeLink {
   constructor(url: string, mountPath: string = "", options: ConnectOptions = {}) {
     this.mountPath = normPath(mountPath);
     this.#rootGetter = options.rootGetter ?? globalData.root;
+    this.#assets = options.assets ?? globalAsset;
     this.#cmd = options.registry ?? globalCommand;
     this.#socketFactory = options.socketFactory;
     this.#initialTargets = options.subscribePaths;
     const linkKey = this.mountPath || "root";
-    this.#linkPath = `ve/client/data/ws/${linkKey}`;
+    this.#linkPath = `ve/client/node/${linkKey}`;
     this.#origin = `link:${linkKey}:${Math.random().toString(36).slice(2, 8)}`;
 
     const cfg = this.#configNode();
     const resolvedUrl = url || cfg.get<string>("url") || "";
     this.url = resolvedUrl;
+    const resolvedHttp = (
+      options.httpUrl ??
+      cfg.get<string>("http_url") ??
+      deriveHttpUrl(resolvedUrl)
+    ).replace(/\/+$/, "");
+    this.httpUrl = resolvedHttp;
 
-    const preSubRoot = cfg.get("subscribe_root");
-    const subscribeRoot =
-      options.subscribeRoot ?? (typeof preSubRoot === "boolean" ? preSubRoot : false);
-
+    const subscribeRoot = options.subscribeRoot ?? Boolean(cfg.get("subscribe_root") ?? false);
     const preSubPaths = cfg.find("subscribe_paths")?.toNative();
     const subscribePathStrings = options.subscribePaths
       ? options.subscribePaths.map((t) => (typeof t === "string" ? t : t.path))
       : Array.isArray(preSubPaths)
         ? preSubPaths.map(String)
         : undefined;
-
-    const preReconnect = cfg.get("reconnect");
-    const reconnect = options.reconnect ?? (typeof preReconnect === "boolean" ? preReconnect : true);
-
-    const preReconnectMs = cfg.get("reconnect_ms");
-    const reconnectMs =
-      options.reconnectMs ?? (typeof preReconnectMs === "number" ? preReconnectMs : 1000);
-
-    const preTimeoutMs = cfg.get("timeout_ms");
-    const timeoutMs =
-      options.timeoutMs ?? (typeof preTimeoutMs === "number" ? preTimeoutMs : 15000);
+    const reconnect = options.reconnect ?? Boolean(cfg.get("reconnect") ?? true);
+    const reconnectMs = options.reconnectMs ?? (Number(cfg.get("reconnect_ms")) || 1000);
+    const timeoutMs = options.timeoutMs ?? (Number(cfg.get("timeout_ms")) || 15000);
 
     batch(() => {
       cfg.update("url", resolvedUrl);
+      cfg.update("http_url", resolvedHttp);
       cfg.update("mount_path", this.mountPath);
       cfg.update("subscribe_root", subscribeRoot);
       if (subscribePathStrings) {
@@ -231,24 +244,28 @@ export class VeLink {
     return this.#rootGetter().at(`${this.#linkPath}/runtime`);
   }
 
+  #httpBase(): string {
+    const live = (this.#configNode().get<string>("http_url") || this.httpUrl || deriveHttpUrl(this.url)).replace(
+      /\/+$/,
+      ""
+    );
+    return live;
+  }
+
   #timeoutMs(): number {
-    const v = this.#configNode().get("timeout_ms");
-    return typeof v === "number" && v > 0 ? v : 15000;
+    return Number(this.#configNode().get("timeout_ms")) || 15000;
   }
 
   #reconnectEnabled(): boolean {
-    const v = this.#configNode().get("reconnect");
-    return typeof v === "boolean" ? v : true;
+    return Boolean(this.#configNode().get("reconnect") ?? true);
   }
 
   #reconnectMs(): number {
-    const v = this.#configNode().get("reconnect_ms");
-    return typeof v === "number" && v > 0 ? v : 1000;
+    return Number(this.#configNode().get("reconnect_ms")) || 1000;
   }
 
   #subscribeRootEnabled(): boolean {
-    const v = this.#configNode().get("subscribe_root");
-    return typeof v === "boolean" ? v : false;
+    return Boolean(this.#configNode().get("subscribe_root") ?? false);
   }
 
   #resolveInitialTargets(): SubscribeTarget[] | undefined {
@@ -404,7 +421,58 @@ export class VeLink {
     this.#runtimeNode().update("connected", false);
   }
 
-  // --- Standard VE Envelope v2.1 Operations ---
+  // --- Unified Asset operations over NodeHttpServer (/a, /asset) ---
+
+  async remoteAssets(): Promise<string[]> {
+    const resp = await globalThis.fetch(`${this.#httpBase()}/a`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} /a`);
+    const list = await resp.json();
+    return Array.isArray(list) ? list.map(String) : [];
+  }
+
+  async fetchAsset(
+    remotePath: string,
+    mountAs?: string,
+    options: { compress?: boolean } = {}
+  ): Promise<Asset> {
+    const p = normPath(remotePath);
+    const qs = options.compress ? "?compress=1" : "";
+    const shard = await Asset.fetch(`${this.#httpBase()}/asset/${p}${qs}`);
+    const targetMount = mountAs === undefined ? p : normPath(mountAs);
+    if (targetMount) this.#assets.mount(targetMount, shard);
+    return shard;
+  }
+
+  async pushAsset(
+    remotePath: string,
+    shard: Asset,
+    options: { compress?: boolean; checksum?: boolean } = {}
+  ): Promise<void> {
+    const p = normPath(remotePath);
+    const bytes = shard.toBytes({ compress: options.compress, checksum: options.checksum });
+    const resp = await globalThis.fetch(`${this.#httpBase()}/asset/${p}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: bytes as unknown as BodyInit,
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} PUT /asset/${p}`);
+  }
+
+  async unmountRemoteAsset(remotePath: string): Promise<void> {
+    const p = normPath(remotePath);
+    const resp = await globalThis.fetch(`${this.#httpBase()}/asset/${p}`, { method: "DELETE" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} DELETE /asset/${p}`);
+  }
+
+  async fetchData<T = unknown>(remotePath: string = ""): Promise<T> {
+    const p = normPath(remotePath);
+    const urlPath = p ? `/d/${p}` : "/d";
+    const resp = await globalThis.fetch(`${this.#httpBase()}${urlPath}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} ${urlPath}`);
+    return (await resp.json()) as T;
+  }
+
+  // --- Standard VE Envelope v2.1 Data & Command Operations ---
 
   async get<T = unknown>(remotePath: string = ""): Promise<T> {
     const p = normPath(remotePath);
@@ -650,8 +718,7 @@ export class VeLink {
       return;
     }
 
-    const ev = msg.event;
-    if ((ev === "data.changed" || ev === "node.changed") && "data" in msg) {
+    if (msg.event === "data.changed" && "data" in msg) {
       this.stats.eventsReceived += 1;
       this.#runtimeNode().set("events_received", this.stats.eventsReceived);
       const p = normPath(String(msg.path ?? ""));
@@ -670,9 +737,12 @@ export class VeLink {
   }
 }
 
-const activeLinks = new Map<string, VeLink>();
+export const VeLink = NodeClient;
+export type VeLink = NodeClient;
 
-export function connect(url: string, options: ConnectOptions = {}): Promise<VeLink> {
+const activeClients = new Map<string, NodeClient>();
+
+export function connect(url: string, options: ConnectOptions = {}): Promise<NodeClient> {
   return mount("", url, options);
 }
 
@@ -680,20 +750,20 @@ export async function mount(
   mountPath: string,
   url: string,
   options: ConnectOptions = {}
-): Promise<VeLink> {
+): Promise<NodeClient> {
   const norm = normPath(mountPath);
-  const existing = activeLinks.get(norm);
+  const existing = activeClients.get(norm);
   if (existing) existing.close();
-  const link = new VeLink(url, norm, options);
-  activeLinks.set(norm, link);
-  return link.connect();
+  const client = new NodeClient(url, norm, options);
+  activeClients.set(norm, client);
+  return client.connect();
 }
 
 export function unmount(mountPath: string = ""): void {
   const norm = normPath(mountPath);
-  const link = activeLinks.get(norm);
-  if (link) {
-    link.close();
-    activeLinks.delete(norm);
+  const client = activeClients.get(norm);
+  if (client) {
+    client.close();
+    activeClients.delete(norm);
   }
 }

@@ -1,7 +1,7 @@
 // tcp_bin_server.cpp - per-connection native binary protocol execution
 #include "ve/service/bin_service.h"
 #include "ve/core/log.h"
-#include "data_server_util.h"
+#include "node_server_util.h"
 
 namespace ve {
 namespace service {
@@ -11,10 +11,10 @@ struct BinTcpServer::Private
     Data* root = nullptr;
     uint16_t port = 11000;
     asio2::tcp_server server{serverRuntime().pool()};
-    ConnectionLoops<DataConnection> connections{"bin.tcp"};
+    ConnectionLoops<NodeConnection> connections{"bin.tcp"};
 
     template<typename Socket>
-    static void sendFrame(const std::weak_ptr<DataConnection>& state,
+    static void sendFrame(const std::weak_ptr<NodeConnection>& state,
                           const std::weak_ptr<Socket>& socket, uint8_t flag, const Data& data)
     {
         auto frame = bin::encodeFrame(flag, schema::fromData<schema::VarS>(&data));
@@ -22,12 +22,12 @@ struct BinTcpServer::Private
     }
 
     template<typename Socket>
-    static void processFrames(const std::shared_ptr<DataConnection>& state,
+    static void processFrames(const std::shared_ptr<NodeConnection>& state,
                               const std::weak_ptr<Socket>& socket)
     {
         Var message;
         uint8_t flag;
-        std::weak_ptr<DataConnection> weak_state = state;
+        std::weak_ptr<NodeConnection> weak_state = state;
         auto reply = [weak_state, socket](const Data& data) {
             sendFrame(weak_state, socket,
                 data.get("code").toInt() < 0 ? bin::FLAG_ERROR : bin::FLAG_RESPONSE, data);
@@ -43,7 +43,7 @@ struct BinTcpServer::Private
                 reply(error);
                 continue;
             }
-            executeDataRequest(std::move(pipe), state->session, reply);
+            executeNodeRequest(std::move(pipe), state->session, reply);
         }
     }
 };
@@ -60,8 +60,8 @@ bool BinTcpServer::start()
 {
     _p->server.bind_connect([this](auto& socket) {
         socket->set_disconnect_timeout(std::chrono::seconds(2));
-        auto state = std::make_shared<DataConnection>();
-        std::weak_ptr<DataConnection> weak_state = state;
+        auto state = std::make_shared<NodeConnection>();
+        std::weak_ptr<NodeConnection> weak_state = state;
         std::weak_ptr<typename std::decay_t<decltype(socket)>::element_type> weak_socket = socket;
         state->session = std::make_shared<Session>(_p->root, _p->root,
             [weak_state, weak_socket](std::string message) {
@@ -74,7 +74,7 @@ bool BinTcpServer::start()
     _p->server.bind_recv([this](auto& socket, std::string_view data) {
         auto state = _p->connections.get(connectionKey(socket));
         if (!state) return;
-        std::weak_ptr<DataConnection> weak_state = state;
+        std::weak_ptr<NodeConnection> weak_state = state;
         std::weak_ptr<typename std::decay_t<decltype(socket)>::element_type> weak_socket = socket;
         state->loop->post([weak_state, weak_socket, chunk = std::string(data)] {
             auto state = weak_state.lock();

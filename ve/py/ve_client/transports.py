@@ -128,7 +128,7 @@ class Transport(ABC):
 
 
 class HttpRestTransport(Transport):
-    """HTTP transport: POST /ve + convenience GET /at/*"""
+    """HTTP transport: POST /ve + convenience GET /d/*"""
 
     def __init__(self, base_url: str, timeout: int = 30):
         if requests is None:
@@ -216,7 +216,7 @@ class HttpRestTransport(Transport):
 
     def tree(self, path: str) -> Dict:
         p = f"/{_normalize_path(path)}" if path and path != "/" else ""
-        resp = self._request("GET", f"/at{p}")
+        resp = self._request("GET", f"/d{p}")
         return resp.json()
 
     def command(self, name: str, args: Optional[Dict] = None) -> Any:

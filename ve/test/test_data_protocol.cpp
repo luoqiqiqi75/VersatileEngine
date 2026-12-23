@@ -1,6 +1,6 @@
 #include "ve_test.h"
 
-#include "../src/service/data_commands.h"
+#include "../src/service/node_commands.h"
 
 #include <ve/core/data.h>
 #include <ve/core/command.h>
@@ -15,7 +15,7 @@ using namespace ve;
 VE_SETUP(node_protocol) {
     auto& f = factory::at("service/op");
     schema::JsonS::toData(f.data(), std::string(res::read("ve/service/op.json")));
-    service::registerDataCommands(f);
+    service::registerNodeCommands(f);
 }
 
 static bool runEnvelope(service::Session* session, Pipeline& pipe)
@@ -75,7 +75,7 @@ VE_TEST(data_async_batch_dispatches_registered_and_default_loops)
         schema::JsonS::toData(pipe.contextData(), R"({"async":true,"batch":[
             {"cmd":"_test.node.bound_async"},{"op":"get","params":{"path":"value"}}
         ]})");
-        service::executeDataRequest(pipe, session, [&](const Data& reply) {
+        service::executeNodeRequest(pipe, session, [&](const Data& reply) {
             if (reply.get("accepted").toBool(false)) {
                 ++acknowledgements;
             } else {
@@ -110,7 +110,7 @@ VE_TEST(data_async_option_is_separate_from_command_params)
     schema::JsonS::toData(pipe.contextData(),
         R"({"cmd":"_test.node.async_param","async":false,"params":{"async":true,"value":123}})");
     int value = 0;
-    service::executeDataRequest(pipe, session, [&](const Data& reply) {
+    service::executeNodeRequest(pipe, session, [&](const Data& reply) {
         value = reply.get("data/value").toInt();
     });
     VE_ASSERT(input_async);
@@ -145,7 +145,7 @@ VE_TEST(data_foreground_batch_preserves_each_command_loop)
             {"cmd":"_test.node.batch_bound"},{"cmd":"_test.node.batch_unbound"},
             {"cmd":"_test.node.batch_bound"}
         ]})");
-        service::executeDataRequest(pipe, session, [&](const Data& reply) {
+        service::executeNodeRequest(pipe, session, [&](const Data& reply) {
             completed.set_value(schema::fromData<schema::JsonS>(&reply, schema::JsonS::compact()));
         });
     });

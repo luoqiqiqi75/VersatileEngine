@@ -2,7 +2,7 @@
  * VE Neural Playground Frontend — Pure `ve` glue (Zero Store, Zero DTO, Zero REST, Zero WS parser).
  */
 
-import ve, { Asset, a, asset, cmd, d } from "/ve-js/index.js";
+import ve, { a, cmd, d } from "/ve-js/index.js";
 import { createToast, getDom, renderBoundary, renderLoss, renderNetwork } from "/static/render.js";
 
 const dom = getDom();
@@ -86,28 +86,24 @@ dom.netCanvas.onmouseleave = () => {
   dom.hoverInfo.textContent = "Hover neuron to inspect";
 };
 
-// 3. Boot: exact-path Envelope v2.1 subscriptions + binary Asset mount
+// 3. Boot: unified NodeClient connects Data + mounts binary Asset in one client
 const proto = location.protocol === "https:" ? "wss:" : "ws:";
-const [conn, dsShard] = await Promise.all([
-  ve.connect(`${proto}//${location.host}/ws`, {
-    subscribePaths: [
-      "net",
-      { path: "train/status", depth: 0 },
-      { path: "train/lr", depth: 0 },
-      { path: "train/dataset", depth: 0 },
-      { path: "train/epoch", depth: 0 },
-      { path: "train/loss", depth: 0 },
-      { path: "train/accuracy", depth: 0 },
-      { path: "train/arch", depth: 0 },
-      { path: "train/history", depth: 0 },
-      { path: "train/boundary", depth: 0 },
-      { path: "train/milestone", depth: 0 },
-    ],
-  }),
-  Asset.fetch("/asset/datasets"),
-]);
-link = conn;
-asset.mount("datasets", dsShard);
+link = await ve.connect(`${proto}//${location.host}/ws`, {
+  subscribePaths: [
+    "net",
+    { path: "train/status", depth: 0 },
+    { path: "train/lr", depth: 0 },
+    { path: "train/dataset", depth: 0 },
+    { path: "train/epoch", depth: 0 },
+    { path: "train/loss", depth: 0 },
+    { path: "train/accuracy", depth: 0 },
+    { path: "train/arch", depth: 0 },
+    { path: "train/history", depth: 0 },
+    { path: "train/boundary", depth: 0 },
+    { path: "train/milestone", depth: 0 },
+  ],
+});
+await link.fetchAsset("datasets");
 dom.connDot.classList.remove("off");
 renderBoundary(dom.bndCanvas, d("train/boundary").get(), currentPoints());
 renderLoss(dom.lossCanvas, d("train/history").get());

@@ -157,7 +157,7 @@ class AsyncHttpRestTransport(AsyncTransport):
 
     async def tree(self, path: str) -> Dict:
         p = f"/{_normalize_path(path)}" if path and path != "/" else ""
-        resp = await self._request("GET", f"/at{p}")
+        resp = await self._request("GET", f"/d{p}")
         return resp.json()
 
     async def command(self, name: str, args: Optional[Dict] = None) -> Any:

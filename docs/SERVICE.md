@@ -1,6 +1,6 @@
 # VersatileEngine Service Reference
 
-VE provides multiple network services for accessing the same shared `ve::Data` tree. Different transports expose different ergonomics, but the core semantics are unified.
+VE provides multiple network services for accessing shared `ve::Node` trees (`ve::Data` + `ve::Asset`) and `ve::Command`. Different transports expose different ergonomics, but the core semantics are unified.
 
 ## Port numbering
 
@@ -10,10 +10,10 @@ Default listen ports use **five-digit decimal** values. The **first three digits
 |-------------------|---------------|---------|
 | `100` | 10000–10099 | Terminal REPL (TCP) |
 | `110` | 11000–11099 | Bin TCP |
-| `120` | 12000–12099 | Data HTTP |
-| `121` | 12100–12199 | Data WebSocket |
-| `122` | 12200–12299 | Data TCP |
-| `123` | 12300–12399 | Data UDP |
+| `120` | 12000–12099 | Node HTTP |
+| `121` | 12100–12199 | Node WebSocket |
+| `122` | 12200–12299 | Node TCP |
+| `123` | 12300–12399 | Node UDP |
 | `124` | 12400–12499 | Static file server |
 
 Always read `runtime/port` from the node tree if the configured base port might have fallen back.
@@ -22,10 +22,10 @@ Always read `runtime/port` from the node tree if the configured base port might 
 
 | Service | Transport | Port | Protocol | Subscribe | Use Case |
 |---------|-----------|------|----------|-----------|----------|
-| DataHttpServer | HTTP | 12000 | `/at` + `/cmd` + `/ve` | No | Browser, curl, service integration |
-| DataWsServer | WebSocket | 12100 | JSON envelope | Yes | Real-time web apps |
-| DataTcpServer | TCP | 12200 | JSON envelope + newline | Yes | Scripts, embedded tools |
-| DataUdpServer | UDP | 12300 | JSON envelope datagram | No | Fire-and-forget |
+| NodeHttpServer | HTTP | 12000 | `/d` `/a` `/cmd` + `/data` `/asset` `/command` + `/ve` | No | Browser, curl, service integration |
+| NodeWsServer | WebSocket | 12100 | JSON envelope | Yes | Real-time web apps |
+| NodeTcpServer | TCP | 12200 | JSON envelope + newline | Yes | Scripts, embedded tools |
+| NodeUdpServer | UDP | 12300 | JSON envelope datagram | No | Fire-and-forget |
 | BinTcpServer | TCP | 11000 | MessagePack envelope frames | Yes | High-performance IPC |
 | TerminalReplServer | TCP | 10000 | Text commands | No | Interactive debugging |
 | StaticServer | HTTP | 12400 | Static files + proxy | No | Frontend dist hosting |
@@ -87,16 +87,27 @@ Run only the async connection shutdown regressions with
 
 ---
 
-## DataHttpServer
+## NodeHttpServer
 
-Port `12000`. This server has **four** API surfaces:
+Port `12000`. Routes follow a strict **short vs. long** symmetry across C++, Python, and JS (`:` is accepted as the duplicate-sibling key separator in URLs, e.g. `item:1` -> `item#1`):
 
-- `GET /health`
-- `GET/POST/PUT/DELETE /at/<path>`
-- `POST /cmd/<name>`
-- `POST /ve`
-
-`/jsonrpc` is no longer supported. Use `POST /ve` with the native VE envelope.
+- **Short routes (`GET` only, read-only, never auto-create, `404` if missing)**:
+  - `GET /d`, `GET /d/<path>` — read `Data` subtree as compact JSON
+  - `GET /a`, `GET /a/<path>` — list mounted `Asset` shards (`/a`) or read `Asset` subtree as JSON (`?format=bin` returns `VEBN` binary, optional `&compress=1`)
+  - `GET /cmd`, `GET /cmd/<name>` — list commands (`/cmd`) or describe a single command (`/cmd/<name>`)
+- **Long routes (`GET` + `POST` / `PUT` / `DELETE`)**:
+  - `GET /data`, `GET /data/<path>` — read `Data` JSON
+  - `PUT /data/<path>` — auto-create path and merge JSON (`COPY_DEFAULT`)
+  - `POST /data/<path>` — auto-create path and overwrite strictly (`COPY_STRICT`)
+  - `DELETE /data/<path>` — remove node (`403` on root, `404` if missing)
+  - `GET /asset`, `GET /asset/<mount>` — list mounts (`/asset`) or download `.bin` (`VEBN`, `?format=json` returns JSON, `&compress=1` enables GZIP)
+  - `PUT /asset/<mount>`, `POST /asset/<mount>` — upload `.bin` (raw/GZIP `VEBN`) or JSON and mount shard at `<mount>`
+  - `DELETE /asset/<mount>` — unmount shard
+  - `GET /command`, `GET /command/<name>` — list or describe commands
+  - `POST /command/<name>` — execute command (`?async=1` returns HTTP `202` with `{"code":0,"accepted":true}`)
+- **Envelope & health**:
+  - `POST /ve` — unified Envelope v2.1 entry point
+  - `GET /health` — minimal fields `{"status":"ok","uptime_s":42}` (extra fields tolerated)
 
 ### `GET /health`
 
@@ -105,69 +116,39 @@ curl http://localhost:12000/health
 # {"status":"ok","uptime_s":42}
 ```
 
-### `/at/<path>`
-
-`/at` is the convenience layer for browser / curl users.
-
-- `GET /at` or `GET /at/<path>` — export the root or a subtree as schema JSON
-- `PUT /at/<path>` — merge raw schema JSON into an existing node (`COPY_DEFAULT`), preserving children absent from the body
-- `POST /at/<path>` — strictly import raw schema JSON into an existing node (`COPY_STRICT`), removing children absent from the body
-- `DELETE /at/<path>` — remove a node
-
-Writes require an existing target node; a missing path returns HTTP 404. Successful
-PUT, POST and DELETE requests return HTTP 200 with an empty body. PUT and POST
-require valid JSON; an empty body returns HTTP 400.
-
-`/at` does not read query parameters, including `auto_insert`, `auto_remove`,
-`auto_update` and `trigger`. Use `POST /ve` with `op:"set"` to set only a node's
-value, `op:"trigger"` to emit a signal, or `op:"import"` with `params.flags` to
-control import behavior and create missing paths.
-
-Examples:
+### Examples
 
 ```bash
-curl http://localhost:12000/at/ve/server
+# Short read-only queries (never create nodes)
+curl http://localhost:12000/d/ve/server
+curl http://localhost:12000/a/catalog/version
+curl http://localhost:12000/cmd/search
 
-curl -X POST http://localhost:12000/ve \
-  -H "Content-Type: application/json" \
-  -d '{"op":"set","params":{"path":"test/tree","value":null}}'
-
-# Merge: preserve any other children of test/tree.
-
-curl -X PUT http://localhost:12000/at/test/tree \
+# Data writes (/data creates paths as needed)
+curl -X PUT http://localhost:12000/data/test/tree \
   -H "Content-Type: application/json" \
   -d '{"a":1,"b":2}'
 
-# Strict import: remove b and any other children absent from the body.
-curl -X POST http://localhost:12000/at/test/tree \
+curl -X POST http://localhost:12000/data/test/tree \
   -H "Content-Type: application/json" \
   -d '{"a":1}'
 
-curl -X POST http://localhost:12000/ve \
+curl -X DELETE http://localhost:12000/data/test/tree
+
+# Asset shard upload / binary download / unmount
+curl -X PUT http://localhost:12000/asset/catalog \
   -H "Content-Type: application/json" \
-  -d '{"op":"trigger","params":{"path":"test/tree"}}'
+  -d '{"version":"3.0.0"}'
 
-curl -X DELETE http://localhost:12000/at/test/tree
-```
+curl "http://localhost:12000/asset/catalog?compress=1" -o catalog.bin
+curl -X DELETE http://localhost:12000/asset/catalog
 
-### `POST /cmd/<name>`
-
-Human-friendly command entry for browser/curl testing.
-
-- request body may be JSON array / object / scalar
-- `?async=1` submits a command asynchronously and returns HTTP
-  202 with `{"code":0,"accepted":true}`; the HTTP response does not include
-  the completed command result
-- `?context=<path>` sets the command current node before argument parsing
-
-Examples:
-
-```bash
-curl -X POST http://localhost:12000/cmd/search \
+# Command execution (sync & async)
+curl -X POST http://localhost:12000/command/search \
   -H "Content-Type: application/json" \
-  -d '["port", "/", "--top", "5"]'
+  -d '{"pattern":"port","top":5}'
 
-curl -X POST "http://localhost:12000/cmd/save?context=ve/server&async=1" \
+curl -X POST "http://localhost:12000/command/save?async=1" \
   -H "Content-Type: application/json" \
   -d '{"file":"server.json","path":"/ve/server/node"}'
 ```
@@ -186,7 +167,7 @@ Request:
 {
   "op": "export",
   "id": 1,
-  "params": { "path": "ve/server/data/http", "depth": 1 }
+  "params": { "path": "ve/server/node/http", "depth": 1 }
 }
 ```
 
@@ -258,7 +239,7 @@ Examples:
 ```bash
 curl -X POST http://localhost:12000/ve \
   -H "Content-Type: application/json" \
-  -d '{"op":"get","id":1,"params":{"path":"ve/server/data/http/runtime/port"}}'
+  -d '{"op":"get","id":1,"params":{"path":"ve/server/node/http/runtime/port"}}'
 
 curl -X POST http://localhost:12000/ve \
   -H "Content-Type: application/json" \
@@ -279,7 +260,7 @@ curl -X POST http://localhost:12000/ve \
 
 ---
 
-## DataWsServer
+## NodeWsServer
 
 Port `12100`. WebSocket transport for the same VE envelope.
 
@@ -288,7 +269,7 @@ Requests:
 ```json
 {"op":"export","id":1,"params":{"path":"ve/server","depth":-1}}
 {"cmd":"save","id":2,"params":{"format":"json","path":"/config"}}
-{"op":"subscribe","id":3,"params":{"path":"ve/server/data/http/runtime/port","depth":0}}
+{"op":"subscribe","id":3,"params":{"path":"ve/server/node/http/runtime/port","depth":0}}
 ```
 
 **Subscribe parameters:**
@@ -311,17 +292,17 @@ Immediate replies:
 Push events (no `id`; `data` carries value or subtree depending on `depth`):
 
 ```json
-{"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}
+{"event":"data.changed","path":"ve/server/node/http/runtime/port","data":12000}
 {"event":"data.changed","path":"ve/server","data":{"node":{"http":{"runtime":{"port":12000}}}}}
 ```
 
 **Push event behavior:**
-- `depth=0`: `{"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}` (scalar value)
+- `depth=0`: `{"event":"data.changed","path":"ve/server/node/http/runtime/port","data":12000}` (scalar value)
 - `depth=-1` (default): `{"event":"data.changed","path":"ve/server","data":{"node":{"http":{"runtime":{"port":12000}}}}}` (subtree as Var dict)
 
 ---
 
-## DataTcpServer
+## NodeTcpServer
 
 Port `12200`. Same JSON envelope as WebSocket, but newline-delimited over TCP.
 
@@ -331,15 +312,15 @@ Example session:
 {"op":"get","id":1,"params":{"path":"ve/server"}}
 {"id":1,"code":0,"data":{"value":null}}
 
-{"op":"subscribe","id":2,"params":{"path":"ve/server/data/http/runtime/port","depth":0}}
+{"op":"subscribe","id":2,"params":{"path":"ve/server/node/http/runtime/port","depth":0}}
 {"id":2,"code":0}
 
-{"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}
+{"event":"data.changed","path":"ve/server/node/http/runtime/port","data":12000}
 ```
 
 ---
 
-## DataUdpServer
+## NodeUdpServer
 
 Port `12300`. JSON envelope, one datagram per request. Each peer endpoint has
 its own execution loop until its session expires.
@@ -380,7 +361,7 @@ Examples:
 ```text
 REQUEST: {"op":"get","id":1,"params":{"path":"ve/server"}}
 RESPONSE: {"id":1,"code":0,"data":{"value":null}}
-NOTIFY: {"event":"data.changed","path":"ve/server/data/http/runtime/port","data":12000}
+NOTIFY: {"event":"data.changed","path":"ve/server/node/http/runtime/port","data":12000}
 ```
 
 ---
@@ -567,7 +548,7 @@ Setting target to an empty string disables the proxy rule (requests fall through
 
 ## Subscription System
 
-DataWsServer, DataTcpServer, and BinTcpServer support subscriptions through `SubscribeService`.
+NodeWsServer, NodeTcpServer, and BinTcpServer support subscriptions through `SubscribeService`.
 
 Matching is exact-path — only the subscribed node's own `DATA_CHANGED` fires a
 push; descendant changes do not bubble to a parent subscription. To notify on a
@@ -593,7 +574,7 @@ The Python client lives in `ve/py`.
 from ve_client import VeClient
 
 client = VeClient("http://localhost:12000", transport="http")
-client.get("ve/server/data/http/runtime/port")
+client.get("ve/server/node/http/runtime/port")
 client.tree("ve/server")
 
 client = VeClient("tcp://localhost:12200")
@@ -608,10 +589,10 @@ client = VeClient("tcp://localhost:11000", transport="msgpack")
 |------|---------|----------|
 | 10000 | TerminalReplServer | Text REPL |
 | 11000 | BinTcpServer | MessagePack envelope |
-| 12000 | DataHttpServer | `/at` + `/cmd` + `/ve` |
-| 12100 | DataWsServer | WebSocket envelope |
-| 12200 | DataTcpServer | TCP JSON envelope |
-| 12300 | DataUdpServer | UDP JSON envelope |
+| 12000 | NodeHttpServer | `/d` `/a` `/cmd` + `/data` `/asset` `/command` + `/ve` |
+| 12100 | NodeWsServer | WebSocket envelope |
+| 12200 | NodeTcpServer | TCP JSON envelope |
+| 12300 | NodeUdpServer | UDP JSON envelope |
 | 12400 | StaticServer | Static files + reverse proxy |
 
 ---

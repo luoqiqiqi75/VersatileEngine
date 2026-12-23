@@ -95,25 +95,42 @@ def test_fastapi_http_and_ws_adapter() -> None:
     assert health["status"] == "ok"
     assert isinstance(health["uptime_s"], int) and health["uptime_s"] >= 0
 
-    # /at read & write (including C++ HTTP_KEY_SEP `:` for duplicate siblings!)
-    assert client.get("/at/robot/mode").json() == "idle"
-    assert client.put("/at/robot/nonexistent", json=1.5).status_code == 404
-    assert client.put("/at/robot", json={"speed": 1.5}).status_code == 200
+    # /d (GET read-only, never creates) & /data (GET / PUT / POST / DELETE, supports `:` HTTP_KEY_SEP)
+    assert client.get("/d/robot/mode").json() == "idle"
+    assert client.get("/d/robot/nonexistent").status_code == 404
+    assert d("robot/nonexistent", False) is None
+    assert client.post("/d/robot/mode", json="bad").status_code == 405
+
+    assert client.put("/data/robot/speed", json=1.5).status_code == 200
     assert d("robot/speed").get() == 1.5
+    assert client.get("/data/robot/speed").json() == 1.5
+
     d("robot/items").append("tag").set("first")
     d("robot/items").append("tag").set("second")
-    assert client.get("/at/robot/items/tag:0").json() == "first"
-    assert client.get("/at/robot/items/tag:1").json() == "second"
-    assert client.put("/at/robot/items/tag:1", json="second-updated").status_code == 200
+    assert client.get("/d/robot/items/tag:0").json() == "first"
+    assert client.get("/d/robot/items/tag:1").json() == "second"
+    assert client.put("/data/robot/items/tag:1", json="second-updated").status_code == 200
     assert d("robot/items/tag#1").get() == "second-updated"
 
-    # /cmd/<name> sync & ?async=1 (HTTP 202 accepted)
-    res = client.post("/cmd/robot.set_mode", json={"mode": "auto"}).json()
+    assert client.post("/data/robot/tmp", json={"a": 1, "b": 2}).status_code == 200
+    assert client.post("/data/robot/tmp", json={"a": 9}).status_code == 200
+    assert d("robot/tmp/b", False) is None
+    assert client.delete("/data/robot/tmp").status_code == 200
+    assert client.get("/d/robot/tmp").status_code == 404
+
+    # /cmd (GET read-only list & describe) & /command (GET + POST sync & ?async=1)
+    assert any(c["name"] == "robot.set_mode" for c in client.get("/cmd").json()["data"]["commands"])
+    assert client.get("/cmd/robot.set_mode").json()["data"]["name"] == "robot.set_mode"
+    assert client.get("/cmd/nonexistent").status_code == 404
+    assert client.post("/cmd/robot.set_mode", json={"mode": "auto"}).status_code == 405
+
+    assert client.get("/command/robot.set_mode").json()["data"]["name"] == "robot.set_mode"
+    res = client.post("/command/robot.set_mode", json={"mode": "auto"}).json()
     assert res["code"] == 0
     assert res["data"] == {"mode": "auto"}
     assert d("robot/mode").get() == "auto"
 
-    async_http = client.post("/cmd/robot.set_mode?async=1", json={"mode": "manual"})
+    async_http = client.post("/command/robot.set_mode?async=1", json={"mode": "manual"})
     assert async_http.status_code == 202
     assert async_http.json() == {"code": 0, "accepted": True}
 
@@ -166,18 +183,31 @@ def test_fastapi_http_and_ws_adapter() -> None:
         "data": [{"value": 1.5}, {"type": "Null", "count": 2}],
     }
 
-    # /asset binary endpoint roundtrip (raw VEBN + ?compress=true GZIP auto-detect)
+    # /a (GET read-only JSON / ?format=bin) & /asset (GET default .bin / PUT / POST / DELETE)
+    assert client.get("/a").json() == ["hw/arm"]
+    assert client.get("/a/hw/arm").json() == {"name": "arm6", "dof": 6}
+    assert client.get("/a/hw/arm/dof").json() == 6
+    assert client.get("/a/hw/arm?format=bin").content[:4] == b"VEBN"
+    assert client.post("/a/hw/arm", json={"x": 1}).status_code == 405
+
     raw = client.get("/asset/hw/arm").content
     assert raw[:4] == b"VEBN"
     reloaded = Asset.from_bytes(raw)
     assert reloaded.get("name") == "arm6"
     assert reloaded.get("dof") == 6
+    assert client.get("/asset/hw/arm?format=json").json() == {"name": "arm6", "dof": 6}
 
     raw_gz = client.get("/asset/hw/arm?compress=true").content
     assert raw_gz[:2] == b"\x1f\x8b"
     reloaded_gz = Asset.from_bytes(raw_gz)
     assert reloaded_gz.get("name") == "arm6"
     assert reloaded_gz.get("dof") == 6
+
+    # Upload new shard via PUT /asset/<mount> (both JSON and .bin) & DELETE /asset/<mount>
+    assert client.put("/asset/hw/gripper", content=raw_gz).status_code == 200
+    assert client.get("/a/hw/gripper/name").json() == "arm6"
+    assert client.delete("/asset/hw/gripper").status_code == 200
+    assert client.get("/a/hw/gripper").status_code == 404
 
     # WebSocket Envelope v2.1: exact-path subscribe (Option A) + data.changed + async two-stage reply
     with client.websocket_connect("/ws") as ws:

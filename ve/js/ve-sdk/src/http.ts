@@ -58,9 +58,9 @@ export class VeHttpClient {
     return { timeout, maxResponseBytes };
   }
 
-  private atUrl(path = ''): string {
+  private prefixUrl(prefix: string, path = ''): string {
     const normalized = path.replace(/^\/+/, '');
-    return normalized ? `/at/${normalized}` : '/at';
+    return normalized ? `${prefix}/${normalized}` : prefix;
   }
 
   private async requestJson<T>(
@@ -269,18 +269,41 @@ export class VeHttpClient {
     return this.unwrap(await this.send<VarValue>({ batch: items }, options));
   }
 
-  // ===== Schema JSON convenience endpoints =====
+  // ===== NodeHttpServer REST convenience endpoints (/d, /a, /cmd, /data, /asset, /command) =====
 
   async exportRest(path = '', options?: VeHttpRequestOptions): Promise<string> {
-    return this.requestText(this.atUrl(path), undefined, options);
+    return this.requestText(this.prefixUrl('/d', path), undefined, options);
   }
 
-  // Merge into an existing node. PUT /at/* returns an empty body on success.
   async importRest(path: string, json: string, options?: VeHttpRequestOptions): Promise<void> {
     await this.requestText(
-      this.atUrl(path),
+      this.prefixUrl('/data', path),
       {
         method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: json,
+      },
+      options,
+    );
+  }
+
+  async exportAssetRest(path = '', options?: VeHttpRequestOptions): Promise<string> {
+    return this.requestText(this.prefixUrl('/a', path), undefined, options);
+  }
+
+  async describeCommandRest(name = '', options?: VeHttpRequestOptions): Promise<string> {
+    return this.requestText(this.prefixUrl('/cmd', name), undefined, options);
+  }
+
+  async runCommandRest(
+    name: string,
+    json = '{}',
+    options?: VeHttpRequestOptions,
+  ): Promise<string> {
+    return this.requestText(
+      this.prefixUrl('/command', name),
+      {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: json,
       },

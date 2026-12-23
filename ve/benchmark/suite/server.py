@@ -1,6 +1,6 @@
 """Unified VE Benchmark & Comparison Suite Server.
 
-Launches BOTH the VE runtime (WS /ws + /at + /cmd + /ve + /asset) AND the Plain
+Launches BOTH the VE runtime (WS /ws + /d /a /cmd + /data /asset /command + /ve) AND the Plain
 FastAPI+WS baseline (/plain/ws + /plain/*) in one process so the interactive
 browser dashboard can run all 6 comparison suites with a single command.
 

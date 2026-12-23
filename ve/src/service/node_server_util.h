@@ -1,7 +1,7 @@
 // Per-peer execution and transport adapters for the native node protocol.
 #pragma once
 
-#include "data_commands.h"
+#include "node_commands.h"
 #include "server_util.h"
 #include "ve/core/pipeline.h"
 #include "ve/core/schema.h"
@@ -9,7 +9,7 @@
 namespace ve {
 namespace service {
 
-struct DataConnection : ExecutionConnection
+struct NodeConnection : ExecutionConnection
 {
     std::shared_ptr<Session> session;
     std::string recvBuf;
@@ -19,13 +19,13 @@ struct DataConnection : ExecutionConnection
 };
 
 template<typename Server>
-void bindDataConnections(Server& server, ConnectionLoops<DataConnection>& connections,
+void bindNodeConnections(Server& server, ConnectionLoops<NodeConnection>& connections,
                          Data* root, bool notifications = true, std::string delimiter = {})
 {
     server.bind_connect([&connections, root, notifications, delimiter](auto& socket) {
         socket->set_disconnect_timeout(std::chrono::seconds(2));
-        auto state = std::make_shared<DataConnection>();
-        std::weak_ptr<DataConnection> weak_state = state;
+        auto state = std::make_shared<NodeConnection>();
+        std::weak_ptr<NodeConnection> weak_state = state;
         std::weak_ptr<typename std::decay_t<decltype(socket)>::element_type> weak_socket = socket;
         Session::SendFn send;
         if (notifications) {
@@ -42,11 +42,11 @@ void bindDataConnections(Server& server, ConnectionLoops<DataConnection>& connec
 }
 
 template<typename Socket>
-void processDataJson(const std::shared_ptr<DataConnection>& state,
+void processNodeJson(const std::shared_ptr<NodeConnection>& state,
                      const std::weak_ptr<Socket>& weak_socket, const std::string& data,
                      const std::string& delimiter = {})
 {
-    std::weak_ptr<DataConnection> weak_state = state;
+    std::weak_ptr<NodeConnection> weak_state = state;
     auto reply = [weak_state, weak_socket, delimiter](const Data& data) {
         sendConnection(weak_state, weak_socket,
             schema::fromData<schema::JsonS>(&data, schema::JsonS::compact()) + delimiter);
@@ -59,7 +59,7 @@ void processDataJson(const std::shared_ptr<DataConnection>& state,
         reply(error);
         return;
     }
-    executeDataRequest(std::move(pipe), state->session, std::move(reply));
+    executeNodeRequest(std::move(pipe), state->session, std::move(reply));
 }
 
 } // namespace service

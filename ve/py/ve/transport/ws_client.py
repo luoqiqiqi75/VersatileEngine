@@ -1,8 +1,8 @@
-"""Swappable WebSocket client transport speaking standard VE Envelope v2.1.
+"""Unified VE NodeClient speaking Envelope v2.1 + Node HTTP routes (/d, /a, /cmd, /data, /asset, /command).
 
-Interoperates directly with C++ ``DataWsServer`` and Python ``SyncHub``:
-  - Config lives at ``ve/client/data/ws/<linkKey>/config/{url,mount_path,subscribe_root,timeout_ms}``
-  - Runtime state lives at ``ve/client/data/ws/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,events_received}``
+Supports Data, Asset, and Command under a single client concept:
+  - Config lives at ``ve/client/node/<linkKey>/config/{url,http_url,mount_path,subscribe_root,timeout_ms}``
+  - Runtime state lives at ``ve/client/node/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,events_received}``
 """
 
 from __future__ import annotations
@@ -10,7 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlparse
+import urllib.request
 
+from ..asset import Asset, AssetMountTable, asset as global_asset
 from ..command import CommandRegistry, Result, command as global_command
 from ..data import (
     COPY_DEFAULT,
@@ -22,6 +25,16 @@ from ..data import (
     data as global_data,
     split_path,
 )
+
+
+def _derive_http_url(ws_url: str) -> str:
+    if not ws_url:
+        return ""
+    parsed = urlparse(ws_url)
+    if not parsed.scheme or not parsed.netloc:
+        return ""
+    scheme = "https" if parsed.scheme in ("wss", "https") else "http"
+    return f"{scheme}://{parsed.netloc}"
 
 
 def _sync_snapshot_preserving_local_ve(target: Data, incoming: Data, is_global_root: bool) -> None:
@@ -44,23 +57,26 @@ def _sync_snapshot_preserving_local_ve(target: Data, incoming: Data, is_global_r
     target.update(incoming.get())
 
 
-class WsLink:
-    """VE Envelope v2.1 WebSocket client (compatible with C++ DataWsServer & Python SyncHub)."""
+class NodeClient:
+    """Unified VE NodeClient for Data, Asset, and Command (compatible with C++ Node*Server & Python SyncHub)."""
 
     def __init__(
         self,
         url: str,
         mount_path: str = "",
         *,
+        http_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         root_getter: Callable[[], Data] = global_data.root,
+        assets: AssetMountTable = global_asset,
         registry: CommandRegistry = global_command,
     ) -> None:
         self.mount_path = "/".join(split_path(mount_path))
         self._root_getter = root_getter
+        self._assets = assets
         self._cmd = registry
         link_key = self.mount_path or "root"
-        self._link_path = f"ve/client/data/ws/{link_key}"
+        self._link_path = f"ve/client/node/{link_key}"
         self._origin = f"link:{link_key}:{id(self)}"
         self._ws: Any = None
         self._recv_task: Optional[asyncio.Task[None]] = None
@@ -77,16 +93,12 @@ class WsLink:
         self._events_received = 0
 
         cfg = self._config_node()
-        resolved_url = url or cfg.get("url") or ""
-        self.url = str(resolved_url)
-        pre_timeout = cfg.get("timeout_ms")
-        eff_timeout = (
-            timeout_ms
-            if timeout_ms is not None
-            else (int(pre_timeout) if isinstance(pre_timeout, (int, float)) and pre_timeout > 0 else 15000)
-        )
+        self.url = str(url or cfg.get("url", default=""))
+        self.http_url = str(http_url or cfg.get("http_url") or _derive_http_url(self.url)).rstrip("/")
+        eff_timeout = int(cfg.get("timeout_ms", default=15000) if timeout_ms is None else timeout_ms) or 15000
         with batch():
             cfg.update("url", self.url)
+            cfg.update("http_url", self.http_url)
             cfg.update("mount_path", self.mount_path)
             cfg.update("timeout_ms", eff_timeout)
             rt = self._runtime_node()
@@ -104,8 +116,13 @@ class WsLink:
         return self._root_getter().at(f"{self._link_path}/runtime")
 
     def _timeout_seconds(self) -> float:
-        v = self._config_node().get("timeout_ms")
-        return float(v) / 1000.0 if isinstance(v, (int, float)) and v > 0 else 15.0
+        return (float(self._config_node().get("timeout_ms", default=15000)) or 15000.0) / 1000.0
+
+    def _http_base(self) -> str:
+        live = str(self._config_node().get("http_url") or self.http_url or _derive_http_url(self.url)).rstrip("/")
+        if not live:
+            raise ValueError("http_url is not configured on NodeClient")
+        return live
 
     def _mount_node(self) -> Data:
         root = self._root_getter()
@@ -123,17 +140,12 @@ class WsLink:
             tmp.from_native(payload)
             _sync_snapshot_preserving_local_ve(target, tmp, is_global_root)
 
-    async def connect(self, subscribe_root: Optional[bool] = None) -> "WsLink":
+    async def connect(self, subscribe_root: Optional[bool] = None) -> "NodeClient":
         import websockets
 
         cfg = self._config_node()
         live_url = str(cfg.get("url") or self.url)
-        pre_sub = cfg.get("subscribe_root")
-        eff_sub_root = (
-            subscribe_root
-            if subscribe_root is not None
-            else (pre_sub if isinstance(pre_sub, bool) else False)
-        )
+        eff_sub_root = bool(cfg.get("subscribe_root", default=False) if subscribe_root is None else subscribe_root)
         cfg.update("subscribe_root", eff_sub_root)
 
         try:
@@ -174,7 +186,58 @@ class WsLink:
             self._recv_task = None
         self._runtime_node().update("connected", False)
 
-    # --- Standard VE Envelope v2.1 Operations ---
+    # --- Asset operations over NodeHttpServer (/a, /asset) ---
+
+    def _http_request_sync(self, method: str, path: str, body: Optional[bytes] = None, content_type: str = "") -> bytes:
+        req = urllib.request.Request(f"{self._http_base()}{path}", data=body, method=method)
+        if content_type:
+            req.add_header("Content-Type", content_type)
+        with urllib.request.urlopen(req, timeout=self._timeout_seconds()) as resp:
+            return resp.read()
+
+    async def remote_assets(self) -> List[str]:
+        raw = await asyncio.to_thread(self._http_request_sync, "GET", "/a")
+        out = json.loads(raw.decode("utf-8"))
+        return [str(x) for x in out] if isinstance(out, list) else []
+
+    async def fetch_asset(
+        self,
+        remote_path: str,
+        mount_as: Optional[str] = None,
+        *,
+        compress: bool = False,
+    ) -> Asset:
+        norm = "/".join(split_path(remote_path))
+        qs = "?compress=1" if compress else ""
+        raw = await asyncio.to_thread(self._http_request_sync, "GET", f"/asset/{norm}{qs}")
+        shard = Asset.from_bytes(raw)
+        target_mount = norm if mount_as is None else "/".join(split_path(mount_as))
+        if target_mount:
+            self._assets.mount(target_mount, shard)
+        return shard
+
+    async def push_asset(self, remote_path: str, shard: Asset, *, compress: bool = False) -> None:
+        norm = "/".join(split_path(remote_path))
+        payload = shard.to_bytes(compress=compress)
+        await asyncio.to_thread(
+            self._http_request_sync,
+            "PUT",
+            f"/asset/{norm}",
+            payload,
+            "application/octet-stream",
+        )
+
+    async def unmount_remote_asset(self, remote_path: str) -> None:
+        norm = "/".join(split_path(remote_path))
+        await asyncio.to_thread(self._http_request_sync, "DELETE", f"/asset/{norm}")
+
+    async def fetch_data(self, remote_path: str = "") -> Any:
+        norm = "/".join(split_path(remote_path))
+        url_path = f"/d/{norm}" if norm else "/d"
+        raw = await asyncio.to_thread(self._http_request_sync, "GET", url_path)
+        return json.loads(raw.decode("utf-8"))
+
+    # --- Data & Command operations over Envelope v2.1 ---
 
     async def get(self, remote_path: str = "") -> Any:
         norm = "/".join(split_path(remote_path))
@@ -439,23 +502,28 @@ class WsLink:
             self._runtime_node().set("events_received", self._events_received)
             p = "/".join(split_path(str(msg.get("path", "") or "")))
             sub_depth = self._subscriptions.get(p, -1)
-            if once_sub := (p in self._subscriptions and False):
-                _ = once_sub
             self._apply_incoming_data(p, msg["data"], depth=sub_depth)
 
 
-_links: Dict[str, WsLink] = {}
+WsLink = NodeClient
+_links: Dict[str, NodeClient] = {}
 
 
-async def connect(url: str = "", subscribe_root: Optional[bool] = None) -> WsLink:
-    return await mount("", url, subscribe_root=subscribe_root)
+async def connect(url: str = "", subscribe_root: Optional[bool] = None, *, http_url: Optional[str] = None) -> NodeClient:
+    return await mount("", url, subscribe_root=subscribe_root, http_url=http_url)
 
 
-async def mount(mount_path: str, url: str = "", subscribe_root: Optional[bool] = None) -> WsLink:
+async def mount(
+    mount_path: str,
+    url: str = "",
+    subscribe_root: Optional[bool] = None,
+    *,
+    http_url: Optional[str] = None,
+) -> NodeClient:
     norm = "/".join(split_path(mount_path))
     if norm in _links:
         await _links[norm].close()
-    link = WsLink(url, norm)
+    link = NodeClient(url, norm, http_url=http_url)
     await link.connect(subscribe_root=subscribe_root)
     _links[norm] = link
     return link

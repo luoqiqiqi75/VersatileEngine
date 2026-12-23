@@ -19,7 +19,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ve, { Asset, DATA_ADDED, DATA_REMOVED, a, asset, cmd, d, data } from "../dist/index.js";
+import ve, { Asset, DATA_ADDED, DATA_REMOVED, NodeClient, a, asset, cmd, d, data } from "../dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
@@ -107,6 +107,7 @@ test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.1", async () 
     // 1. Connect (default subscribeRoot = false, no default watchAll!) + standard `export`
     const t0 = performance.now();
     link = await ve.connect(`ws://127.0.0.1:${port}/ws`, { reconnect: false });
+    assert.ok(link instanceof NodeClient);
     await link.export("");
     const syncMs = performance.now() - t0;
     const initBytes = link.stats.bytesReceived;
@@ -157,9 +158,19 @@ test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.1", async () 
     let gainChanges = 0;
     d("config/gain").onChanged(() => gainChanges++);
     await link.set("config/gain", 3.25);
-    const httpCheck = await fetch(`http://127.0.0.1:${port}/at/config/gain`).then((r) => r.json());
+    const httpCheck = await fetch(`http://127.0.0.1:${port}/d/config/gain`).then((r) => r.json());
     assert.equal(httpCheck, 3.25);
     assert.equal(gainChanges, 1, "Zero echo loop");
+
+    // Verify unified short (/d, /a, /cmd) and long (/data, /asset, /command) HTTP routes
+    await fetch(`http://127.0.0.1:${port}/data/config/offset`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(0.75),
+    });
+    assert.equal(await link.fetchData("config/offset"), 0.75);
+    const cmdDesc = await fetch(`http://127.0.0.1:${port}/cmd/bench.burst`).then((r) => r.json());
+    assert.equal(cmdDesc.data.name, "bench.burst");
 
     const batchOut = await link.batch([
       { op: "get", params: { path: "config/gain" } },
@@ -190,22 +201,30 @@ test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.1", async () 
     assert.equal(asyncRes.isSuccess(), true);
     assert.deepEqual(asyncRes.data, { result: 42 });
 
-    // 6. Cross-language binary Asset (Python VEBN -> HTTP -> JS Asset.fromBytes -> ve.a())
-    const catalog = await Asset.fetch(`http://127.0.0.1:${port}/asset/catalog`);
-    asset.mount("catalog", catalog);
+    // 6. Unified NodeClient handles Asset directly (fetchAsset / pushAsset / remoteAssets)
+    assert.deepEqual(await link.remoteAssets(), ["catalog"]);
+    await link.fetchAsset("catalog");
     assert.equal(a("catalog/version")?.get(), "3.0.0");
     assert.equal(a("catalog/models/arm6/dof")?.get(), 6);
     assert.equal(a("catalog/models/arm7/max_payload_kg")?.get(), 15.0);
 
-    // 7. Verify C++-aligned `ve/...` system subtrees on both JS client and Python server
-    assert.equal(d("ve/client/data/ws/root/runtime/connected")?.get(), true);
-    assert.ok((d("ve/client/data/ws/root/runtime/bytes_received")?.get() ?? 0) > 1000);
-    assert.ok((d("ve/client/data/ws/root/runtime/events_received")?.get() ?? 0) >= ticks * 2);
+    const extraShard = Asset.fromNative({ calibrated: true, k: 42 }, "calib");
+    await link.pushAsset("calib", extraShard, { compress: true });
+    assert.equal(
+      await fetch(`http://127.0.0.1:${port}/a/calib/k`).then((r) => r.json()),
+      42
+    );
+    await link.unmountRemoteAsset("calib");
+
+    // 7. Verify C++-aligned `ve/client/node/...` and `ve/server/node/...` subtrees
+    assert.equal(d("ve/client/node/root/runtime/connected")?.get(), true);
+    assert.ok((d("ve/client/node/root/runtime/bytes_received")?.get() ?? 0) > 1000);
+    assert.ok((d("ve/client/node/root/runtime/events_received")?.get() ?? 0) >= ticks * 2);
     assert.ok(String(d("ve/factory/cmd/bench/burst")?.get()).startsWith("link:root:"));
 
-    const srvVe = await fetch(`http://127.0.0.1:${port}/at/ve/server`).then((r) => r.json());
-    assert.equal(srvVe.data.http.runtime.listening, true);
-    assert.equal(srvVe.data.ws.runtime.peers, 1);
+    const srvVe = await fetch(`http://127.0.0.1:${port}/d/ve/server`).then((r) => r.json());
+    assert.equal(srvVe.node.http.runtime.listening, true);
+    assert.equal(srvVe.node.ws.runtime.peers, 1);
 
     console.log(
       `\n[VE Py<->JS Envelope v2.1 Proof]\n` +

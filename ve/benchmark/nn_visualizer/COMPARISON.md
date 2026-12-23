@@ -21,7 +21,7 @@ uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_vi
 | **架构胶水合计** | **384 行有效代码** | **241 行有效代码** | **-37.2%** |
 | Pydantic DTO / REST 路由 | 4 个 DTO + 9 个业务路由 + 手写 `WsManager` | **0 个 DTO / 0 个业务路由 / 0 行 WS 广播** | 整层消除 |
 | 前端状态 Store / WS 解析 | 手写 `state` + `applySnapshot` + `postJson/putJson` + 5 路 `switch-case` + 手写重连 | **0 Store / 0 fetch / 0 WS 解析**（仅 `ve.connect` + `d()` + `a()` + `cmd.run`） | 整层消除 |
-| 运行时调试可观测性 | 需额外写调试接口 | 自带 `/at/*`、`/cmd/*`、`/ve`、浏览器 `ve.d("net/layers/#2/#3").dump()` | 免费获得 |
+| 运行时调试可观测性 | 需额外写调试接口 | 自带 `/d/*`、`/a/*`、`/cmd/*`、`/ve`、浏览器 `ve.d("net/layers/#2/#3").dump()` | 免费获得 |
 
 ## 3. 真实本地跨进程实测性能（25 步 × 3 = 75 Epochs，XOR 收敛 + 动态改架构 `2-8-6-4-1`）
 

@@ -1,6 +1,6 @@
 #include "ve_test.h"
 
-#include "../src/service/data_commands.h"
+#include "../src/service/node_commands.h"
 #include "../src/service/cmd_commands.h"
 
 #include <ve/core/data.h>

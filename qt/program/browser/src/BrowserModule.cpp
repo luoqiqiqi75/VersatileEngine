@@ -31,8 +31,8 @@ void BrowserModule::ready()
 {
     // 读取 StaticServer 实际运行端口（默认 12400）
     int hp = ve::d("ve/server/static/runtime/port")->getInt(12400);
-    // 读取 DataWsServer 实际运行端口（默认 12100）
-    int wp = ve::d("ve/server/data/ws/runtime/port")->getInt(12100);
+    // 读取 NodeWsServer 实际运行端口（默认 12100）
+    int wp = ve::d("ve/server/node/ws/runtime/port")->getInt(12100);
 
     const std::string home = std::string("http://127.0.0.1:") + std::to_string(hp) + "/";
     data()->at("runtime/home_url")->set(ve::Var(home));

@@ -1,4 +1,4 @@
-// data_commands.h — node-protocol command family + envelope helpers
+// node_commands.h — node-protocol command family + envelope helpers
 #pragma once
 
 #include "ve/core/object.h"
@@ -61,7 +61,7 @@ private:
     std::shared_ptr<AsyncState> _async = std::make_shared<AsyncState>();
 };
 
-VE_API void registerDataCommands(Factory& f);
+VE_API void registerNodeCommands(Factory& f);
 
 struct CmdRef { Factory* factory = nullptr; std::string key; };
 VE_API CmdRef resolveCmd(Data* ctx);
@@ -70,11 +70,11 @@ VE_API CmdRef resolveCmd(Data* ctx);
 // Returns true if reply should be sent; false = accepted.
 VE_API bool finalizeReply(Pipeline& pipe);
 
-using DataReply = std::function<void(const Data&)>;
+using NodeReply = std::function<void(const Data&)>;
 // Executes an already parsed envelope. Foreground requests stay serial on the
 // caller's connection loop; async requests acknowledge and dispatch to VE loops.
-VE_API Result executeDataRequest(Pipeline pipe, const std::shared_ptr<Session>& session,
-                                DataReply reply, bool push_async_result = true);
+VE_API Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session,
+                                 NodeReply reply, bool push_async_result = true);
 
 } // namespace service
 } // namespace ve

@@ -374,7 +374,8 @@ robot.configure --device axis-a --enabled
 
 ### HTTP endpoints
 
-- **`POST /cmd/<name>`** — single command, body → `in` node (JSON), response = result + output
+- **`GET /d/<path>` / `GET /a/<path>` / `GET /cmd/<name>`** — read-only Data, Asset, and Command queries (never auto-create)
+- **`PUT|POST|DELETE /data/<path>` / `GET|PUT|POST|DELETE /asset/<mount>` / `POST /command/<name>`** — Data writes, Asset shard I/O, and Command execution
 - **`POST /ve`** — envelope protocol with `op`/`cmd`/`batch` dispatch through `Pipeline`
 
 ## Service Ports
@@ -383,7 +384,7 @@ robot.configure --device axis-a --enabled
 |---------|------|----------|----------|
 | Terminal REPL (AI/script) | 10100 | Text commands | **Default** for scripts and AI agents (bare output) |
 | Terminal REPL (human) | 10000 | Text commands | Human interactive debugging (banner/title/color) |
-| HTTP | 12000 | `/at` + `/cmd` + `/ve` | Browser, curl |
+| HTTP | 12000 | `/d` `/a` `/cmd` + `/data` `/asset` `/command` + `/ve` | Browser, curl |
 | WebSocket | 12100 | JSON envelope | Real-time web apps |
 | TCP | 12200 | JSON envelope + newline | Scripts, IoT |
 | UDP | 12300 | JSON envelope datagram | Telemetry |

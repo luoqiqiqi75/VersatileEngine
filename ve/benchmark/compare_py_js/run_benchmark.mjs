@@ -306,7 +306,7 @@ async function benchVe({ port, label }) {
     assert.equal(container.querySelector("#cfg")?.textContent, "auto:2.75");
     assert.equal(container.querySelector("#toasts")?.textContent, "1");
     // Bonus: zero-code HTTP observability on VE Python backend
-    const liveGain = await fetch(`${httpBase}/at/config/gain`).then((r) => r.json());
+    const liveGain = await fetch(`${httpBase}/d/config/gain`).then((r) => r.json());
     assert.equal(liveGain, 2.75);
 
     return burstMetrics;

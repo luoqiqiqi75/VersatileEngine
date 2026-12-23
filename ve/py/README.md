@@ -30,7 +30,7 @@ from ve_client import VeClient
 
 client = VeClient()  # tcp://localhost:12200
 
-value = client.get("ve/server/data/http/runtime/port")
+value = client.get("ve/server/node/http/runtime/port")
 client.set("test/value", 42)
 children = client.list("ve/server")
 tree = client.tree("ve/server")
@@ -69,7 +69,7 @@ client = VeClient("tcp://localhost:12200")
 ### HTTP
 
 - Port: `12000`
-- Protocol: `POST /ve` + convenience `GET /at/*`
+- Protocol: `POST /ve` + convenience `GET /d/*`, `/a/*`, `/cmd/*`
 - Features: stateless, curl-friendly
 
 ```python
@@ -112,7 +112,7 @@ HTTP transport internally maps these calls to the VE native protocol (Envelope v
 - `trigger()` -> `trigger`
 - `list()` -> `children` (entries `{key}`)
 - `rm()` -> `erase`
-- `tree()` -> `GET /at/<path>`
+- `tree()` -> `GET /d/<path>`
 - `command()` -> `cmd` field
 - `cmds()` -> `commands`
 
@@ -130,7 +130,7 @@ def on_change(path, value):
     print(path, value)
 
 client = VeClient("tcp://localhost:12200")
-unsub = client.subscribe("ve/server/data/http/runtime/port", on_change)
+unsub = client.subscribe("ve/server/node/http/runtime/port", on_change)
 unsub()
 ```
 

@@ -9,7 +9,7 @@
 #include "ve/core/res.h"
 #include "ve/entry.h"
 
-#include "src/service/data_commands.h"
+#include "src/service/node_commands.h"
 #include "src/service/cmd_commands.h"
 #include "src/service/terminal_session.h"
 
@@ -77,7 +77,7 @@ ServerModule::ServerModule()
     { // register op commands
         auto& f = factory::at("service/op");
         schema::JsonS::toData(f.data(), std::string(res::read("ve/service/op.json")));
-        service::registerDataCommands(f);
+        service::registerNodeCommands(f);
     }
 
     { // register repl commands
@@ -199,10 +199,10 @@ void ServerModule::ready() {
     }
 
     if (data()->get("bin/tcp/enable").toBool(true)) openServer(_bin_tcp_s, data()->at("bin/tcp"), 11000, "BinTcpServer");
-    if (data()->get("data/http/enable").toBool(true)) openServer(_data_http_s, data()->at("data/http"), 12000, "DataHttpServer");
-    if (data()->get("data/ws/enable").toBool(true)) openServer(_data_ws_s, data()->at("data/ws"), 12100, "DataWsServer");
-    if (data()->get("data/tcp/enable").toBool(true)) openServer(_data_tcp_s, data()->at("data/tcp"), 12200, "DataTcpServer");
-    if (data()->get("data/udp/enable").toBool(true)) openServer(_data_udp_s, data()->at("data/udp"), 12300, "DataUdpServer");
+    if (data()->get("node/http/enable").toBool(true)) openServer(_node_http_s, data()->at("node/http"), 12000, "NodeHttpServer");
+    if (data()->get("node/ws/enable").toBool(true)) openServer(_node_ws_s, data()->at("node/ws"), 12100, "NodeWsServer");
+    if (data()->get("node/tcp/enable").toBool(true)) openServer(_node_tcp_s, data()->at("node/tcp"), 12200, "NodeTcpServer");
+    if (data()->get("node/udp/enable").toBool(true)) openServer(_node_udp_s, data()->at("node/udp"), 12300, "NodeUdpServer");
 
     if (data()->get("static/enable").toBool(false)) {
         openServer(_static_s, data()->at("static"), 12400, "StaticServer");
@@ -219,10 +219,10 @@ void ServerModule::deinit() {
         s.reset();
         n->set("runtime/listening", false);
     };
-    close_one(_data_http_s,     data()->at("data/http"));
-    close_one(_data_ws_s,       data()->at("data/ws"));
-    close_one(_data_tcp_s,      data()->at("data/tcp"));
-    close_one(_data_udp_s,      data()->at("data/udp"));
+    close_one(_node_http_s,     data()->at("node/http"));
+    close_one(_node_ws_s,       data()->at("node/ws"));
+    close_one(_node_tcp_s,      data()->at("node/tcp"));
+    close_one(_node_udp_s,      data()->at("node/udp"));
     close_one(_bin_tcp_s,       data()->at("bin/tcp"));
     close_one(_terminal_repl_s, data()->at("terminal/repl"));
     close_one(_terminal_ai_s,   data()->at("terminal/ai"));

@@ -196,3 +196,26 @@ test('invalid request limits fail before network I/O', async () => {
   });
   await assert.rejects(client.get('value', { timeout: NaN }), RangeError);
 });
+
+test('NodeHttpServer short (/d, /a, /cmd) and long (/data, /command) REST routes', async (t) => {
+  const seen = [];
+  const base = await fixture(t, async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    seen.push({ method: req.method, url: req.url, body });
+    res.end(req.method === 'PUT' ? '' : '{"ok":true}');
+  });
+  const client = new VeHttpClient(base);
+  assert.equal(await client.exportRest('robot/mode'), '{"ok":true}');
+  await client.importRest('robot/mode', '"auto"');
+  assert.equal(await client.exportAssetRest('catalog/ver'), '{"ok":true}');
+  assert.equal(await client.describeCommandRest('search'), '{"ok":true}');
+  assert.equal(await client.runCommandRest('robot.move', '{"x":1}'), '{"ok":true}');
+  assert.deepEqual(seen, [
+    { method: 'GET', url: '/d/robot/mode', body: '' },
+    { method: 'PUT', url: '/data/robot/mode', body: '"auto"' },
+    { method: 'GET', url: '/a/catalog/ver', body: '' },
+    { method: 'GET', url: '/cmd/search', body: '' },
+    { method: 'POST', url: '/command/robot.move', body: '{"x":1}' },
+  ]);
+});

@@ -55,6 +55,7 @@ export {
 } from "./schema.js";
 
 export {
+  NodeClient,
   VeLink,
   connect,
   mount,
@@ -73,7 +74,7 @@ import { Asset, a, asset } from "./asset.js";
 import { cmd, command, Result, version } from "./command.js";
 import { Data, type SearchOptions, batch, d, data } from "./data.js";
 import { schema } from "./schema.js";
-import { connect, mount, unmount } from "./sync.js";
+import { NodeClient, connect, mount, unmount } from "./sync.js";
 
 export function search(
   pattern: string,
@@ -91,6 +92,7 @@ const ve = {
   asset,
   Data,
   Asset,
+  NodeClient,
   cmd,
   command,
   version,

@@ -37,7 +37,7 @@ class VeClient:
         client = VeClient()
         client = VeClient("tcp://localhost:12200")
 
-        # HTTP native protocol (/ve + /at)
+        # HTTP native protocol (/ve + /d)
         client = VeClient("http://localhost:12000")
 
         # MessagePack (high-performance)

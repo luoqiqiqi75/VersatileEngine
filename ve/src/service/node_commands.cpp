@@ -1,10 +1,10 @@
-// data_commands.cpp — envelope v2: op|cmd/params → code/message/data
+// node_commands.cpp — envelope v2: op|cmd/params → code/message/data
 //
 // Command implementations registered in factory::at("service/op").
 // resolveCmd() reads "op" (std factory) or "cmd" (command factory) from ctx.
 // finalizeReply() mutates a Pipeline's contextData into reply format.
 
-#include "data_commands.h"
+#include "node_commands.h"
 
 #include "ve/core/data.h"
 #include "ve/core/command.h"
@@ -236,7 +236,7 @@ static Result describe(Data*, Data* params, Data* data)
 // Command docs (description / usage / input_schema / output_schema) are embedded
 // via ve_embed_files and parsed once; each command's instruction subtree is attached
 // to its registered node at <key>/instruction.
-VE_API void registerDataCommands(Factory& op_f)
+VE_API void registerNodeCommands(Factory& op_f)
 {
     auto R = [&](const char* key, auto callable) { op_f.reg(key, std::move(Var::callable(callable))); };
 
@@ -291,7 +291,7 @@ bool finalizeReply(Pipeline& pipe)
     return formatReply(pipe.contextData(), pipe.result());
 }
 
-Result executeDataRequest(Pipeline pipe, const std::shared_ptr<Session>& session, DataReply reply,
+Result executeNodeRequest(Pipeline pipe, const std::shared_ptr<Session>& session, NodeReply reply,
                           bool push_async_result)
 {
     Data* ctx = pipe.contextData();
@@ -340,7 +340,7 @@ Result executeDataRequest(Pipeline pipe, const std::shared_ptr<Session>& session
     for (auto& command : commands) pipe.add(std::move(command));
     // HTTP has a single acknowledgement response. Its response callback must
     // not be retained by the background command after the handler returns.
-    DataReply result_reply = push_async_result ? reply : DataReply{};
+    NodeReply result_reply = push_async_result ? reply : NodeReply{};
     auto token = session->beginAsync();
     pipe.onFinished(nullptr, [session, token, result_reply](Pipeline& pipe) {
         if (finalizeReply(pipe) && result_reply) result_reply(*pipe.contextData());

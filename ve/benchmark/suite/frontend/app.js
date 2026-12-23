@@ -965,7 +965,7 @@ async function runCmdMix() {
       ${renderBar("VE 复用 WS cmd.run", veTotalMs, maxTotal, `${veTotalMs.toFixed(1)} ms`, "ve")}
     </div>
     <div class="note">
-      <b>核心优势</b>：正向 RPC 复用已有 WS 通道（比 HTTP POST 快 <b>${(httpTotalMs / Math.max(0.1, veTotalMs)).toFixed(1)}×</b>），且无需为每个命令写 Pydantic Model、HTTP 路由和前端 <code>fetch</code>；同时与 C++ <code>DataWsServer</code> 完全互通（统一 <code>commands</code> / <code>describe</code> / <code>batch</code> / <code>async: true</code> 协议）。
+      <b>核心优势</b>：正向 RPC 复用已有 WS 通道（比 HTTP POST 快 <b>${(httpTotalMs / Math.max(0.1, veTotalMs)).toFixed(1)}×</b>），且无需为每个命令写 Pydantic Model、HTTP 路由和前端 <code>fetch</code>；同时与 C++ <code>NodeWsServer</code> 完全互通（统一 <code>commands</code> / <code>describe</code> / <code>batch</code> / <code>async: true</code> 协议）。
     </div>`
   );
 }

@@ -1,12 +1,13 @@
 // Real transports exercise connection isolation, ordering and command affinity.
 #include <ve/entry.h>
+#include <ve/core/asset.h>
 #include <ve/core/command.h>
 #include <ve/core/pipeline.h>
 #include <ve/core/schema.h>
 #include <ve/service/bin_service.h>
 #include <asio2/asio2.hpp>
 
-#include "../../src/service/data_server_util.h"
+#include "../../src/service/node_server_util.h"
 #include "../../src/service/terminal_session.h"
 
 #include <chrono>
@@ -198,11 +199,11 @@ void checkAsyncBatchShutdown(bool push_result)
     AsioLoop worker("test.shutdown.worker");
     worker.start();
     Data root;
-    service::ConnectionLoops<service::DataConnection> connections("test.shutdown.connection");
-    auto state = std::make_shared<service::DataConnection>();
+    service::ConnectionLoops<service::NodeConnection> connections("test.shutdown.connection");
+    auto state = std::make_shared<service::NodeConnection>();
     state->session = std::make_shared<service::Session>(&root, &root);
     require(connections.add(1, state), "connection loop failed to start");
-    std::weak_ptr<service::DataConnection> weak_state = state;
+    std::weak_ptr<service::NodeConnection> weak_state = state;
     std::atomic<int> completed{0};
     std::atomic<int> replies{0};
     std::atomic<bool> wrong_loop{false};
@@ -229,7 +230,7 @@ void checkAsyncBatchShutdown(bool push_result)
     state->loop->post([&] {
         // Disconnect while the current request has not registered its async work.
         registration.enter();
-        service::executeDataRequest(pipe, state->session, [&](const Data&) { ++replies; }, push_result);
+        service::executeNodeRequest(pipe, state->session, [&](const Data&) { ++replies; }, push_result);
     });
     registration.waitStarted(1);
     connections.remove(1);
@@ -401,17 +402,54 @@ void checkStatic(uint16_t port, Gate& gate)
 
 void checkHttpRoutes(uint16_t port, Gate& gate)
 {
-    std::cout << "CHECK HTTP routes" << std::endl;
+    std::cout << "CHECK HTTP routes (/d, /a, /cmd, /data, /asset, /command)" << std::endl;
     gate.reset();
     ReleaseGate release{gate};
     Peer<asio2::http_client> peer(port);
-    peer.request("/cmd/_test.service.bound?async=1", R"({"name":"abc","value":123})");
+
+    // 1. /command async POST + /d GET read-only
+    peer.request("/command/_test.service.bound?async=1", R"({"name":"abc","value":123})");
     peer.expect("accepted");
     gate.waitStarted(1);
-    peer.request("/at/probe", "", http::verb::get);
+    peer.request("/d/probe", "", http::verb::get);
     peer.expect("424242");
     gate.release();
     gate.waitFinished(1);
+
+    // 2. /d read-only never creates missing nodes; /data PUT/POST/GET/DELETE
+    peer.request("/d/http_crud/absent", "", http::verb::get);
+    peer.expect("data not found");
+    require(data::root()->find("http_crud") == nullptr, "GET /d must never auto-create nodes");
+
+    peer.request("/data/http_crud", R"({"k1":10,"k2":20})", http::verb::put);
+    peer.request("/d/http_crud/k1", "", http::verb::get);
+    peer.expect("10");
+    peer.request("/data/http_crud", R"({"k1":99})", http::verb::post);
+    peer.request("/data/http_crud", "", http::verb::get);
+    peer.expect("99");
+    require(data::root()->find("http_crud/k2") == nullptr, "POST /data must overwrite strictly");
+    peer.request("/data/http_crud", "", http::verb::delete_);
+    peer.request("/d/http_crud", "", http::verb::get);
+    peer.expect("data not found");
+
+    // 3. /asset PUT + /a GET JSON + /asset GET .bin + /asset DELETE
+    peer.request("/asset/http_cat", R"({"ver":3,"name":"arm6"})", http::verb::put);
+    peer.request("/a", "", http::verb::get);
+    peer.expect("http_cat");
+    peer.request("/a/http_cat/name", "", http::verb::get);
+    peer.expect("arm6");
+    peer.request("/asset/http_cat", "", http::verb::get);
+    peer.expect("VEBN");
+    peer.request("/asset/http_cat", "", http::verb::delete_);
+    peer.request("/a/http_cat", "", http::verb::get);
+    peer.expect("asset not found");
+
+    // 4. /cmd & /command GET list & describe
+    peer.request("/cmd", "", http::verb::get);
+    peer.expect("_test.service.bound");
+    peer.request("/command/get", "", http::verb::get);
+    peer.expect("\"name\": \"get\"");
+
     std::cout << "PASS HTTP routes" << std::endl;
 }
 
@@ -464,12 +502,12 @@ void checkEntryShutdown()
     options.set("modules/ve/core/config/rescue/enabled", false);
     options.set("modules/ve/client/terminal/stdio/enabled", false);
     options.set("modules/ve/client/terminal/tcp/enabled", false);
-    const char* paths[] = {"data/ws", "data/tcp", "data/udp", "bin/tcp", "terminal/repl", "terminal/ai", "static"};
+    const char* paths[] = {"node/ws", "node/tcp", "node/udp", "bin/tcp", "terminal/repl", "terminal/ai", "static"};
     for (const char* path : paths) options.set("modules/ve/server/" + std::string(path) + "/enable", false);
     const auto port = unusedPort();
-    options.set("modules/ve/server/data/http/enable", true);
-    options.set("modules/ve/server/data/http/config/port", port);
-    options.set("modules/ve/server/data/http/config/max_retry", 0);
+    options.set("modules/ve/server/node/http/enable", true);
+    options.set("modules/ve/server/node/http/config/port", port);
+    options.set("modules/ve/server/node/http/config/max_retry", 0);
     entry::setup(&options);
     entry::init();
     main_loop = loop::main();
@@ -552,7 +590,7 @@ int main(int argc, char** argv)
     options.set("modules/ve/client/terminal/stdio/enabled", false);
     options.set("modules/ve/client/terminal/tcp/enabled", false);
     options.set("modules/ve/server/terminal/repl/enable", false);
-    const char* paths[] = {"data/http", "data/ws", "data/tcp", "data/udp", "bin/tcp", "terminal/ai"};
+    const char* paths[] = {"node/http", "node/ws", "node/tcp", "node/udp", "bin/tcp", "terminal/ai"};
     std::vector<uint16_t> ports;
     for (const char* path : paths) {
         ports.push_back(unusedPort());
@@ -575,7 +613,7 @@ int main(int argc, char** argv)
     mount->set("root", static_root.string());
     auto proxy = mount->at("proxy")->append();
     proxy->set("prefix", "/proxy");
-    proxy->set("target", "http://127.0.0.1:" + std::to_string(ports[0]) + "/cmd/_test.service.slow");
+    proxy->set("target", "http://127.0.0.1:" + std::to_string(ports[0]) + "/command/_test.service.slow");
     entry::setup(&options);
     entry::init();
     d("probe")->set(424242);

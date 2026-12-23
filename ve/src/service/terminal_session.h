@@ -4,7 +4,7 @@
 // state (history, orphans, prompt). Used by TerminalServer and StdioClient.
 #pragma once
 
-#include "data_commands.h"
+#include "node_commands.h"
 
 #include <memory>
 #include <string>

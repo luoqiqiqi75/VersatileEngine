@@ -394,7 +394,7 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 | Terminal (AI/script) | 10100 | TCP text | REPL, bare output. **Default for scripts and AI agents.** |
 | Terminal (human) | 10000 | TCP text | REPL with banner/title/color. Human interactive only. |
 | Binary TCP | 11000 | MessagePack | High-performance IPC |
-| HTTP | 12000 | HTTP | `/at` + `/ve` + `/cmd` |
+| HTTP | 12000 | HTTP | `/d` `/a` `/cmd` + `/data` `/asset` `/command` + `/ve` |
 | WebSocket | 12100 | WS JSON | Real-time Data change push |
 | TCP | 12200 | JSON newline | Scripts, embedded tools |
 | UDP | 12300 | JSON datagram | Fire-and-forget |

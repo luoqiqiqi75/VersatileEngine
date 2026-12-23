@@ -21,7 +21,7 @@ from .data import (
     data,
 )
 from .schema import SchemaFormat, SchemaRegistry, schema
-from .transport import attach_to, connect, create_app, mount, serve, unmount
+from .transport import NodeClient, attach_to, connect, create_app, mount, serve, unmount
 
 
 def get(path: str = "", default=None):
@@ -106,6 +106,7 @@ __all__ = [
     "Asset",
     "AssetMountTable",
     "CommandRegistry",
+    "NodeClient",
     "Result",
     "CopyFlag",
     "COPY_INSERT",

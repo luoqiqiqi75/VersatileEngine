@@ -5,7 +5,7 @@
 #pragma once
 
 #include "ve/core/module.h"
-#include "ve/service/data_service.h"
+#include "ve/service/node_service.h"
 #include "ve/service/static_service.h"
 #include "ve/service/bin_service.h"
 #include "ve/service/terminal_service.h"
@@ -35,10 +35,10 @@ private:
     // references first; shutdown() is also called explicitly by deinit().
     service::ServerRuntime _runtime{4};
 
-    std::shared_ptr<service::DataHttpServer> _data_http_s;
-    std::shared_ptr<service::DataWsServer> _data_ws_s;
-    std::shared_ptr<service::DataTcpServer> _data_tcp_s;
-    std::shared_ptr<service::DataUdpServer> _data_udp_s;
+    std::shared_ptr<service::NodeHttpServer> _node_http_s;
+    std::shared_ptr<service::NodeWsServer> _node_ws_s;
+    std::shared_ptr<service::NodeTcpServer> _node_tcp_s;
+    std::shared_ptr<service::NodeUdpServer> _node_udp_s;
     std::shared_ptr<service::BinTcpServer> _bin_tcp_s;
     std::shared_ptr<service::TerminalReplServer> _terminal_repl_s;
     std::shared_ptr<service::TerminalReplServer> _terminal_ai_s;

@@ -1,4 +1,4 @@
-"""Framework-agnostic VE Envelope v2.1 engine (aligned with C++ ``ve/src/service/data_commands.cpp``).
+"""Framework-agnostic VE Envelope v2.1 engine (aligned with C++ ``ve/src/service/node_commands.cpp``).
 
 Zero web-framework dependencies: transport adapters (FastAPI, Starlette, aiohttp,
 websockets, etc.) only implement the tiny PeerConnection protocol.
@@ -82,7 +82,7 @@ class _PeerSession:
 
 
 class SyncHub:
-    """Server-side VE Envelope v2.1 hub aligned with C++ ``DataWsServer`` / ``DataHttpServer``."""
+    """Server-side VE Envelope v2.1 hub aligned with C++ ``NodeWsServer`` / ``NodeHttpServer``."""
 
     def __init__(
         self,
@@ -97,13 +97,13 @@ class SyncHub:
     async def on_connect(self, conn: PeerConnection) -> None:
         self._loop = asyncio.get_running_loop()
         self._peers[conn.peer_id] = _PeerSession(conn)
-        self._root_getter().at("ve/server/data/ws/runtime").update("peers", len(self._peers))
+        self._root_getter().at("ve/server/node/ws/runtime").update("peers", len(self._peers))
 
     def on_disconnect(self, peer_id: str) -> None:
         session = self._peers.pop(peer_id, None)
         if session is not None:
             session.clear_subscriptions()
-        self._root_getter().at("ve/server/data/ws/runtime").update("peers", len(self._peers))
+        self._root_getter().at("ve/server/node/ws/runtime").update("peers", len(self._peers))
 
     async def _safe_send(self, conn: PeerConnection, payload: Dict[str, Any]) -> None:
         try:
@@ -174,7 +174,7 @@ class SyncHub:
 
         req_id = msg.get("id")
 
-        # Validate op / cmd / batch synchronously (before async acceptance, matching C++ executeDataRequest)
+        # Validate op / cmd / batch synchronously (before async acceptance, matching C++ executeNodeRequest)
         if "batch" in msg:
             items = msg.get("batch")
             if not isinstance(items, list):

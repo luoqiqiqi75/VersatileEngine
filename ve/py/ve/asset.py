@@ -660,8 +660,8 @@ class AssetMountTable:
     def mounts(self) -> List[str]:
         return list(self._mounts.keys())
 
-    def find(self, path: str = "") -> Optional[Asset]:
-        norm = self._norm(path)
+    def find(self, path: str = "", path_sep: str = PATH_SEP, key_sep: str = KEY_SEP) -> Optional[Asset]:
+        norm = "/".join(split_path(path, path_sep))
         best_prefix: Optional[str] = None
         best_rel = ""
         for prefix in self._mounts:
@@ -679,7 +679,7 @@ class AssetMountTable:
                     best_rel = norm[len(prefix) + 1 :]
         if best_prefix is not None:
             shard = self._mounts[best_prefix]
-            found = shard if not best_rel else shard.find(best_rel)
+            found = shard if not best_rel else shard.find(best_rel, "/", key_sep)
             if found is not None:
                 return found
         return self._ensure_virtual_dirs().get(norm)

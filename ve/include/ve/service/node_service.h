@@ -1,4 +1,4 @@
-// data_service.h — Data access servers: HTTP, WebSocket, TCP, UDP
+// node_service.h — Node access servers (Data + Asset + Command): HTTP, WebSocket, TCP, UDP
 #pragma once
 
 #include "ve/global.h"
@@ -10,11 +10,11 @@ class Data;
 
 namespace service {
 
-class VE_API DataHttpServer
+class VE_API NodeHttpServer
 {
 public:
-    explicit DataHttpServer(const Data* config_d);
-    ~DataHttpServer();
+    explicit NodeHttpServer(const Data* config_d);
+    ~NodeHttpServer();
 
     bool start();
     void stop(bool wait = true);
@@ -24,26 +24,11 @@ private:
     VE_DECLARE_UNIQUE_PRIVATE
 };
 
-class VE_API DataWsServer
+class VE_API NodeWsServer
 {
 public:
-    explicit DataWsServer(const Data* config_d);
-    ~DataWsServer();
-
-    bool start();
-    void stop(bool wait = true);
-    bool isRunning() const;
-    int  connectionCount() const;
-
-private:
-    VE_DECLARE_UNIQUE_PRIVATE
-};
-
-class VE_API DataTcpServer
-{
-public:
-    explicit DataTcpServer(const Data* config_d);
-    ~DataTcpServer();
+    explicit NodeWsServer(const Data* config_d);
+    ~NodeWsServer();
 
     bool start();
     void stop(bool wait = true);
@@ -54,11 +39,26 @@ private:
     VE_DECLARE_UNIQUE_PRIVATE
 };
 
-class VE_API DataUdpServer
+class VE_API NodeTcpServer
 {
 public:
-    explicit DataUdpServer(const Data* config_d);
-    ~DataUdpServer();
+    explicit NodeTcpServer(const Data* config_d);
+    ~NodeTcpServer();
+
+    bool start();
+    void stop(bool wait = true);
+    bool isRunning() const;
+    int  connectionCount() const;
+
+private:
+    VE_DECLARE_UNIQUE_PRIVATE
+};
+
+class VE_API NodeUdpServer
+{
+public:
+    explicit NodeUdpServer(const Data* config_d);
+    ~NodeUdpServer();
 
     bool start();
     void stop(bool wait = true);

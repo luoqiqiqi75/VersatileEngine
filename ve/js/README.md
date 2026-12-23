@@ -19,59 +19,57 @@ This directory contains JavaScript / TypeScript clients and tools for the VE run
 
 ## HTTP Endpoints
 
-DataHttpServer exposes the following endpoints:
+NodeHttpServer exposes symmetric short (read-only) and long (read/write/exec) endpoints:
 
 - `GET /health`
-- `GET/POST/PUT/DELETE /at/<path>`
-- `POST /cmd/<name>`
+- `GET /d`, `GET /d/<path>`, `GET /a`, `GET /a/<path>`, `GET /cmd`, `GET /cmd/<name>` (short read-only, never auto-creates)
+- `GET/PUT/POST/DELETE /data/<path>`
+- `GET/PUT/POST/DELETE /asset/<mount>`
+- `GET /command/<name>`, `POST /command/<name>`
 - `POST /ve`
 
 Endpoint responsibilities:
 
-- `/at/<path>`: read and write schema JSON directly from a browser or curl
-- `/cmd/<name>`: run commands directly from a browser or curl
+- `/d`, `/a`, `/cmd`: read-only Data, Asset, and Command inspection from a browser or curl
+- `/data`, `/asset`, `/command`: write Data, upload/download/unmount Asset shards, and execute Commands
 - `/ve`: main endpoint for the native VE protocol
 
 `/jsonrpc` is no longer supported. Use `POST /ve` with the native VE envelope.
 
-### `/at/<path>`
+### `/d` & `/data`
 
-- `GET /at` or `GET /at/<path>`: export the root or a subtree as schema JSON
-- `PUT /at/<path>`: merge raw schema JSON into an existing node (`COPY_DEFAULT`), preserving children absent from the body
-- `POST /at/<path>`: strictly import raw schema JSON into an existing node (`COPY_STRICT`), removing children absent from the body
-- `DELETE /at/<path>`: remove a node
-
-Writes require an existing target (HTTP 404 otherwise). Successful writes return
-HTTP 200 with an empty body. PUT and POST require valid JSON; an empty body
-returns HTTP 400. Query parameters are ignored, including `auto_insert`,
-`auto_remove`, `auto_update` and `trigger`.
+- `GET /d/<path>` or `GET /data/<path>`: export the root or a subtree as schema JSON (404 if missing, never auto-creates)
+- `PUT /data/<path>`: create missing path and merge raw schema JSON (`COPY_DEFAULT`), preserving children absent from the body
+- `POST /data/<path>`: create missing path and strictly import raw schema JSON (`COPY_STRICT`), removing children absent from the body
+- `DELETE /data/<path>`: remove a node (403 on root, 404 if missing)
 
 Examples:
 
 ```bash
-curl http://127.0.0.1:12000/at/ve/server
-curl -X POST http://127.0.0.1:12000/ve -H "Content-Type: application/json" -d '{"op":"set","params":{"path":"test/tree","value":null}}'
-curl -X PUT http://127.0.0.1:12000/at/test/tree -H "Content-Type: application/json" -d '{"a":1,"b":2}'
-curl -X POST http://127.0.0.1:12000/at/test/tree -H "Content-Type: application/json" -d '{"a":1}'
+curl http://127.0.0.1:12000/d/ve/server
+curl -X PUT http://127.0.0.1:12000/data/test/tree -H "Content-Type: application/json" -d '{"a":1,"b":2}'
+curl -X POST http://127.0.0.1:12000/data/test/tree -H "Content-Type: application/json" -d '{"a":1}'
 curl -X POST http://127.0.0.1:12000/ve -H "Content-Type: application/json" -d '{"op":"trigger","params":{"path":"test/tree"}}'
-curl -X DELETE http://127.0.0.1:12000/at/test/tree
+curl -X DELETE http://127.0.0.1:12000/data/test/tree
 ```
 
 Use `POST /ve` with `op:"set"` to set only a node's value, `op:"trigger"` to
-emit a signal, or `op:"import"` with `params.flags` to control import behavior
-and create missing paths. `VeHttpClient.importRest()` uses the merge PUT route
-and resolves without a value on success.
+emit a signal, or `op:"import"` with `params.flags` to control import behavior.
+`VeHttpClient.exportRest()` uses `GET /d` and `VeHttpClient.importRest()` uses `PUT /data`.
 
-### `/cmd/<name>`
+### `/cmd` & `/command`
 
-Call a command directly using a simple HTTP request.
+Inspect or call commands directly over HTTP:
 
 ```bash
-curl -X POST http://127.0.0.1:12000/cmd/search \
-  -H "Content-Type: application/json" \
-  -d '["port", "/", "--top", "5"]'
+curl http://127.0.0.1:12000/cmd
+curl http://127.0.0.1:12000/cmd/search
 
-curl -X POST "http://127.0.0.1:12000/cmd/save?context=ve/server&async=1" \
+curl -X POST http://127.0.0.1:12000/command/search \
+  -H "Content-Type: application/json" \
+  -d '{"pattern":"port","top":5}'
+
+curl -X POST "http://127.0.0.1:12000/command/save?async=1" \
   -H "Content-Type: application/json" \
   -d '{"file":"server.json","path":"/ve/server/node"}'
 ```
@@ -84,7 +82,7 @@ The `POST /ve` request body uses a shared envelope:
 {
   "op": "get",
   "id": 1,
-  "params": { "path": "ve/server/data/http" }
+  "params": { "path": "ve/server/node/http" }
 }
 ```
 
@@ -257,12 +255,12 @@ import { VeBinTcpClient } from '@ve/sdk';
 const client = new VeBinTcpClient({ host: '127.0.0.1', port: 11000 });
 await client.connect();
 
-const port = await client.get('ve/server/data/http/runtime/port');
+const port = await client.get('ve/server/node/http/runtime/port');
 await client.set('test/value', 42);
 
 const run = await client.run('save', { file: 'config.json', path: 'config' });
 
-const unsub = await client.subscribe('ve/server/data/http/runtime/port', (path, value) => {
+const unsub = await client.subscribe('ve/server/node/http/runtime/port', (path, value) => {
   console.log(path, value);
 });
 ```
@@ -277,7 +275,7 @@ Include the script directly in the page:
 <script>
   var _ve_ws_url = 'ws://127.0.0.1:12100';
   function veServiceCallback(svc) {
-    svc.get('ve/server/data/ws/runtime/port').then(console.log);
+    svc.get('ve/server/node/ws/runtime/port').then(console.log);
   }
 </script>
 <script src="path/to/veservice.js"></script>
@@ -328,9 +326,9 @@ node --test ve/js/test/veservice.test.cjs
 
 ## Choosing an Interface
 
-- Read-only access, debugging, or curl: use `/at/<path>`
+- Read-only access, debugging, or curl: use `/d/<path>`, `/a/<path>`, `/cmd/<name>`
 - Application integration over HTTP: use `/ve`
-- Real-time browser subscriptions: use `VeWsClient` or `veservice.js`
+- Real-time browser subscriptions: use `NodeClient` (`ve`), `VeWsClient`, or `veservice.js`
 - High-frequency Node.js communication: use `VeBinTcpClient`
 
 ---
@@ -339,4 +337,4 @@ node --test ve/js/test/veservice.test.cjs
 
 - `ve-mcp` exposes Cursor tools through `command.list` / `command.run` on `POST /ve`.
 - Use `/health` for health checks.
-- Read runtime ports and state through `GET /at/ve/server/...`.
+- Read runtime ports and state through `GET /d/ve/server/...`.

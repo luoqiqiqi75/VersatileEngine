@@ -32,7 +32,7 @@ class AsyncVeClient:
     """Async VersatileEngine client supporting multiple transports.
 
     Usage:
-        # HTTP native protocol (/ve + /at)
+        # HTTP native protocol (/ve + /d)
         client = AsyncVeClient()
         client = AsyncVeClient("http://localhost:12000")
 

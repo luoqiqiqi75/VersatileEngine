@@ -703,8 +703,8 @@ export class AssetMountTable {
     return [...this.#mounts.keys()];
   }
 
-  find(path: string = ""): Asset | null {
-    const norm = normMountPath(path);
+  find(path: string = "", pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
+    const norm = splitPath(path, pathSep).join("/");
     let bestPrefix: string | null = null;
     let bestRel = "";
     for (const prefix of this.#mounts.keys()) {
@@ -726,7 +726,7 @@ export class AssetMountTable {
     }
     if (bestPrefix !== null) {
       const shard = this.#mounts.get(bestPrefix)!;
-      const found = bestRel ? shard.find(bestRel) : shard;
+      const found = bestRel ? shard.find(bestRel, "/", keySep) : shard;
       if (found !== null) return found;
     }
     return this.#ensureVirtualDirs().get(norm) ?? null;

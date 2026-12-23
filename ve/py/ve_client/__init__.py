@@ -6,7 +6,7 @@ Usage:
     from ve_client import VeClient
 
     client = VeClient()                    # TCP JSON (default)
-    client = VeClient("http://localhost:12000")  # HTTP /ve + /at
+    client = VeClient("http://localhost:12000")  # HTTP /ve + /d
     client = VeClient("tcp://localhost:11000", transport="msgpack")  # MsgPack
 
     client.get("/config")
