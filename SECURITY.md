@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.0.x   | ✅ Security updates |
+| 3.0.x   | ✅ Security updates |
 
 ## Reporting a Vulnerability
 
@@ -45,9 +45,9 @@ When using VersatileEngine, please keep the following security considerations in
 
 ### Network Services
 
-- CBS and WebSocket services have no built-in authentication by default; use them within trusted network environments
-- If exposing services externally, deploy a firewall or reverse proxy in front
-- XService's JSON over TCP protocol transmits in plaintext; use TLS encryption in production environments
+- Built-in VE network services (`NodeHttpServer`, `NodeWsServer`, `NodeTcpServer`, `NodeUdpServer`, `BinTcpServer`, `TerminalReplServer`) have no built-in authentication by default; bind to loopback or trusted networks
+- If exposing services externally, deploy TLS termination, authentication, and a reverse proxy or firewall in front
+- Plain TCP/UDP/HTTP transports transmit unencrypted payloads unless fronted by TLS/WSS/HTTPS
 
 ### Data Handling
 

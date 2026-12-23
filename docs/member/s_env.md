@@ -29,7 +29,7 @@
 | [docs/QUICK_REFERENCE.md](../QUICK_REFERENCE.md) | `ve::Var` / Node API 速查 |
 | [docs/CORE.md](../CORE.md) | 核心实现细节 |
 | [docs/SERVICE.md](../SERVICE.md) | 服务层（HTTP/WS/BinTCP）协议 |
-| [ros/ARCHITECTURE.md](../ros/ARCHITECTURE.md) | VE ↔ ROS 2 集成架构 |
+| [ros/ARCHITECTURE.md](../../ros/ARCHITECTURE.md) | VE ↔ ROS 2 集成架构 |
 
 ## 对话默认假设
 

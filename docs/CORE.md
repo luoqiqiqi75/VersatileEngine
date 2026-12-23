@@ -2,7 +2,7 @@
 
 ## Scope
 
-The core layer lives in `ve/`.
+The C++ core layer lives in `ve/cpp/`, with aligned native counterparts in `ve/py/` (Python) and `ve/js/` (TypeScript/JavaScript).
 It is the portable, framework-independent part of the project.
 
 The core is responsible for:
@@ -160,11 +160,25 @@ state->watch(true);
 
 Useful operations:
 
-- `find(path)` for read-only lookup
-- `at(path)` for create-on-demand lookup
-- `append(name)` for child creation
-- `copy(other, auto_insert, auto_remove)` for subtree sync
+- `find(path)` for read-only subpath lookup (`nullptr` if absent; `..` is treated as a literal child name)
+- `at(path)` for create-on-demand subpath lookup
+- `cd(path)` for filesystem-style navigation supporting leading `/`, `.`, and `..`
+- `parent(level)` for 1-based ancestor navigation (`parent()` / `parent(1)` = immediate parent, `parent(0)` = self)
+- `append(name, overlap)` / `insert(children, index)` for single or batch child creation
+- `watchAll(on, depth)` for opt-in subtree `DATA_ACTIVATED` bubbling
+- `copy(other, flags, depth)` for subtree synchronization (`COPY_DEFAULT`, `COPY_STRICT`, `COPY_UPDATE`)
 - `clear(auto_delete)` for structural reset
+
+### `ve::Node<DerivedT>` and `ve::Asset`
+
+Both mutable `ve::Data` and immutable `ve::Asset` inherit `ve::Node<DerivedT>` (zero-byte EBO) and share identical key/path addressing (`name`, `name#N`, `#N`), ordered iteration, `find`/`at`/`cd`, `ls`/`keys`, and `parent(level)`.
+
+`ve::Asset` is a read-only, zero-reactive-overhead tree shard designed for static catalogs, knowledge bases, and large reference datasets:
+
+- Every `Asset` is a fixed 40-byte record stored inside a contiguous `VEBN` binary slab (OS `mmap` or aligned RAM buffer) with zero per-node heap allocations, mutexes, or signal slots.
+- `Asset::Pack` is a deterministic move-only RAII owner (`Asset::open(filepath)`, `Asset::fromBytes(...)`, `Asset::fromData(root, with_checksum, auto_ignore)`), supporting raw or GZIP-compressed `.bin` output (`pack.toBytes(compress)` / `pack.save(path, compress)`).
+- Mount shards into the global mount table with `ve::asset::mount("catalog", std::move(pack))` and query them from anywhere via `ve::a("catalog/arm6/dof")` (longest-prefix mount resolution).
+- Convert back into a mutable tree when needed via `data->fromAsset(asset_ptr)`.
 
 ### `ve::Command`, `ve::Pipeline`
 
@@ -208,9 +222,7 @@ Important behavior:
 - export options are per format (nested in each `SchemaTraits` specialization);
   `auto_ignore` (JsonS/BinS/VarS) hides `_`-prefixed internal children and
   defaults to true — pass `auto_ignore = false` to export the full tree
-- fidelity differs per format: `bin` keeps the whole tree; `dump` shows every
-  key (`name#N`, `#N`) but is export only; JSON keeps only the first of
-  same-name siblings; XML drops binary values
+- fidelity differs per format: `bin` (`VEBN`, shared byte-for-byte between `schema::BinS` and `ve::Asset` across C++, Python, and JS, with auto-detected GZIP compression and optional FNV-1a checksum) preserves the entire tree losslessly; `dump` shows every key (`name#N`, `#N`) for debugging and is export only; JSON keeps only the first of same-name siblings; XML drops binary values
 - `copy_flags` are `Data::CopyFlag` bits: `COPY_INSERT`, `COPY_REMOVE`,
   `COPY_UPDATE`, `COPY_REPLACE`, plus the presets `COPY_DEFAULT`
   (insert + replace) and `COPY_STRICT` (default + remove)
@@ -595,6 +607,8 @@ When writing core code:
 
 ## Related Documents
 
+- [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
 - [DESIGN.md](DESIGN.md)
+- [SERVICE.md](SERVICE.md)
 - [CODING_STYLE.md](CODING_STYLE.md)
 - [HISTORY.md](HISTORY.md)

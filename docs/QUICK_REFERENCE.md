@@ -85,11 +85,59 @@ Var value   = root->get("config/level");   // empty Var if missing — safe to c
 Data* slot  = root->at("config/db/host");  // creates "config", "db", "host" as needed, returns leaf
 slot->set(std::string{"localhost"});
 
-// Child / structural
-Data* child   = parent->append("name");    // append a named child
+// Child / structural & navigation
+Data* child   = parent->append("name");    // append a named child (append("name", 2) appends 1+2=3)
 bool changed  = node->update(Var(43));     // write-if-different, suppresses no-op signals
+Data* up1     = node->parent();            // 1-based: parent(1) = parent, parent(0) = self
+Data* sibCfg  = node->cd("../config");     // cd supports leading '/', '.', '..'; at/find are subpath-only
 target->copy(source);                      // deep-merge subtree
 target->clear();                           // drop all children, keep node itself
+```
+
+### Read-Only `Asset` Operations (Unified `VEBN` `.bin`)
+
+```cpp
+#include <ve/core/asset.h>
+
+// Build or open a flat VEBN binary shard (raw or GZIP-compressed)
+auto pack = ve::Asset::fromData(ve::d("catalog"), /*with_checksum=*/true);
+pack.save("catalog.bin", /*compress=*/true);
+
+ve::asset::mount("catalog", ve::Asset::open("catalog.bin"));
+int dof = ve::a("catalog/arm6/dof")->getInt();
+```
+
+### Cross-Language Parity (`ve/py` & `ve/js`)
+
+```python
+# Python (ve/py)
+import ve
+from ve import Asset, a, asset, batch, cmd, d, schema
+
+with batch():
+    d("robot/state/power").set(1)
+    d("robot/joints").from_native([{"pos": 0.1}, {"pos": 0.2}])
+
+asset.mount("catalog", Asset.from_bytes(open("catalog.bin", "rb").read()))
+raw_xml = schema.from_data("xml", d("robot"))
+
+@cmd.reg("robot.set_mode", desc="Switch mode")
+def set_mode(mode: str) -> dict:
+    d("robot/mode").set(mode)
+    return {"mode": mode}
+
+app = ve.create_app()  # serves /ws, /d, /a, /cmd, /data, /asset, /command, /ve, /health
+```
+
+```ts
+// TypeScript / JavaScript (ve/js + ve/react)
+import ve, { a, cmd, d } from "ve";
+import { useAsset, useChildren, useData } from "ve/react";
+
+const client = await ve.connect("ws://127.0.0.1:12000/ws"); // NodeClient (Data + Asset + Command)
+await client.fetchAsset("catalog");
+await client.subscribe("robot/mode", { depth: 0, immediate: true });
+await cmd.run("robot.set_mode", { mode: "auto" });
 ```
 
 ### Data as transient aggregator → schema serialization
@@ -129,8 +177,8 @@ curl -X POST http://localhost:12000/ve \
   -H "Content-Type: application/json" \
   -d '{"cmd":"save","id":1,"params":{"format":"json","path":"/config","file":"config.json"}}'
 
-# WebSocket (JavaScript)
-veService.command("save", {
+# WebSocket (JavaScript ve NodeClient)
+await cmd.run("save", {
     format: "json",
     path: "/config",
     file: "config.json"
@@ -152,8 +200,8 @@ curl -X POST http://localhost:12000/ve \
   -H "Content-Type: application/json" \
   -d '{"cmd":"load","id":1,"params":{"format":"json","path":"/config","file":"config.json"}}'
 
-# WebSocket (JavaScript)
-veService.command("load", {
+# WebSocket (JavaScript ve NodeClient)
+await cmd.run("load", {
     format: "json",
     path: "/config",
     file: "config.json"
@@ -329,7 +377,7 @@ auto help = command::factory().help("save");  // help text for a command
 ```
 
 Command keys use `.` as the separator (`VE_FACTORY_KEY_SEP`) on every interface —
-`command::create`, REPL dispatch, `/cmd/<name>`, and `/ve` all resolve `ros.topic.info`
+`command::create`, REPL dispatch, `GET /cmd/<name>`, `POST /command/<name>`, and `/ve` all resolve `ros.topic.info`
 the same way. What `keys()`/`help` list is what you call.
 
 ### Rich instructions

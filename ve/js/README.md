@@ -1,322 +1,223 @@
-# VE JavaScript / TypeScript Clients
+# VE JavaScript / TypeScript Runtime & Clients
 
-This directory contains JavaScript / TypeScript clients and tools for the VE runtime.
+This directory contains the native TypeScript/JavaScript VE runtime (`ve` + `ve/react`) as well as standalone transport clients (`@ve/sdk`, `veservice.js`) and MCP tooling (`ve-mcp`).
 
-**HTTP / WS / BinTcp are different transports for the same VE protocol semantics.**
+**All JS/TS packages speak the exact same VE Envelope v2.1 protocol, symmetric HTTP routes, and unified `VEBN` `.bin` format as `ve/cpp` and `ve/py`.**
 
 ---
 
 ## Packages
 
-| Path           | Description                                                    |
-| -------------- | -------------------------------------------------------------- |
-| `ve/`          | Pure TypeScript VE runtime (`Data` / `Asset` / `Command` / `ve/react`) |
-| `ve-sdk/`      | TypeScript SDK: `VeHttpClient`, `VeWsClient`, `VeBinTcpClient` |
-| `veservice.js` | Standalone WebSocket client for browsers                       |
-| `ve-mcp/`      | Cursor MCP adapter that calls VE through `POST /ve`            |
+| Path           | Description                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| `ve/`          | Pure TypeScript VE runtime: `Data`, `Asset`, `Command`, `Schema`, `NodeClient`, `ve/react`  |
+| `ve-sdk/`      | Standalone transport SDK: `VeHttpClient`, `VeWsClient`, `VeBinTcpClient`                    |
+| `veservice.js` | Zero-bundler browser WebSocket client                                                       |
+| `ve-mcp/`      | Cursor MCP adapter calling VE through `POST /ve`                                            |
 
 ---
 
-## HTTP Endpoints
+## 1. `ve` — Native TypeScript Runtime (`ve/js/ve`)
 
-NodeHttpServer exposes symmetric short (read-only) and long (read/write/exec) endpoints:
+### Build & Test
 
-- `GET /health`
-- `GET /d`, `GET /d/<path>`, `GET /a`, `GET /a/<path>`, `GET /cmd`, `GET /cmd/<name>` (short read-only, never auto-creates)
-- `GET/PUT/POST/DELETE /data/<path>`
-- `GET/PUT/POST/DELETE /asset/<mount>`
-- `GET /command/<name>`, `POST /command/<name>`
-- `POST /ve`
+```bash
+cd ve/js/ve
+npm install
+npm test
+```
 
-Endpoint responsibilities:
+### `Data` (Mutable Reactive Tree) & `Asset` (Immutable `VEBN` Binary Shards)
 
-- `/d`, `/a`, `/cmd`: read-only Data, Asset, and Command inspection from a browser or curl
-- `/data`, `/asset`, `/command`: write Data, upload/download/unmount Asset shards, and execute Commands
-- `/ve`: main endpoint for the native VE protocol
+`Data` and `Asset` share the C++ `Node` addressing model (`name`, `name#N` duplicate siblings, `#N` anonymous children, coexistence of node value + ordered children, 2×2 `at`/`find`/`set`/`get`, and filesystem-style `cd`):
 
-`/jsonrpc` is no longer supported. Use `POST /ve` with the native VE envelope.
+```ts
+import ve, { Asset, a, asset, batch, cmd, d, schema } from "ve";
 
-### `/d` & `/data`
+// 1. Mutable Data tree (2x2: at/set create paths; find/get never create)
+batch(() => {
+  d("robot/state/power").set(1);
+  d("robot/joints").fromNative([{ pos: 0.1 }, { pos: 0.2 }]);
+  d("page/div").append("p").set("first");
+  d("page/div").append("p").set("second");
+});
 
-- `GET /d/<path>` or `GET /data/<path>`: export the root or a subtree as schema JSON (404 if missing, never auto-creates)
-- `PUT /data/<path>`: create missing path and merge raw schema JSON (`COPY_DEFAULT`), preserving children absent from the body
-- `POST /data/<path>`: create missing path and strictly import raw schema JSON (`COPY_STRICT`), removing children absent from the body
-- `DELETE /data/<path>`: remove a node (403 on root, 404 if missing)
+console.log(d("page/div").ls());              // ["p#0", "p#1"]
+console.log(d("page/div/p#1").cd("../p#0")?.get()); // "first"
+console.log(d().search("pos"));               // ["robot/joints/#0/pos", "robot/joints/#1/pos"]
+
+// Watch signals (exact-node onChanged, or opt-in bubbling via watchAll(on, depth))
+const unsub = d("robot/state/power").onChanged((ev) => {
+  console.log("power ->", ev.value);
+});
+
+// Promises on single-shot events
+const nextChange = d("robot/state/power").once();
+
+// 2. Immutable read-only Asset shard (unified VEBN .bin, raw or GZIP-compressed)
+const binBytes = schema.fromData("bin", d("robot"), { compress: true, checksum: true });
+asset.mount("snapshot/robot", Asset.fromBytes(binBytes));
+console.log(a("snapshot/robot/joints/#1/pos")?.get()); // 0.2
+
+// Text schemas: "json", "xml", "md"
+const xmlText = schema.fromData("xml", d("page/div"));
+```
+
+### `Command` Registry (`cmd`)
+
+Commands store their registration metadata directly in the `ve/factory/cmd/...` subtree (aligned with C++ `ve::factory`):
+
+```ts
+import { Result, cmd } from "ve";
+
+cmd.reg("math.scale", ({ x = 1, k = 2 }) => ({ out: Number(x) * Number(k) }), {
+  description: "Multiply x by k",
+});
+
+const res = await cmd.run<{ out: number }>("math.scale", { x: 21, k: 2 });
+if (res.isSuccess()) console.log(res.data.out); // 42
+
+console.log(cmd.keys()); // ["math.scale"]
+```
+
+### `NodeClient` (`ve.connect` / `ve.mount`)
+
+`NodeClient` unifies `Data` synchronization, `Asset` shard transfer, and remote `Command` discovery/execution over WebSocket + HTTP (interoperating directly with C++ `NodeWsServer` / `NodeHttpServer` and Python `ve.create_app()`):
+
+- Client configuration lives at `ve/client/node/<key>/config/{url,http_url,mount_path,subscribe_root,subscribe_paths,reconnect,reconnect_ms,timeout_ms}`.
+- Live telemetry lives at `ve/client/node/<key>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,events_received}`.
+
+```ts
+import ve, { a, cmd, d } from "ve";
+
+const client = await ve.connect("ws://127.0.0.1:12000/ws");
+
+// Exact-path subscription (no whole-tree watchAll overhead by default)
+await client.subscribe("robot/state/power", { depth: 0, immediate: true });
+
+// Pull or push immutable VEBN Asset shards over /a & /asset
+await client.fetchAsset("catalog", undefined, { compress: true });
+console.log(a("catalog/arm6/dof")?.get());
+
+// Remote commands are auto-discovered via `op: "commands"` and callable via `cmd.run`
+await cmd.run("robot.home");
+
+// Explicit two-stage async execution (`accepted: true` -> completion reply)
+await client.call("job.compute", { x: 21 }, {
+  async: true,
+  onAccepted: () => console.log("Job accepted by server"),
+});
+```
+
+### React 18/19 Bindings (`ve/react`)
+
+Fine-grained `useSyncExternalStore` hooks ensure leaf updates re-render **only** the subscribed component (zero store boilerplate, zero parent list re-renders):
+
+```tsx
+import { cmd } from "ve";
+import { useAsset, useChildren, useData } from "ve/react";
+
+function JointRow({ path }: { path: string }) {
+  const [pos, setPos] = useData<number>(`${path}/pos`);
+  return <button onClick={() => setPos((pos ?? 0) + 0.1)}>{pos}</button>;
+}
+
+function RobotPanel() {
+  const dof = useAsset<number>("catalog/arm6/dof");
+  const joints = useChildren("robot/joints"); // re-renders only on child add/remove/reorder
+  return (
+    <div>
+      <h4>Arm ({dof} DOF)</h4>
+      {joints.map((j) => <JointRow key={j.path()} path={j.path()} />)}
+      <button onClick={() => cmd.run("robot.home")}>Home</button>
+    </div>
+  );
+}
+```
+
+Available hooks in `ve/react`:
+- `useData<T>(target)` — returns `[value, setValue]` subscribed to `DATA_CHANGED` on that exact node
+- `useValue<T>(target)` — read-only value hook for `DATA_CHANGED`
+- `useChildren(target)` — returns direct `Data[]` children, updating only on `DATA_ADDED` / `DATA_REMOVED` / reorder
+- `useWatch(target, depth = 0)` — subscribes to a node (`depth = 0`, default) or subtree (`depth != 0`, enables `watchAll(true, depth)`)
+- `useAsset<T>(path)` — reads an immutable `Asset` value and updates if the mount table changes
+
+---
+
+## 2. HTTP Endpoints (`NodeHttpServer`)
+
+`NodeHttpServer` (C++ port `12000`, Python `ve.create_app()`) exposes symmetric short (read-only) and long (read/write/exec) routes (`:` is accepted as the duplicate-key separator in URLs, e.g. `item:1` -> `item#1`):
+
+- **Short routes (`GET` only, read-only, never auto-create, `404` if missing)**:
+  - `GET /d`, `GET /d/<path>` — export `Data` subtree as JSON
+  - `GET /a`, `GET /a/<path>` — list `Asset` mounts or read `Asset` JSON (`?format=bin` for `VEBN` binary, `&compress=1` for GZIP)
+  - `GET /cmd`, `GET /cmd/<name>` — list or describe commands
+- **Long routes (`GET` + `PUT` / `POST` / `DELETE`)**:
+  - `GET|PUT|POST|DELETE /data/<path>` (`PUT` merge `COPY_DEFAULT`, `POST` strict `COPY_STRICT`, `DELETE` remove node)
+  - `GET|PUT|POST|DELETE /asset/<mount>` (`GET` downloads `VEBN` `.bin`, `PUT`/`POST` uploads `.bin` or JSON shard, `DELETE` unmounts)
+  - `GET /command/<name>`, `POST /command/<name>` (`?async=1` returns HTTP `202` `{"code":0,"accepted":true}`)
+- **Native Envelope & Health**:
+  - `POST /ve` — Envelope v2.1 (`op` / `cmd` / `batch`)
+  - `GET /health` — `{"status":"ok","uptime_s":...}`
 
 Examples:
 
 ```bash
 curl http://127.0.0.1:12000/d/ve/server
 curl -X PUT http://127.0.0.1:12000/data/test/tree -H "Content-Type: application/json" -d '{"a":1,"b":2}'
-curl -X POST http://127.0.0.1:12000/data/test/tree -H "Content-Type: application/json" -d '{"a":1}'
-curl -X POST http://127.0.0.1:12000/ve -H "Content-Type: application/json" -d '{"op":"trigger","params":{"path":"test/tree"}}'
-curl -X DELETE http://127.0.0.1:12000/data/test/tree
-```
-
-Use `POST /ve` with `op:"set"` to set only a node's value, `op:"trigger"` to
-emit a signal, or `op:"import"` with `params.flags` to control import behavior.
-`VeHttpClient.exportRest()` uses `GET /d` and `VeHttpClient.importRest()` uses `PUT /data`.
-
-### `/cmd` & `/command`
-
-Inspect or call commands directly over HTTP:
-
-```bash
-curl http://127.0.0.1:12000/cmd
-curl http://127.0.0.1:12000/cmd/search
-
-curl -X POST http://127.0.0.1:12000/command/search \
-  -H "Content-Type: application/json" \
-  -d '{"pattern":"port","top":5}'
-
-curl -X POST "http://127.0.0.1:12000/command/save?async=1" \
-  -H "Content-Type: application/json" \
-  -d '{"file":"server.json","path":"/ve/server/node"}'
-```
-
-### `/ve`
-
-The `POST /ve` request body uses a shared envelope:
-
-```json
-{
-  "op": "get",
-  "id": 1,
-  "params": { "path": "ve/server/node/http" }
-}
-```
-
-Common `op` values:
-
-- `get` / `set`
-- `export` / `import`
-- `children`
-- `erase`
-- `trigger`
-- `commands` / `describe`
-- `subscribe`
-- `unsubscribe`
-
-User commands use `{cmd, params}`. Batches use a top-level `{batch: [...]}` envelope, not an `op:"batch"` request.
-
-Response envelopes:
-
-```json
-{"id":1,"code":0,"data":{"value":12000}}
-{"id":1,"code":-3,"message":"not found: foo/bar"}
+curl -X POST http://127.0.0.1:12000/command/search -H "Content-Type: application/json" -d '{"pattern":"port","top":5}'
+curl -X POST http://127.0.0.1:12000/ve -H "Content-Type: application/json" -d '{"op":"get","id":1,"params":{"path":"ve/server/node/http/runtime/port"}}'
 ```
 
 ---
 
-## `@ve/sdk`
+## 3. `@ve/sdk` (`ve/js/ve-sdk`)
 
-### 1. Local Path Dependency
-
-```json
-{
-  "dependencies": {
-    "@ve/sdk": "file:../VersatileEngine/ve/js/ve-sdk"
-  }
-}
-```
-
-Build the SDK before using it:
+Lightweight transport clients (`VeHttpClient`, `VeWsClient`, `VeBinTcpClient`) when you want direct RPC/envelope access without a local mirrored `Data` tree.
 
 ```bash
 cd ve/js/ve-sdk
 npm install
-npm run typecheck
-npm run build
+npm test
 ```
-
-### 2. Minimal Example
 
 ```ts
-import { VeHttpClient } from '@ve/sdk';
+import { VeBinTcpClient, VeHttpClient, VeWsClient } from "@ve/sdk";
 
-const ve = new VeHttpClient('http://127.0.0.1:12000');
+// HTTP (/ve + /d, /a, /cmd, /data, /command) with per-request deadlines & byte limits
+const http = new VeHttpClient("http://127.0.0.1:12000", { timeout: 5000 });
+await http.health();
+const meta = await http.meta("config");
+const page = await http.children("config", { limit: 8, meta: true });
 
-await ve.health();
-
-const value = await ve.get('config/value');
-const tree = await ve.export('config', 2);
-const metadata = await ve.meta('config');
-const children = await ve.children('config', { limit: 8, meta: true });
-const operation = await ve.describe('children');
-```
-
-### 3. `VeHttpClient`
-
-The core `VeHttpClient` method is:
-
-- `call(op, params, options?)` - call `/ve` and return the full reply
-- `send(message, options?)` - send an op, cmd or batch envelope
-- `sendRaw(message, options?)` - return the response envelope as unparsed text
-
-Convenience methods:
-
-- `get(path, options?)` / `set(path, value, options?)` - read or write a value
-- `export(path, depth?, options?)` / `import(path, tree, flags?, options?)` - export or import a subtree
-- `meta(path, options?)` - read the native node type and direct child count without transferring its value
-- `children(path, childrenOptions?, options?)` - read key windows; `childrenOptions` contains `offset/limit/value/meta`, while final `options` controls the HTTP request
-- `erase(path, options?)` / `trigger(path, options?)` - erase a node or trigger a signal
-- `run(name, args?, options?)` - run a user command with named arguments
-- `commands(options?)` / `describe(name, options?)` - list user commands or inspect an operation signature
-- `batch(items, options?)` - perform a batch of operations
-- `exportRest(path, options?)` / `importRest(path, json, options?)` - use the existing REST endpoints
-
-Notes:
-
-- Optional per-request cancellation, deadlines, response limits and numeric precision are documented in the [HTTP client guide](ve-sdk/README.md).
-- Existing calls keep their defaults. `get` and `export` parse JSON numbers as JavaScript Number; `sendRaw` keeps their original tokens.
-- Capability signatures describe advertised behavior. They do not prove that a remote service has been upgraded or that its runtime behavior has been verified.
-
----
-
-## `VeWsClient`
-
-The WebSocket protocol uses the same envelope as `/ve` over a WebSocket transport.
-
-Request examples:
-
-```json
-{"op":"get","params":{"path":"config/value"},"id":1}
-{"cmd":"search","params":{"pattern":"port","root":"config"},"id":2}
-{"op":"subscribe","params":{"path":"config/value","depth":0,"immediate":true},"id":3}
-```
-
-Push notification examples:
-
-```json
-{ "event": "data.changed", "path": "config/value", "data": 12000 }
-```
-
-TypeScript example:
-
-```ts
-import { VeWsClient } from '@ve/sdk';
-
-const ws = new VeWsClient({ url: 'ws://127.0.0.1:12100' });
+// WebSocket (port 12100)
+const ws = new VeWsClient({ url: "ws://127.0.0.1:12100" });
 ws.connect();
+const stop = ws.subscribe("config/value", (path, value) => console.log(path, value));
 
-const value = await ws.get('config/value');
-const tree = await ws.export('config', 2);
-
-const stop = ws.subscribe('config/value', (path, value) => {
-  console.log(path, value);
-});
-
-// Run a command.
-await ws.run('save', { file: 'config.json', path: 'config' });
+// Binary TCP MessagePack frames (port 11000, Node.js)
+const bin = new VeBinTcpClient({ host: "127.0.0.1", port: 11000 });
+await bin.connect();
+const port = await bin.get("ve/server/node/http/runtime/port");
 ```
 
-`VeWsClient` methods:
-
-- `get(path)` / `set(path, value)` - read or write a value
-- `export(path, depth?)` / `import(path, tree, flags?)` - export or import a subtree
-- `meta(path)` - read node type/count without transferring the value
-- `children(path, {offset, limit, value, meta}?)` - read child key windows with optional value/type/count
-- `erase(path)` - remove a node
-- `trigger(path)` - trigger a signal
-- `subscribe(path, handler, opts?)` / `unsubscribe(path)` - subscribe or unsubscribe
-- `run(name, args?)` - run a command with named arguments
-- `commands()` - list user commands
-- `batch(items)` - perform a batch of operations
-- `call(op, params)` - make a low-level protocol call
-- `onConnectionChange(handler)` - listen for connection state changes
-- `onMessage(handler)` - listen for all messages
+See [ve-sdk/README.md](ve-sdk/README.md) for request cancellation, deadlines, response byte limits, and `sendRaw()` numeric precision details.
 
 ---
 
-## `VeBinTcpClient`
-
-`VeBinTcpClient` uses MessagePack frames with the same payload semantics as `/ve` and WebSocket.
-
-Frame format:
-
-```text
-[flag:1][length:4 LE][payload: MessagePack]
-```
-
-Flags:
-
-| Flag     | Value  | Direction        |
-| -------- | ------ | ---------------- |
-| REQUEST  | `0x00` | client -> server |
-| RESPONSE | `0x40` | server -> client |
-| NOTIFY   | `0x80` | server -> client |
-| ERROR    | `0xC0` | server -> client |
-
-Example:
-
-```ts
-import { VeBinTcpClient } from '@ve/sdk';
-
-const client = new VeBinTcpClient({ host: '127.0.0.1', port: 11000 });
-await client.connect();
-
-const port = await client.get('ve/server/node/http/runtime/port');
-await client.set('test/value', 42);
-
-const run = await client.run('save', { file: 'config.json', path: 'config' });
-
-const unsub = await client.subscribe('ve/server/node/http/runtime/port', (path, value) => {
-  console.log(path, value);
-});
-```
-
----
-
-## Browser Script Without a Bundler
-
-Include the script directly in the page:
+## 4. Browser Script Without a Bundler (`veservice.js`)
 
 ```html
 <script>
-  var _ve_ws_url = 'ws://127.0.0.1:12100';
+  var _ve_ws_url = "ws://127.0.0.1:12100";
   function veServiceCallback(svc) {
-    svc.get('ve/server/node/ws/runtime/port').then(console.log);
+    svc.get("ve/server/node/ws/runtime/port").then(console.log);
   }
 </script>
 <script src="path/to/veservice.js"></script>
 ```
 
-Define `_ve_ws_url` and `veServiceCallback` before loading or injecting the script.
-The script creates the global `veService` and starts connecting. After the first
-successful connection, it calls `veServiceCallback(svc)` once to initialize injected
-code. Automatic reconnections do not call it again; use `onConnectionChange(fn)`
-to observe connection state changes.
-
-You can also create `new VEService(url)` and call `connect()` explicitly. Repeated
-calls while connecting return the same Promise; calls while connected resolve
-immediately. Set `connectTimeout` for the connection timeout (5000 ms by default)
-and `timeout` for the request response timeout (3000 ms by default) on the instance.
-
-If the initial connection fails, the Promise is rejected and the caller decides
-whether to retry. After a successful connection, a dropped connection triggers
-automatic reconnection with delays of 1, 2, 4, and 8 seconds, capped at 8 seconds.
-Subscriptions are restored after reconnection. `disconnect()` cancels connection
-attempts and retries, rejects pending requests, and clears subscriptions. Calling
-`connect()` explicitly afterward reconnects and enables automatic reconnection.
-
-The browser script uses the `{op, id, params}` / `{cmd, id, params}` protocol and
-provides:
-
-- `get(path)` / `set(path, value)` - get or set a single value
-- `export(path, depth?)` / `import(path, tree, flags?)` - export or import a subtree
-- `meta(path)` - node `{type, count}` without the value
-- `children(path, {offset, limit, value, meta}?)` - child entries `{key}` plus requested `value` / `type`, `count`
-- `erase(path)` - remove a node
-- `trigger(path)` - trigger a signal
-- `subscribe(path, fn, options?)` - subscribe with callback `fn(data, path)` and return an unsubscribe function
-- `unsubscribe(path, fn?)` - remove a specific callback or all subscriptions for the path
-- `run(name, args?)` - run a command and return the full response
-- `commands()` - list commands
-- `batch(items)` - perform a batch of operations
-- `send(message)` - make a low-level protocol call and return the full response
-- `onConnectionChange(fn)` / `onMessage(fn)` - register a listener and return a function to remove it
-
-Run the connection lifecycle regression tests (Node.js 18+, no dependencies required):
+Run the standalone connection lifecycle tests with:
 
 ```bash
 node --test ve/js/test/veservice.test.cjs
@@ -326,15 +227,8 @@ node --test ve/js/test/veservice.test.cjs
 
 ## Choosing an Interface
 
-- Read-only access, debugging, or curl: use `/d/<path>`, `/a/<path>`, `/cmd/<name>`
-- Application integration over HTTP: use `/ve`
-- Real-time browser subscriptions: use `NodeClient` (`ve`), `VeWsClient`, or `veservice.js`
-- High-frequency Node.js communication: use `VeBinTcpClient`
-
----
-
-## `AGENTS.md` / MCP Integration
-
-- `ve-mcp` exposes Cursor tools through `command.list` / `command.run` on `POST /ve`.
-- Use `/health` for health checks.
-- Read runtime ports and state through `GET /d/ve/server/...`.
+- **Full frontend/Node.js state & React apps**: use `ve` (`Data` + `Asset` + `cmd` + `NodeClient` + `ve/react`)
+- **Read-only inspection or curl**: use `GET /d/<path>`, `GET /a/<path>`, `GET /cmd/<name>`
+- **Stateless HTTP client with response size/timeout guards**: use `VeHttpClient` (`@ve/sdk`)
+- **High-frequency Node.js IPC to C++ `BinTcpServer`**: use `VeBinTcpClient` (`@ve/sdk`)
+- **Zero-build HTML debug page**: use `veservice.js`

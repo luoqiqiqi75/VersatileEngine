@@ -2,8 +2,8 @@
 
 ## Summary
 
-VersatileEngine is a layered runtime built around one shared `ve::Data` tree.
-The tree is the system state model, the observation surface, and the control surface.
+VersatileEngine is a layered runtime built around unified `ve::Node` trees (`ve::Data` for mutable reactive state and `ve::Asset` for immutable read-only binary shards) and `ve::Command` across C++ (`ve/cpp`), Python (`ve/py`), and JavaScript/TypeScript (`ve/js`).
+The node tree is the system state model, the observation surface, and the control surface.
 
 The core does not try to replace Qt, ROS, DDS, RTT, or web tooling.
 It gives those systems one stable place to exchange state.
@@ -34,17 +34,13 @@ VE should sit at the boundary:
 
 If a feature can be implemented as an adapter instead of a core dependency, prefer the adapter.
 
-### 3. Pure C++ core
+### 3. Native runtimes per language, unified protocol at the boundary
 
-The `ve/` core is the long-term stable center of the project.
-It must remain:
+- `ve/cpp/` is pure C++17, independent from Qt, usable in headless processes, and small enough to embed anywhere.
+- `ve/py/` and `ve/js/` implement the exact same `Data` / `Asset` / `Command` / `Schema` semantics idiomatically in pure Python and pure TypeScript (no mandatory C++/WASM binding for Python or Web projects).
+- All three runtimes speak the same Envelope v2.1 protocol, symmetric HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`), and unified `VEBN` `.bin` format.
 
-- pure C++17
-- independent from Qt
-- usable in headless processes
-- small enough to embed into other runtimes
-
-Qt, DDS, ROS, RTT, and JS support belong to adapter or service layers.
+Qt, DDS, ROS, RTT, FastAPI, and React integrations belong to adapter or service layers.
 
 ### 4. Runtime-first observability
 
@@ -97,6 +93,15 @@ Every module in this repo — service, terminal, ROS, RTT, adapters — is
 expected to be a first-class user of core APIs. If the framework's own authors
 will not use it as they build it, no one else will maintain it later.
 
+### 6. Separate mutable `Data` from immutable `Asset`
+
+Mutable dynamic state and static read-only datasets have opposite performance trade-offs:
+
+- `Data` optimizes for dynamic mutation, stable node identity, fine-grained signals (`DATA_CHANGED`, `DATA_ADDED`, `DATA_REMOVED`), and opt-in bubbling (`watchAll(on, depth)`).
+- `Asset` optimizes for immutable, high-density read-only trees (knowledge bases, model catalogs, static configs): flat `VEBN` binary layout, zero signal/lock overhead, direct `mmap` in C++, and zero-copy typed views in JS/Python.
+
+Both inherit `Node<DerivedT>` so navigation (`find`, `at`, `cd`, `ls`, `parent`) is identical, while ownership and mutability remain strictly separated.
+
 ## Layer Model
 
 ### Core
@@ -105,13 +110,13 @@ The core owns semantics.
 
 Main types:
 
-- `ve::Var`: compact runtime value container
-- `ve::Object`: signal-capable base object
-- `ve::Data`: ordered reactive tree node
+- `ve::Var`: compact runtime value container (native values in Python/JS)
+- `ve::Object`: signal-capable base object (C++)
+- `ve::Node<T>` -> `ve::Data` (mutable reactive tree) & `ve::Asset` (immutable `VEBN` binary shard)
 - `ve::Command`, `ve::Pipeline`: command registration, dispatch, and execution pipeline
-- `ve::Module`: runtime module lifecycle
-- `ve::Entry`: process setup, module loading, and shutdown
-- `ve::Loop`: event-loop and cross-thread dispatch support
+- `ve::Module`: runtime module lifecycle (C++)
+- `ve::Entry`: process setup, module loading, and shutdown (C++)
+- `ve::Loop`: event-loop and cross-thread dispatch support (C++)
 
 Rules:
 
@@ -223,7 +228,7 @@ It is the key reason VE can expose one tree to many tools without hard wiring mo
 ## Command Model
 
 Commands are invoked from three surfaces that must all resolve to the same shape:
-REPL, envelope `cmd` (Python / HTTP / MsgPack), and human curl to `/cmd/<name>`.
+REPL, envelope `cmd` (`/ve`, WebSocket, TCP, BinTCP), and HTTP `POST /command/<name>` (inspected via `GET /cmd/<name>`).
 The rule below keeps a single implementation valid for all three.
 
 ### Signature
@@ -258,7 +263,7 @@ Every command ships an `instruction` subtree in a JSON resource (e.g.
   already provided by flags.
 - Unknown flags are ignored (schema is the whitelist).
 
-The REPL, `/cmd/<name>`, and network positional (`params.args`) all delegate to
+The REPL, `POST /command/<name>`, and network positional (`params.args`) all delegate to
 `command::bind` — no command should re-parse tokens itself.
 
 ### One parser, three surfaces
@@ -350,6 +355,7 @@ remaining command work can still be dispatched during service cleanup.
 ## Related Documents
 
 - [CORE.md](CORE.md)
+- [SERVICE.md](SERVICE.md)
+- [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
 - [CODING_STYLE.md](CODING_STYLE.md)
 - [HISTORY.md](HISTORY.md)
-- [local-http-curl-debug.md](local-http-curl-debug.md)

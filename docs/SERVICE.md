@@ -566,19 +566,37 @@ Lifecycle:
 
 ---
 
-## Python Client
+## Unified `NodeClient` (JavaScript & Python) and `VeClient`
 
-The Python client lives in `ve/py`.
+Both `ve/js/ve` and `ve/py/ve` ship a unified **`NodeClient`** (`ve.connect(...)`) that speaks Envelope v2.1 over WebSocket and the `/d` `/a` `/cmd` `/data` `/asset` `/command` HTTP routes for `Data` + `Asset` + `Command`:
+
+```ts
+// JavaScript / TypeScript (ve/js/ve)
+import ve, { a, cmd, d } from "ve";
+
+const client = await ve.connect("ws://127.0.0.1:12100", {
+  httpUrl: "http://127.0.0.1:12000", // auto-derived when HTTP and WS share a port
+});
+await client.fetchAsset("catalog");
+await client.subscribe("ve/server/node/http/runtime/port", { depth: 0, immediate: true });
+await cmd.run("save", { format: "json", path: "/config" });
+```
 
 ```python
+# Python async runtime NodeClient (ve/py/ve)
+import ve
+from ve import a, cmd, d
+
+client = await ve.connect("ws://127.0.0.1:12100", http_url="http://127.0.0.1:12000")
+await client.fetch_asset("catalog")
+await client.subscribe("ve/server/node/http/runtime/port", depth=0, immediate=True)
+
+# Or standalone sync/async transport client (ve/py/ve_client: TCP JSON, MsgPack, HTTP)
 from ve_client import VeClient
 
-client = VeClient("http://localhost:12000", transport="http")
-client.get("ve/server/node/http/runtime/port")
-client.tree("ve/server")
-
-client = VeClient("tcp://localhost:12200")
-client = VeClient("tcp://localhost:11000", transport="msgpack")
+tcp_client = VeClient("tcp://127.0.0.1:12200")
+msgpack_client = VeClient("tcp://127.0.0.1:11000", transport="msgpack")
+http_client = VeClient("http://127.0.0.1:12000", transport="http")
 ```
 
 ---
@@ -608,7 +626,7 @@ VE provides `save` and `load` commands for persisting Data trees to files. These
 | `json` | `.json` | JSON tree export (schema-oriented, ignores repeated names) | Configuration, human-readable data |
 | `xml` | `.xml` | XML tree export (attributes as `@key` children) | Legacy systems, XML-based protocols |
 | `md` | `.md` | Markdown export (headings → Data hierarchy) | AI-friendly docs, RAG retrieval |
-| `bin` | `.bin` | Binary export (CBS-compatible, preserves full tree) | High-performance IPC, snapshots |
+| `bin` | `.bin` | Unified `VEBN` binary (shared with `Asset`, preserves full tree, optional GZIP & FNV-1a checksum) | Read-only `Asset` shards, high-performance snapshots |
 | `var` | `.json` | Var-based export (JSON-stringified Var tree) | Internal serialization |
 
 ### save / load Commands

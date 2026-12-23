@@ -34,23 +34,36 @@ ros.service.call /add_two_ints example_interfaces/srv/AddTwoInts '{"a":10,"b":20
 ### 2. HTTP API 调用
 
 ```bash
-curl -X POST http://localhost:12000/api/cmd/ros.service.call \
+# 直接执行命令路由 (/command/<name>)
+curl -X POST http://localhost:12000/command/ros.service.call \
   -H "Content-Type: application/json" \
   -d '{
-    "args": [
-      "/add_two_ints",
-      "example_interfaces/srv/AddTwoInts",
-      "{a: 10, b: 20}",
-      "yaml"
-    ]
+    "service": "/add_two_ints",
+    "type": "example_interfaces/srv/AddTwoInts",
+    "request": "{a: 10, b: 20}",
+    "payload_format": "yaml"
+  }'
+
+# 或通过统一 Envelope v2.1 (/ve)
+curl -X POST http://localhost:12000/ve \
+  -H "Content-Type: application/json" \
+  -d '{
+    "cmd": "ros.service.call",
+    "params": {
+      "service": "/add_two_ints",
+      "type": "example_interfaces/srv/AddTwoInts",
+      "request": "{a: 10, b: 20}",
+      "payload_format": "yaml"
+    }
   }'
 ```
 
 ### 3. WebSocket 调用
 
 ```javascript
-// 使用 veservice.js
-veService.command("ros.service.call", {
+// 使用 ve (TypeScript / JS NodeClient)
+import { cmd } from "ve";
+await cmd.run("ros.service.call", {
   service: "/add_two_ints",
   type: "example_interfaces/srv/AddTwoInts",
   request: "{a: 10, b: 20}",
@@ -61,9 +74,9 @@ veService.command("ros.service.call", {
 ### 4. Python 客户端调用
 
 ```python
-from ve_client import VEClient
+from ve_client import VeClient
 
-client = VEClient("http://localhost:12000")
+client = VeClient("http://localhost:12000")
 
 # 调用服务
 result = client.command("ros.service.call", {
@@ -112,9 +125,9 @@ print(result)
 
 ## 相关命令
 
-- `ros/service/list [filter]` - 列出所有服务
-- `ros/service/info <name>` - 查看服务详情
-- `ros/info` - 查看 ROS 后端状态
+- `ros.service.list [filter]` - 列出所有服务
+- `ros.service.info <name>` - 查看服务详情
+- `ros.info` - 查看 ROS 后端状态
 
 ## 注意事项
 

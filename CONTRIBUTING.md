@@ -38,7 +38,7 @@ Thank you for your interest in VersatileEngine! We welcome contributions of all 
 - Qt 5.12+ or 6.x (optional, only for `qt/` modules)
 - FastDDS (optional, only for `ros/` DDS adapter)
 
-> All other dependencies (spdlog, asio2, fmt, yaml-cpp, pugixml, etc.) are bundled in `deps/`.
+> All other C++ dependencies (spdlog, asio2, fmt, simdjson, pugixml, msgpack-c) are bundled in `ve/cpp/deps/`. Python (`ve/py`) and TypeScript (`ve/js`) core packages have zero C++ build dependencies.
 
 ### Building
 
@@ -56,11 +56,15 @@ cmake --build build_test --target ve_test --config Debug
 
 ### Project Layout
 
-- `ve/` - VE framework (pure C++17 + JS): data tree, command system, service layer, module lifecycle
-- `qt/` - VE + Qt ecosystem (optional)
-- `rtt/` - VE + RTT (pure C++)
-- `ros/` - VE + ROS/DDS (optional, needs FastDDS)
-- `deps/` - Bundled third-party dependencies
+- `ve/cpp/` - Pure C++17 core (`libve`), `Node*Server` services, `ve.exe` entry, unit tests, and bundled C++ `deps/`
+- `ve/py/` - Pure Python VE runtime (`Data`, `Asset`, `Command`, `SyncHub`, FastAPI server, `NodeClient`) and `ve_client`
+- `ve/js/` - Pure TypeScript/JavaScript VE runtime (`ve`, `ve/react`, `NodeClient`), `@ve/sdk`, and `veservice.js`
+- `ve/spec/` - Cross-language conformance test vectors (`data_conformance.json`)
+- `benchmark/` - Cross-language performance and architecture comparison benchmarks
+- `example/` - End-to-end showcase applications and client examples
+- `qt/` - VE + Qt/QML adapter (`libveqt`, optional)
+- `ros/` - VE + ROS/DDS adapter (`libveros`, optional)
+- `rtt/` - VE + RTT/xcore adapter (`libvertt`, pure C++)
 - `cmake/` - CMake utility scripts
 - `docs/` - Documentation
 
@@ -170,8 +174,8 @@ Data* Data::parent() const { return _p->parent; }
 
 ### File Organization
 
-- Public headers: `{component}/include/ve/{component}/`
-- Implementation: `{component}/src/`
+- Public headers: `ve/cpp/include/ve/` (or `{adapter}/include/ve/{adapter}/`)
+- Implementation: `ve/cpp/src/` (or `{adapter}/src/`)
 - Platform-specific: `ve/cpp/platform/{win,posix,unsupported}/`
 - Qt headers: `qt/include/ve/qt/`
 

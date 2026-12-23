@@ -1,11 +1,11 @@
-# cpp/rtt — libvertt
+# rtt — libvertt
 
 xcore IMOL 框架移植，纯 C++17，无 Qt 依赖。构建产出单一静态库 `libvertt`。
 
 ## 目录结构
 
 ```
-cpp/rtt/
+rtt/
 ├── CMakeLists.txt          # 创建 libvertt target
 ├── veRttCore/              # 所有基础实现
 │   ├── CMakeLists.txt      # ve_collect → target_sources(libvertt)
@@ -51,7 +51,7 @@ cpp/rtt/
 `libvertt` 始终参与构建（纯 C++，无外部硬依赖）。
 
 ```cmake
-option(VE_BUILD_RTT "Build cpp/rtt (header-only IMOL xcore modules)" ON)
+option(VE_BUILD_RTT "Build rtt/ -> libvertt (pure C++ IMOL xcore)" ON)
 ```
 
 ## 条件编译

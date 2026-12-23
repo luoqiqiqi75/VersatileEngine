@@ -8,7 +8,7 @@ It exists to keep future code aligned with the current architecture rather than 
 ## General Rules
 
 - Prefer clear behavior over clever abstraction.
-- Keep the `ve/` core pure C++17.
+- Keep the `ve/cpp/` core pure C++17 (and keep `ve/py/` and `ve/js/` idiomatic to Python and TypeScript with zero unnecessary C++ shim bloat).
 - Put framework-specific code in adapters, not in core headers.
 - Keep public APIs small and explicit.
 - Write public documentation, including README files and code examples, in English.
@@ -106,8 +106,8 @@ Avoid:
 
 ## Naming
 
-- Use `snake_case` for variables and functions in existing C++ core style.
-- Use `PascalCase` for types.
+- Use `PascalCase` for types (`Data`, `Asset`, `NodeHttpServer`).
+- Use `camelCase` for C++ and TypeScript methods/functions (`atPath`, `childEntries`, `fromData`) and `snake_case` for Python methods/functions (`child_entries`, `from_data`) as well as C++ parameters/local variables.
 - Keep abbreviations rare and domain-specific.
 - Favor names that match the node model and runtime behavior.
 

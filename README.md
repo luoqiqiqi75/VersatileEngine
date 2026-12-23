@@ -7,16 +7,18 @@
    \_/  |___|  VersatileEngine (aka VeryEasy)
 ```
 
-**A reactive data tree and glue layer for C++ systems**
+**A unified reactive Node (`Data` + `Asset`) and `Command` glue layer across C++, Python, and JavaScript**
 
 [![License: LGPL v3](https://img.shields.io/badge/License-LGPLv3-blue.svg)](https://www.gnu.org/licenses/lgpl-3.0)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://isocpp.org/std/the-standard)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
 [![CMake](https://img.shields.io/badge/CMake-3.15%2B-blue.svg)](https://cmake.org/)
 
 ---
 
-VersatileEngine (**VE**, aka **VeryEasy**) is a pure C++17 core plus a set of adapters and services built around one idea:
-**the running system should expose a single observable node tree instead of a pile of private state and ad hoc glue code**.
+VersatileEngine (**VE**, aka **VeryEasy**) provides native **C++17 (`ve/cpp`)**, **Python (`ve/py`)**, and **TypeScript/JavaScript (`ve/js`)** runtimes built around one idea:
+**every process — backend C++, backend Python, or frontend JS — exposes a single observable node tree (`Data` + `Asset`) and a uniform `Command` layer instead of scattered ad-hoc stores, DTOs, and glue code**.
 
 VE is not meant to replace Qt, ROS, DDS, web stacks, or your application framework.
 It is meant to connect them through one inspectable model.
@@ -28,24 +30,27 @@ Detailed design lineage is in [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Why VE
 
-- **Data tree as system bus**: `ve::Data` is both state storage and observation surface.
-- **Glue layer, not forced rewrite**: adapters translate existing systems into the node tree instead of imposing a new business framework.
-- **Same model for local and remote access**: C++, Terminal, HTTP, WebSocket, binary IPC, and DDS all talk to the same tree.
-- **Runtime-first debugging**: production processes can be inspected with terminal commands, HTTP, or WebSocket without custom debug tooling.
+- **Unified Data / Asset / Command layering**:
+  - `Data` (`ve::d` / `d()`): mutable, ordered, reactive state tree with fine-grained signals and optional subtree bubbling (`watchAll(on, depth)`).
+  - `Asset` (`ve::a` / `a()`): immutable, zero-reactive-overhead read-only tree shards backed by the unified cross-language `VEBN` `.bin` format (direct mmap in C++, optional GZIP compression and FNV-1a checksum).
+  - `Command` (`ve::command` / `cmd`): introspectable command CRUD, dispatch, batching, and async execution.
+- **Tri-language native parity**: pure C++17 (`ve/cpp`), pure Python (`ve/py`, zero C++ bind required), and pure TypeScript/JS (`ve/js` + `ve/react`) share identical tree semantics (`name#N`, `#N`, value + children coexistence, 2×2 `at`/`find`/`set`/`get`, `cd`) and interoperate seamlessly over Envelope v2.1 and `Node*Server` / `NodeClient`.
+- **Glue layer, not forced rewrite**: adapters translate Qt, ROS/DDS, RTT, FastAPI, or React into the node tree instead of imposing a monolithic business framework.
+- **Runtime-first debugging**: production processes can be inspected live with terminal REPL commands, `/d` `/a` `/cmd` HTTP routes, or WebSocket subscriptions without custom debug endpoints.
 
 ## Architecture
 
 ```
-+-----------------------------------------------------------------+
-|  Programs and Adapters                           qt/ ros/ rtt/  |
-|  Qt and QML | DDS and ROS | RTT and xcore | JS and tools        |
-+-----------------------------------------------------------------+
-|  Service Layer                                   ve/service/    |
-|  Terminal REPL | HTTP API | WebSocket push | TCP Binary IPC     |
-+-----------------------------------------------------------------+
-|  Core Layer                          ve/cpp/ (pure C++17)       |
-|  Data | Var | Object | Command | Module | Entry | Loop          |
-+-----------------------------------------------------------------+
++-----------------------------------------------------------------------+
+|  Adapters & Frontends                        qt/  ros/  rtt/  React   |
+|  Qt & QML | DDS & ROS | RTT & xcore | FastAPI | Browser & ve/react    |
++-----------------------------------------------------------------------+
+|  Node Service & Client Layer          Node*Server  <->  NodeClient    |
+|  HTTP (/d /a /cmd /data /asset /command /ve) | WS | TCP | UDP | Bin   |
++-----------------------------------------------------------------------+
+|  Core Runtimes                        ve/cpp/   ve/py/   ve/js/       |
+|  Node (Data + Asset) | Command | Schema (json / bin / xml / md)       |
++-----------------------------------------------------------------------+
 ```
 
 ## Distinctive Ideas
@@ -175,33 +180,54 @@ target_link_libraries(myapp PRIVATE VersatileEngine::ve)
 
 ## Usage Examples
 
-### Data Tree Operations (Pure C++)
+### Data Tree Operations Across C++, Python, and JavaScript
 
 ```cpp
+// C++ (ve/cpp)
 #include <ve/core/data.h>
+#include <ve/core/asset.h>
+#include <ve/core/command.h>
 
-// Access nodes by slash path (auto-created)
-auto* power = ve::d("/robot/state/power");
-power->set(1);                       // implicit Var construction — no ve::Var(...) needed
+ve::d("robot/state/power")->set(1);
+int power = ve::d("robot/state/power")->getInt();
 
-// Read value (get("path") returns a Var; getInt/getDouble/getString read typed)
-int val = ve::d("/robot/state/power")->getInt();
+ve::asset::mount("catalog", ve::Asset::open("catalog.bin"));
+int dof = ve::a("catalog/arm6/dof")->getInt();
 
-// Listen for value changes
-power->connect(ve::Data::DATA_CHANGED, myObj, [](const ve::Var& args) {
-    // args is {new_value, old_value}
-});
+ve::command::reg("robot.home", []() {
+    ve::d("robot/state/homed")->set(true);
+    return ve::Result::ok();
+}, "Home robot axes");
+```
 
-// Subtree watching (bubbling)
-auto* state = ve::d("/robot/state");
-state->watch(true);
-state->connect(ve::Data::DATA_ACTIVATED, myObj, [](const ve::Var& args) {
-    // triggered when any descendant changes
-});
+```python
+# Python (ve/py)
+import ve
+from ve import Asset, a, asset, cmd, d
 
-// Slash-path accessor (shorthand)
-auto* speed = ve::d("robot/config/speed");
-speed->set(1.5);
+d("robot/state/power").set(1)
+asset.mount("catalog", Asset.from_native({"arm6": {"dof": 6}}))
+
+@cmd.reg("robot.home", desc="Home robot axes")
+def home() -> dict:
+    d("robot/state/homed").set(True)
+    return {"homed": True}
+
+# Expose NodeHttpServer + NodeWsServer (/ws, /d, /a, /cmd, /data, /asset, /command, /ve)
+app = ve.create_app()
+```
+
+```ts
+// TypeScript / JavaScript (ve/js + ve/react)
+import ve, { a, cmd, d } from "ve";
+import { useAsset, useData } from "ve/react";
+
+const client = await ve.connect("ws://127.0.0.1:12000/ws");
+await client.fetchAsset("catalog");
+await client.subscribe("robot/state/power", { depth: 0, immediate: true });
+await cmd.run("robot.home");
+
+console.log(d("robot/state/power").get(), a("catalog/arm6/dof")?.get());
 ```
 
 ### Module Registration
@@ -321,7 +347,7 @@ VersatileEngine/
 └── docs/                       Documentation
 ```
 
-See [CLAUDE.md](CLAUDE.md) for detailed architecture and [docs/DESIGN.md](docs/DESIGN.md) for design philosophy.
+See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [docs/CORE.md](docs/CORE.md) for core runtime details.
 
 ## Performance
 
@@ -333,7 +359,7 @@ VE is designed for real-time systems with minimal overhead:
 | Value set + signal | ~200ns | Includes observer dispatch |
 | Path lookup (`ve::d()`) | ~100ns/segment | Hash-based, cached |
 | JSON export (10K nodes) | ~5ms | simdjson backend |
-| Binary export (10K nodes) | ~2ms | Zero-copy MessagePack |
+| Binary export (10K nodes) | ~2ms | Unified `VEBN` binary (`BinS` / `Asset`) |
 | MD import (667 lines) | <10ms | Lightweight heading parser |
 | WebSocket push latency | <1ms | Direct observer → socket |
 
@@ -356,16 +382,18 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 
 | Method | Description | Example |
 |--------|-------------|---------|
-| `ve::d("path")` | Global slash-path accessor that creates missing nodes | `ve::d("robot/state/power")` |
-| `data::root()` | Global root node | `ve::data::root()` |
-| `find(path)` | Read-only path lookup | `node->find("state/power")` |
-| `at(path)` | Path lookup with creation | `node->at("state/power")` |
-| `child(name, overlap)` | Get named child by overlap index | `node->child("item", 1)` |
+| `ve::d("path")` | Global mutable `Data` lookup (`auto_create = true` by default) | `ve::d("robot/state/power")` |
+| `ve::a("path")` | Global read-only `Asset` lookup across mounted `.bin` shards | `ve::a("catalog/arm6/dof")` |
+| `data::root()` | Global `Data` root node | `ve::data::root()` |
+| `find(path)` | Read-only subpath lookup (`nullptr` if absent) | `node->find("state/power")` |
+| `at(path)` | Subpath lookup with auto-creation (`Data`) or read-only (`Asset`) | `node->at("state/power")` |
+| `cd(path)` | Filesystem-style navigation supporting leading `/`, `.`, and `..` | `node->cd("../config")` |
+| `child(name, overlap)` | Get named child by 0-based duplicate overlap index | `node->child("item", 1)` |
 | `child(index)` | Get child by insertion order index | `node->child(0)` |
-| `parent(level)` | Navigate up N levels | `node->parent(2)` |
+| `parent(level)` | Navigate up `level` ancestors (`1` = parent, `0` = self) | `node->parent(2)` |
 | `sibling(offset)` | Navigate to neighbor node | `node->sibling(1)` |
-| `copy(other)` | Sync value and subtree from another node | `node->copy(template_node)` |
-| `path()` | Full path from root | `node->path()` |
+| `copy(other, flags)` | Sync value and subtree from another node | `node->copy(src, Data::COPY_STRICT)` |
+| `path()` | Full slash-separated key path from root | `node->path()` |
 
 ### Data Signals
 
@@ -413,7 +441,7 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 | `xml` | `schema xml /path` | pugixml-based XML |
 | `md` | `schema md /path` | Markdown (headings → Data hierarchy) |
 | `dump` | `schema dump /path` | Structural debug text (export only) |
-| `bin` | `schema bin /path` | CBS-compatible binary |
+| `bin` | `schema bin /path` | Unified `VEBN` binary (shared with `Asset`, optional GZIP & FNV-1a checksum) |
 | `var` | `schema var /path` | Var tree as JSON |
 
 `schema xml /path -d 1` limits export to direct children. Network `export`
@@ -425,13 +453,14 @@ Port rule: **first three digits** = service family (fixed); **last two** increme
 
 ## Documentation
 
-- [Service Reference](docs/SERVICE.md)
-- [Design Guide](docs/DESIGN.md)
+- [Quick Reference](docs/QUICK_REFERENCE.md)
 - [Core API Guide](docs/CORE.md)
+- [Design Guide](docs/DESIGN.md)
+- [Service Reference](docs/SERVICE.md)
 - [Coding Style](docs/CODING_STYLE.md)
 - [History and Design Lineage](docs/HISTORY.md)
-- [HTTP and curl Debugging](docs/local-http-curl-debug.md)
-- [Cursor MCP Quick Start](docs/cursor-mcp-usage.md)
+- [JavaScript / TypeScript Guide](ve/js/README.md)
+- [Python Guide](ve/py/README.md)
 
 ## License
 

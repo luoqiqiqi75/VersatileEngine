@@ -20,7 +20,8 @@ It records which ideas survived and why.
 | 2022-2023 | Bezier | High-performance pipeline and graph-style execution ideas |
 | 2023 | PDS-HMI | Declarative HMI structure over the data tree |
 | 2024 | moz | Web-facing protocol and frontend integration |
-| 2025-present | mxhelper / MovaX 2.0 | Multi-protocol integration and adapter maturity |
+| 2025 | mxhelper / MovaX 2.0 | Multi-protocol integration and adapter maturity |
+| 2026-present | VE 3.0 (`ve/cpp`, `ve/py`, `ve/js`) | Unified `Node` (`Data` + immutable `Asset`), `VEBN` `.bin`, and tri-language parity |
 
 ## 1. RobotAssist and the IMOL Origin
 
@@ -176,5 +177,7 @@ That is the shape that survived repeated use in robotics, HMI, medical, and web-
 
 ## Recent Changes (2026)
 
-- **Node copy + XML support**: Optimized `Node::copy()` for clarity (kept duplicate-name matching and full signals). Added `schema::Xml` (pugixml) with `SchemaTraits<Xml>`. Attributes are stored as `@attr` child nodes, text content as node value. Implemented robust HTML fallback parsing to handle unclosed tags and scripts.
-- **Var schema**: Added `schema::Var` with `SchemaTraits<Var>` to support exporting/importing a `Node` tree directly to/from a `ve::Var` (Dict/List structure), similar to IMOL's `importFromVariant` / `exportToVariant`.
+- **Tri-language VE 3.0 (`ve/cpp`, `ve/py`, `ve/js`)**: Extended the `Data` / `Asset` / `Command` / `Schema` model natively to pure Python and pure TypeScript/JavaScript (`ve/react`) over Envelope v2.1, symmetric HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`), and unified `Node*Server` / `NodeClient`.
+- **Immutable `Asset` and unified `VEBN` `.bin` format**: Introduced `ve::Asset` (`Node<Asset>`) for zero-reactive-overhead read-only binary shards (`mmap` in C++, auto-detected GZIP compression, optional FNV-1a checksum), unifying `schema("bin")` and `Asset` across all three languages.
+- **Node copy + XML / Markdown support**: Optimized `Data::copy()` with duplicate-name matching (`item#0`, `item#1`) and full signals. Added `XmlS` (attributes as `@attr` children, HTML fallback) and `MdS` (headings as hierarchy) across C++, Python, and JS.
+- **Var schema**: Added `schema::VarS` in C++ (and `from_native`/`to_native`, `fromNative`/`toNative` in Python/JS) for direct conversion between `Data` trees and native containers.
