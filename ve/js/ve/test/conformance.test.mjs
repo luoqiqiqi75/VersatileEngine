@@ -94,6 +94,9 @@ for (const tc of spec.cases) {
         case "watch":
           d(step.path).watch(step.on);
           break;
+        case "watch_all":
+          d(step.path).watchAll(step.on, step.depth ?? -1);
+          break;
         case "silent":
           d(step.path).silent(step.on);
           break;
@@ -316,22 +319,51 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   cmd.unreg("demo.ping");
   assert.equal(d("ve/factory/cmd/demo", false), null);
 
-  // 2. Node<Asset> & Node<Data> parity + Result C++ (code, msg) overload
+  // 2. Concise API surface (no mechanical atKey/atPath/findKey/reserve bloat) + root/parent(level)/cd
   assert.equal(Result.fail(-3, "not found").code, -3);
   assert.equal(Result.fail(-3, "not found").message, "not found");
   assert.equal(Result.fail("bad", -5).code, -5);
 
-  const navShard = Asset.fromNative({ a: 10, b: 20, c: 30 }, "nav");
+  const navShard = Asset.fromNative({ a: 10, b: { sub: 25 }, c: 30 }, "nav");
   assert.equal(navShard.first()?.name(), "a");
   assert.equal(navShard.last()?.name(), "c");
   assert.equal(navShard.first()?.next()?.name(), "b");
   assert.equal(navShard.last()?.prev()?.name(), "b");
-  assert.equal(navShard.isAncestorOf(navShard.atPath("b")), true);
-  assert.equal(navShard.atKey("c")?.get(), 30);
+  const subAsset = navShard.find("b/sub");
+  assert.notEqual(subAsset, null);
+  assert.equal(subAsset.root(), navShard);
+  assert.equal(subAsset.parent(0), subAsset);
+  assert.equal(subAsset.parent(1)?.name(), "b");
+  assert.equal(subAsset.parent(), subAsset.parent(1));
+  assert.equal(subAsset.parent(2), navShard);
+  assert.equal(subAsset.parent(3), null);
+  assert.equal(subAsset.parent(-1), null);
+  assert.equal(subAsset.cd("..")?.name(), "b");
+  assert.equal(subAsset.cd("../..")?.cd("c")?.get(), 30);
+  assert.equal(subAsset.cd("/a")?.get(), 10);
+  assert.equal(navShard.isAncestorOf(subAsset), true);
+  assert.equal("atPath" in navShard, false);
+  assert.equal("atKey" in navShard, false);
+  assert.equal("findKey" in navShard, false);
 
-  // 3. Zero _private properties or internal methods on Data / Asset / CommandRegistry
+  // 3. Zero _private properties or C++-only shims on Data / Asset / CommandRegistry
   const node = d("sensor/temp");
-  assert.equal(d().atPath("sensor/temp"), node);
+  assert.equal(node.root(), d());
+  assert.equal(node.parent(0), node);
+  assert.equal(node.parent(1), d("sensor"));
+  assert.equal(node.parent(2), d());
+  assert.equal(node.cd(".."), d("sensor"));
+  assert.equal(node.cd("/sensor/temp"), node);
+  // `find`/`at` treat `..` as a literal child name, NOT parent navigation!
+  const dotDotChild = d("sensor").at("..");
+  assert.equal(dotDotChild.name(), "..");
+  assert.equal(d("sensor").find(".."), dotDotChild);
+  d("sensor").rm(dotDotChild);
+
+  assert.equal("atPath" in node, false);
+  assert.equal("atKey" in node, false);
+  assert.equal("findKey" in node, false);
+  assert.equal("reserve" in node, false);
   assert.deepEqual(Object.keys(node), []);
   for (const prop of Object.getOwnPropertyNames(Data.prototype)) {
     assert.equal(prop.startsWith("_"), false, `Leaked Data method: ${prop}`);
@@ -340,6 +372,82 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   assert.equal("fromWireTree" in Data, false);
   assert.equal("thenChanged" in node, false);
   assert.equal("then" in node, false);
+
+  // 3b. Batch insert, append(name, overlap), XML & Markdown schemas, search & cmd.batch
+  const listRoot = new Data("listRoot");
+  const addedEvents = [];
+  listRoot.on(DATA_ADDED, (ev) => addedEvents.push({ key: ev.key, overlap: ev.overlap }));
+  const firstDup = listRoot.append("item", 2); // 1 + 2 = 3 items
+  assert.equal(listRoot.count("item"), 3);
+  assert.equal(listRoot.child("item", 0), firstDup);
+  assert.deepEqual(addedEvents, [{ key: "item", overlap: 2 }]);
+  listRoot.append(2); // 1 + 2 = 3 anon items
+  assert.equal(listRoot.count(""), 3);
+  assert.equal(listRoot.count(), 6);
+  assert.equal(listRoot.insert(new Data("oob"), 99), false);
+  assert.equal(listRoot.insert(new Data("oob"), -99), false);
+
+  // XML Schema (@attr + text + duplicate tags + lenient HTML)
+  assert.deepEqual(schema.formats(), ["bin", "json", "md", "xml"]);
+  const xmlIn = `<robot id="arm6"><joint name="j1">1.5</joint><joint name="j2">-0.5</joint></robot>`;
+  const xmlNode = new Data("robot");
+  assert.equal(schema.toData("xml", xmlNode, xmlIn), true);
+  assert.equal(xmlNode.get("@id"), "arm6");
+  assert.equal(xmlNode.find("joint")?.get("@name"), "j1");
+  assert.equal(xmlNode.find("joint")?.get(), "1.5");
+  assert.equal(xmlNode.find("joint#1")?.get("@name"), "j2");
+  const xmlOut = schema.fromData("xml", xmlNode);
+  const xmlRound = new Data("robot");
+  assert.equal(schema.toData("xml", xmlRound, xmlOut), true);
+  assert.equal(xmlRound.find("joint#1")?.get(), "-0.5");
+
+  const htmlNode = new Data("page");
+  assert.equal(schema.toData("xml", htmlNode, `<div><img src="a.png"><p>Hello</div>`), true);
+  assert.equal(htmlNode.find("img")?.get("@src"), "a.png");
+  assert.equal(htmlNode.find("p")?.get(), "Hello");
+
+  // Markdown Schema (preamble, headings, code fence, _title, _level)
+  const mdText = [
+    "Preamble intro.",
+    "",
+    "# **Core** Engine",
+    "Main body",
+    "```",
+    "# Not a heading",
+    "```",
+    "### Deep Jump",
+    "Jumped body",
+  ].join("\n");
+  const mdNode = new Data("doc");
+  assert.equal(schema.toData("md", mdNode, mdText), true);
+  assert.equal(mdNode.get(), "Preamble intro.");
+  const coreSec = mdNode.child("Core Engine");
+  assert.notEqual(coreSec, null);
+  assert.equal(coreSec.get("_title"), "**Core** Engine");
+  assert.ok(String(coreSec.get()).includes("# Not a heading"));
+  const deepSec = coreSec.child("Deep Jump");
+  assert.notEqual(deepSec, null);
+  assert.equal(deepSec.get("_level"), 3);
+  const mdExported = schema.fromData("md", mdNode);
+  assert.ok(mdExported.includes("# **Core** Engine"));
+  assert.ok(mdExported.includes("### Deep Jump"));
+
+  // Search (Data, Asset, cmd.run("search"), cmd.batch)
+  d("cfg/http_port").set(8080);
+  d("cfg/ws_port").set(12100);
+  d("cfg/host").set("localhost");
+  assert.deepEqual(d().search("*_port", { mode: "glob" }), ["cfg/http_port", "cfg/ws_port"]);
+  assert.deepEqual(d().search("8080", { target: "value" }), ["cfg/http_port"]);
+  assert.deepEqual(navShard.search("sub", { mode: "exact" }), ["b/sub"]);
+
+  cmd.reg("math.inc", ({ v }) => Number(v) + 1);
+  const batchRes = await cmd.batch([
+    ["math.inc", { v: 10 }],
+    { cmd: "search", params: { pattern: "*_port", mode: "glob" } },
+  ]);
+  assert.equal(batchRes[0].data, 11);
+  assert.deepEqual(batchRes[1].data, { matches: ["cfg/http_port", "cfg/ws_port"], count: 2 });
+  cmd.unreg("math.inc");
 
   const shard = Asset.fromNative({ a: 1 }, "s");
   assert.deepEqual(Object.keys(shard), []);

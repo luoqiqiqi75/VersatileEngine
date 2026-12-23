@@ -1,15 +1,24 @@
 /**
- * Pure TypeScript VE Data layer — reactive ordered tree with signal bubbling.
+ * Pure TypeScript VE Data layer — reactive ordered tree with C++-aligned signal bubbling.
  *
  * Optimized for V8/SpiderMonkey hot paths and low leaf memory:
  *  - All internal fields/methods use native ES2022 `#private` slots (zero runtime prototype leakage).
  *  - Leaf nodes allocate zero child arrays, name-index maps, or listener maps.
  *  - Unique child names store raw numeric indices (upgrading to number[] only on overlap).
- *  - Mutations skip path/key/DataEvent allocation when unobserved.
- *  - find(path) scans separators in-place with zero split() array allocation.
+ *  - Signal bubbling strictly matches C++ (`watch` / `watchAll(on, depth)`): unwatched mutations
+ *    check a single boolean (`this.#watching`) with zero ancestor-chain traversal.
+ *  - `find` / `at` resolve pure subpaths; `cd` supports filesystem `/`, `.`, and `..` navigation.
  */
 
 import type { Asset } from "./asset.js";
+import {
+  type SearchOptions,
+  formatTreeDump,
+  formatValuePreview,
+  searchNodeTree,
+} from "./tree-util.js";
+
+export type { SearchOptions } from "./tree-util.js";
 
 export const PATH_SEP = "/";
 export const KEY_SEP = "#";
@@ -45,6 +54,7 @@ export type Unsub = () => void;
 
 type NameSlot = number | number[];
 const EMPTY_ITER: readonly Data[] = Object.freeze([]);
+const NODE_INSPECT = Symbol.for("nodejs.util.inspect.custom");
 
 export function parseKey(key: string, keySep: string = KEY_SEP): [string, number] {
   if (!key) return ["", 0];
@@ -161,7 +171,14 @@ export class Data {
     return this.#name;
   }
 
+  root(): Data {
+    let cur: Data = this;
+    while (cur.#parent !== null) cur = cur.#parent;
+    return cur;
+  }
+
   parent(level: number = 1): Data | null {
+    if (level < 0) return null;
     let cur: Data | null = this;
     for (let i = 0; i < level; i++) {
       if (!cur) return null;
@@ -312,22 +329,23 @@ export class Data {
       if (slot === undefined) return [];
       return typeof slot === "number" ? [children[slot]] : slot.map((i) => children[i]);
     }
+    if (limit === 0) return [];
     const n = children.length;
-    const offset = nameOrOffset < 0 ? Math.max(0, n + nameOrOffset) : nameOrOffset;
-    if (offset >= n) return [];
+    const offset = nameOrOffset < 0 ? n + nameOrOffset : nameOrOffset;
+    if (offset < 0 || offset >= n) return [];
     return limit < 0 ? children.slice(offset) : children.slice(offset, offset + limit);
   }
 
   childEntries(offset: number = 0, limit: number = -1): Array<{ key: string; data: Data }> {
     const children = this.#children;
-    if (!children || children.length === 0) return [];
+    if (!children || children.length === 0 || limit === 0) return [];
     const n = children.length;
-    const start = offset < 0 ? Math.max(0, n + offset) : offset;
-    if (start >= n) return [];
+    const start = offset < 0 ? n + offset : offset;
+    if (start < 0 || start >= n) return [];
     const end = limit < 0 ? n : Math.min(n, start + limit);
     const seen = new Map<string, number>();
     const out: Array<{ key: string; data: Data }> = [];
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < end; i++) {
       const ch = children[i];
       let key: string;
       if (ch.#name) {
@@ -337,7 +355,7 @@ export class Data {
       } else {
         key = `#${i}`;
       }
-      if (i >= start && i < end) out.push({ key, data: ch });
+      if (i >= start) out.push({ key, data: ch });
     }
     return out;
   }
@@ -368,8 +386,11 @@ export class Data {
     return this.ls(offset, limit);
   }
 
-  has(key: string): boolean {
-    return this.findKey(key) !== null;
+  has(target: string | number | Data, overlap: number = 0): boolean {
+    if (target instanceof Data) return this.indexOf(target) >= 0;
+    if (typeof target === "number") return this.child(target) !== null;
+    if (overlap !== 0) return this.child(target, overlap) !== null;
+    return this.#findKey(target) !== null;
   }
 
   first(): Data | null {
@@ -385,7 +406,7 @@ export class Data {
   sibling(offset: number): Data | null {
     const p = this.#parent;
     if (!p || !p.#children) return null;
-    const idx = p.#children.indexOf(this);
+    const idx = p.indexOf(this);
     if (idx < 0) return null;
     const target = idx + offset;
     return target >= 0 && target < p.#children.length ? p.#children[target] : null;
@@ -403,9 +424,9 @@ export class Data {
     return (this.#children ?? EMPTY_ITER)[Symbol.iterator]();
   }
 
-  // --- key & path lookup (zero-allocation inline fast path) ---
+  // --- subpath lookup (`find` = read-only, `at` = auto-create; `..` is a literal name) ---
 
-  findKey(key: string, keySep: string = KEY_SEP): Data | null {
+  #findKey(key: string, keySep: string = KEY_SEP): Data | null {
     const children = this.#children;
     if (!children || children.length === 0) return null;
     if (key.indexOf(keySep) === -1) {
@@ -419,12 +440,14 @@ export class Data {
     return !name ? this.child(idx) : this.child(name, idx);
   }
 
-  atKey(keyOrIndex: number | string, overlap: number = 0, keySep: string = KEY_SEP): Data {
+  #atKey(keyOrIndex: number | string, overlap: number = 0, keySep: string = KEY_SEP): Data {
     if (typeof keyOrIndex === "number") {
-      const len = this.#children ? this.#children.length : 0;
-      const idx = keyOrIndex < 0 ? Math.max(0, len + keyOrIndex) : keyOrIndex;
-      while ((this.#children ? this.#children.length : 0) <= idx) this.append("");
-      return this.#children![idx];
+      const existing = this.child(keyOrIndex);
+      if (existing) return existing;
+      if (keyOrIndex < 0) return null as unknown as Data;
+      const curCnt = this.#children ? this.#children.length : 0;
+      this.append("", keyOrIndex - curCnt);
+      return this.#children![keyOrIndex];
     }
     if (overlap === 0 && keyOrIndex.indexOf(keySep) === -1) {
       const children = this.#children;
@@ -439,17 +462,14 @@ export class Data {
     }
     const [name, idx] = overlap !== 0 ? [keyOrIndex, overlap] : parseKey(keyOrIndex, keySep);
     if (!name) {
-      const len = this.#children ? this.#children.length : 0;
-      const targetIdx = idx < 0 ? Math.max(0, len + idx) : idx;
-      while ((this.#children ? this.#children.length : 0) <= targetIdx) this.append("");
-      return this.#children![targetIdx];
+      return this.#atKey(idx, 0, keySep);
     }
     const existing = this.child(name, idx);
     if (existing) return existing;
+    if (idx < 0) return null as unknown as Data;
     const curCnt = this.count(name);
-    let lastNode!: Data;
-    for (let i = curCnt; i <= idx; i++) lastNode = this.append(name);
-    return lastNode;
+    this.append(name, idx - curCnt);
+    return this.child(name, idx)!;
   }
 
   find(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Data | null {
@@ -471,7 +491,7 @@ export class Data {
           if (slot === undefined) return null;
           cur = typeof slot === "number" ? children[slot] : children[slot[0]];
         } else {
-          const nxt = cur.findKey(seg, keySep);
+          const nxt = cur.#findKey(seg, keySep);
           if (!nxt) return null;
           cur = nxt;
         }
@@ -487,8 +507,8 @@ export class Data {
     pathSep: string = PATH_SEP,
     keySep: string = KEY_SEP
   ): Data {
-    if (typeof pathOrIndex === "number") return this.atKey(pathOrIndex);
-    if (overlap !== 0) return this.atKey(pathOrIndex, overlap, keySep);
+    if (typeof pathOrIndex === "number") return this.#atKey(pathOrIndex);
+    if (overlap !== 0) return this.#atKey(pathOrIndex, overlap, keySep);
     const len = pathOrIndex.length;
     if (len === 0) return this;
     let cur: Data = this;
@@ -498,19 +518,11 @@ export class Data {
       if (end === -1) end = len;
       if (end > start) {
         const seg = start === 0 && end === len ? pathOrIndex : pathOrIndex.slice(start, end);
-        cur = cur.atKey(seg, 0, keySep);
+        cur = cur.#atKey(seg, 0, keySep);
       }
       start = end + 1;
     }
     return cur;
-  }
-
-  atPath(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Data {
-    return this.at(path, 0, pathSep, keySep);
-  }
-
-  reserve(_childCount?: number, _uniqueNameCount?: number): this {
-    return this;
   }
 
   // --- value get / set / update ---
@@ -530,7 +542,7 @@ export class Data {
     if (arguments.length === 1) {
       const oldValue = this.#value;
       this.#value = a === undefined ? null : a;
-      if (this.#needsEmit(DATA_CHANGED)) {
+      if (this.#shouldEmit(DATA_CHANGED)) {
         this.#emitChange(DATA_CHANGED, "set", { value: this.#value, oldValue });
       }
       return this;
@@ -547,7 +559,7 @@ export class Data {
       if (valuesEqual(this.#value, next)) return false;
       const oldValue = this.#value;
       this.#value = next;
-      if (this.#needsEmit(DATA_CHANGED)) {
+      if (this.#shouldEmit(DATA_CHANGED)) {
         this.#emitChange(DATA_CHANGED, "set", { value: this.#value, oldValue });
       }
       return true;
@@ -555,18 +567,25 @@ export class Data {
     return this.at(a as string | number).update(b);
   }
 
-  // --- child mutations ---
+  // --- child mutations (single + batch insert, C++-aligned overlap) ---
 
-  insert(child: Data, index: number = -1): boolean {
-    if (child === this || (child.#children && child.isAncestorOf(this))) return false;
+  insert(childOrChildren: Data | readonly Data[], index: number = -1): boolean {
+    if (Array.isArray(childOrChildren)) {
+      return this.#insertBatch(childOrChildren, index);
+    }
+    const child = childOrChildren as Data;
+    if (!child || child === this || (child.#children && child.isAncestorOf(this))) return false;
     if (child.#parent) child.#parent.take(child);
+
     let children = this.#children;
+    const n = children ? children.length : 0;
+    const pos = index < 0 ? index + n + 1 : index;
+    if (pos < 0 || pos > n) return false;
+
     if (!children) {
       children = [];
       this.#children = children;
     }
-    const n = children.length;
-    const pos = index < 0 ? (index === -1 ? n : Math.max(0, n + index + 1)) : Math.min(n, index);
     child.#parent = this;
     const nm = child.#name;
 
@@ -597,7 +616,7 @@ export class Data {
       if (nm) this.#hasOverlap = true;
     }
 
-    if (this.#needsEmit(DATA_ADDED)) {
+    if (this.#shouldEmit(DATA_ADDED)) {
       let key: string;
       if (!nm) {
         key = `#${pos}`;
@@ -612,11 +631,88 @@ export class Data {
     return true;
   }
 
-  append(name: string = "", overlap: number = 0): Data {
-    if (overlap > 0) return this.atKey(name, overlap);
-    const node = new Data(name);
-    this.insert(node, -1);
-    return node;
+  #insertBatch(batchList: readonly Data[], index: number): boolean {
+    if (batchList.length === 0) return true;
+    if (batchList.length === 1) return this.insert(batchList[0], index);
+    for (const c of batchList) {
+      if (!c || c === this || (c.#children && c.isAncestorOf(this))) return false;
+    }
+    for (const c of batchList) {
+      if (c.#parent) c.#parent.take(c);
+    }
+    let children = this.#children;
+    const n = children ? children.length : 0;
+    const pos = index < 0 ? index + n + 1 : index;
+    if (pos < 0 || pos > n) return false;
+
+    if (!children) {
+      children = [];
+      this.#children = children;
+    }
+    if (pos === n) {
+      for (let i = 0; i < batchList.length; i++) {
+        const c = batchList[i];
+        const gi = n + i;
+        c.#parent = this;
+        children.push(c);
+        const nm = c.#name;
+        if (nm) {
+          if (!this.#indexDirty) {
+            let map = this.#nameIndex;
+            if (!map) {
+              map = new Map<string, NameSlot>();
+              this.#nameIndex = map;
+            }
+            const slot = map.get(nm);
+            if (slot === undefined) {
+              map.set(nm, gi);
+            } else {
+              this.#hasOverlap = true;
+              if (typeof slot === "number") map.set(nm, [slot, gi]);
+              else slot.push(gi);
+            }
+          } else {
+            this.#hasOverlap = true;
+          }
+        }
+      }
+    } else {
+      for (const c of batchList) {
+        c.#parent = this;
+        if (c.#name) this.#hasOverlap = true;
+      }
+      children.splice(pos, 0, ...batchList);
+      this.#indexDirty = true;
+    }
+
+    if (this.#shouldEmit(DATA_ADDED)) {
+      const firstChild = batchList[0];
+      const firstKey = firstChild.#name ? this.keyOf(firstChild) : `#${pos}`;
+      this.#emitChange(DATA_ADDED, "add", {
+        key: firstKey,
+        index: pos,
+        overlap: batchList.length - 1,
+        value: firstChild,
+      });
+    }
+    return true;
+  }
+
+  append(name?: string, overlap?: number): Data;
+  append(overlap: number): Data;
+  append(nameOrOverlap: string | number = "", overlap: number = 0): Data {
+    const name = typeof nameOrOverlap === "number" ? "" : nameOrOverlap;
+    const ov = typeof nameOrOverlap === "number" ? nameOrOverlap : overlap;
+    if (ov < 0) return null as unknown as Data;
+    if (ov === 0) {
+      const node = new Data(name);
+      this.insert(node, -1);
+      return node;
+    }
+    const batchNodes = new Array<Data>(1 + ov);
+    for (let i = 0; i <= ov; i++) batchNodes[i] = new Data(name);
+    this.insert(batchNodes, -1);
+    return batchNodes[0];
   }
 
   take(target: Data | number | string, overlap: number = 0): Data | null {
@@ -627,7 +723,7 @@ export class Data {
     const lastIdx = children.length - 1;
     const pos = children[lastIdx] === node ? lastIdx : this.indexOf(node);
     if (pos < 0) return null;
-    const need = this.#needsEmit(DATA_REMOVED);
+    const need = this.#shouldEmit(DATA_REMOVED);
     const nm = node.#name;
     let key = "";
     if (need) {
@@ -686,6 +782,7 @@ export class Data {
 
   remove(target: Data | number | string, overlap?: number): boolean {
     if (typeof target === "string" && overlap === undefined) {
+      if (target === "") return this.take(-1) !== null;
       const matches = this.children(target);
       if (matches.length === 0) return false;
       for (let i = matches.length - 1; i >= 0; i--) this.take(matches[i]);
@@ -695,6 +792,7 @@ export class Data {
   }
 
   erase(path: string): boolean {
+    if (!path) return false;
     const node = this.find(path);
     if (!node || !node.#parent) return false;
     return node.#parent.take(node) !== null;
@@ -716,7 +814,7 @@ export class Data {
     this.#nameIndex = null;
     this.#indexDirty = false;
     this.#hasOverlap = false;
-    if (this.#needsEmit(DATA_REMOVED)) {
+    if (this.#shouldEmit(DATA_REMOVED)) {
       this.#emitChange(DATA_REMOVED, "clear", { key: "#0", index: 0, overlap: cnt - 1 });
     }
   }
@@ -724,6 +822,7 @@ export class Data {
   // --- copy / native conversion / asset import ---
 
   copy(other: Data, copyFlags: number = COPY_DEFAULT, depth: number = -1): this {
+    if (!other || other === this) return this;
     const doInsert = (copyFlags & COPY_INSERT) !== 0;
     const doRemove = (copyFlags & COPY_REMOVE) !== 0;
     const doUpdate = (copyFlags & COPY_UPDATE) !== 0;
@@ -745,7 +844,7 @@ export class Data {
 
       const nextDepth = depth < 0 ? -1 : depth - 1;
       for (const { key, data: srcChild } of otherEntries) {
-        let dstChild = this.findKey(key);
+        let dstChild = this.#findKey(key);
         if (!dstChild) {
           if (!doInsert) continue;
           dstChild = this.append(srcChild.#name);
@@ -800,21 +899,31 @@ export class Data {
     return this.copy(nativeToData(this.#name, val), copyFlags);
   }
 
-  dump(depth: number = -1, indent: number = 2): string {
-    const lines: string[] = [];
-    const walk = (node: Data, level: number, label: string): void => {
-      const pad = " ".repeat(level * indent);
-      const valStr = node.#value === null ? "" : ` = ${JSON.stringify(node.#value)}`;
-      lines.push(`${pad}${label}${valStr}`);
-      if (depth >= 0 && level >= depth) return;
-      for (const { key, data } of node.childEntries()) walk(data, level + 1, key);
-    };
-    const rootLabel = this.#parent ? this.#parent.keyOf(this) : this.#name || "/";
-    walk(this, 0, rootLabel);
-    return lines.join("\n");
+  // --- search & debug / REPL navigation ---
+
+  search(pattern: string, options: SearchOptions = {}): string[] {
+    return searchNodeTree<Data>(
+      this,
+      (n) => n.#name,
+      (n) => n.#value,
+      (n) => n.childEntries().map((e) => ({ key: e.key, child: e.data })),
+      pattern,
+      options
+    );
   }
 
-  // --- REPL convenience aliases ---
+  dump(depth: number = -1, indent: number = 2): string {
+    const rootLabel = this.#parent ? this.#parent.keyOf(this) : this.#name || "/";
+    return formatTreeDump<Data>(
+      this,
+      rootLabel,
+      (n) => n.#value,
+      (n) => n.count(),
+      (n) => n.childEntries().map((e) => ({ key: e.key, child: e.data })),
+      depth,
+      indent
+    );
+  }
 
   tree(depth: number = -1, indent: number = 2): string {
     return this.dump(depth, indent);
@@ -824,8 +933,33 @@ export class Data {
     return this.path();
   }
 
+  /**
+   * Filesystem-style navigation (unlike `find`/`at` which are pure subpath lookups):
+   * - Leading `/` starts from `this.root()`
+   * - `.` stays at current node
+   * - `..` moves to `parent()` (staying at root when already at root)
+   */
   cd(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Data | null {
-    return this.find(path, pathSep, keySep);
+    if (!path || path === ".") return this;
+    let cur: Data | null = path.startsWith(pathSep) ? this.root() : this;
+    let start = path.startsWith(pathSep) ? pathSep.length : 0;
+    const len = path.length;
+    while (start < len && cur) {
+      let end = path.indexOf(pathSep, start);
+      if (end === -1) end = len;
+      if (end > start) {
+        const seg = path.slice(start, end);
+        if (seg === ".") {
+          // stay
+        } else if (seg === "..") {
+          cur = cur.#parent ?? cur;
+        } else {
+          cur = cur.#findKey(seg, keySep);
+        }
+      }
+      start = end + 1;
+    }
+    return cur;
   }
 
   up(levels: number = 1): Data | null {
@@ -844,7 +978,22 @@ export class Data {
     return this.copy(other, copyFlags, depth);
   }
 
-  // --- signals & bubbling ---
+  toString(): string {
+    const p = this.path();
+    const label = p ? `/${p}` : this.#name || "/";
+    const val = formatValuePreview(this.#value);
+    const cnt = this.count();
+    if (cnt === 0) return `Data(${label}${val ? ` = ${val}` : ""})`;
+    const previewKeys = this.ls(0, 5);
+    const more = cnt > 5 ? `, +${cnt - 5} more` : "";
+    return `Data(${label}${val ? ` = ${val}` : ""}) [${cnt}: ${previewKeys.join(", ")}${more}]`;
+  }
+
+  [NODE_INSPECT](): string {
+    return this.toString();
+  }
+
+  // --- signals & C++-aligned bubbling (`watch` / `watchAll(on, depth)`) ---
 
   isWatching(): boolean {
     return this.#watching;
@@ -855,9 +1004,12 @@ export class Data {
     return this;
   }
 
-  watchAll(on: boolean = true): this {
+  watchAll(on: boolean = true, depth: number = -1): this {
     this.#watching = on;
-    if (this.#children) for (const ch of this.#children) ch.watchAll(on);
+    if (depth !== 0 && this.#children) {
+      const next = depth < 0 ? -1 : depth - 1;
+      for (const ch of this.#children) ch.watchAll(on, next);
+    }
     return this;
   }
 
@@ -870,9 +1022,12 @@ export class Data {
     return this;
   }
 
-  silentAll(on: boolean = true): this {
+  silentAll(on: boolean = true, depth: number = -1): this {
     this.#silent = on;
-    if (this.#children) for (const ch of this.#children) ch.silentAll(on);
+    if (depth !== 0 && this.#children) {
+      const next = depth < 0 ? -1 : depth - 1;
+      for (const ch of this.#children) ch.silentAll(on, next);
+    }
     return this;
   }
 
@@ -955,44 +1110,46 @@ export class Data {
     return this.on(DATA_ACTIVATED, fn);
   }
 
-  #needsEmit(signal: number): boolean {
+  #shouldEmit(signal: number): boolean {
     if (this.#silent) return false;
     if (this.#listeners !== null && this.#listeners.has(signal)) return true;
+    // Aligned with C++: mutations only bubble via activate() when THIS node is watching!
+    if (!this.#watching) return false;
     let cur: Data | null = this;
     while (cur !== null) {
       if (cur.#silent) return false;
-      if (cur.#watching && cur.#listeners !== null && cur.#listeners.has(DATA_ACTIVATED)) {
-        return true;
-      }
-      cur = cur.#parent;
+      if (cur.#listeners !== null && cur.#listeners.has(DATA_ACTIVATED)) return true;
+      const p: Data | null = cur.#parent;
+      if (!p || !p.#watching) break;
+      cur = p;
     }
     return false;
   }
 
   activate(signal: number, source?: Data, event?: DataEvent): void {
+    if (this.#silent) return;
     const src = source ?? this;
     let ev = event;
-    let cur: Data | null = this;
-    while (cur !== null) {
-      if (cur.#silent) break;
-      if (cur.#watching && cur.#listeners !== null && cur.#listeners.has(DATA_ACTIVATED)) {
-        if (!ev) {
-          ev = {
-            signal,
-            source: src,
-            target: this,
-            path: src.path(),
-            op: "activate",
-            value: src.#value,
-            key: "",
-            index: -1,
-            overlap: 0,
-            origin: currentOriginValue,
-          };
-        }
-        cur.#dispatch(DATA_ACTIVATED, ev);
+    if (this.#listeners !== null && this.#listeners.has(DATA_ACTIVATED)) {
+      if (!ev) {
+        ev = {
+          signal,
+          source: src,
+          target: this,
+          path: src.path(),
+          op: "activate",
+          value: src.#value,
+          key: "",
+          index: -1,
+          overlap: 0,
+          origin: currentOriginValue,
+        };
       }
-      cur = cur.#parent;
+      this.#dispatch(DATA_ACTIVATED, ev);
+    }
+    const p = this.#parent;
+    if (p !== null && p.#watching) {
+      p.activate(signal, src, ev);
     }
   }
 
@@ -1023,7 +1180,9 @@ export class Data {
       origin: currentOriginValue,
     };
     this.#dispatch(signal, ev);
-    this.activate(signal, this, ev);
+    if (this.#watching) {
+      this.activate(signal, this, ev);
+    }
   }
 }
 

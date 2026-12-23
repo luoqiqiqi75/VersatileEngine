@@ -114,7 +114,7 @@ test("E2E Python backend <-> JS frontend: 5500+ nodes, delta bubbling, bidirecti
     let parentBubbles = 0;
 
     const devList = d("devices");
-    devList.watch(true);
+    devList.watchAll(true, 2);
     devList.on(DATA_ADDED, () => listStructuralRenders++);
     devList.on(DATA_REMOVED, () => listStructuralRenders++);
     devList.onActivated(() => parentBubbles++);

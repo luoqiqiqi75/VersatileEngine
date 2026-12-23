@@ -143,7 +143,7 @@ function syncSnapshotPreservingLocalVe(target: Data, incoming: Data, isGlobalRoo
     if (!incomingKeys.has(key)) target.take(curChild);
   }
   for (const { key, data: srcChild } of incomingEntries) {
-    let dst = target.findKey(key);
+    let dst = target.find(key);
     if (!dst) dst = target.append(srcChild.name());
     dst.copy(srcChild, COPY_DEFAULT | COPY_REMOVE | COPY_UPDATE);
   }
@@ -181,20 +181,20 @@ function applyDelta(root: Data, delta: DeltaOp, origin?: string): void {
       const parent = p ? root.at(p) : root;
       if (delta.wire) {
         const incoming = decodeWireTree(delta.wire);
-        const existing = delta.key ? parent.findKey(delta.key) : null;
+        const existing = delta.key ? parent.find(delta.key) : null;
         if (existing) {
           existing.copy(incoming, COPY_STRICT | COPY_UPDATE);
         } else {
           parent.insert(incoming, typeof delta.index === "number" ? delta.index : -1);
         }
       } else if (delta.key) {
-        parent.atKey(delta.key);
+        parent.at(delta.key);
       }
     } else if (delta.op === "remove") {
       const parent = p ? root.find(p) : root;
       if (!parent) return;
       const target = delta.key
-        ? parent.findKey(delta.key)
+        ? parent.find(delta.key)
         : parent.child(typeof delta.index === "number" ? delta.index : -1);
       if (target) parent.take(target);
     } else if (delta.op === "clear") {
@@ -483,6 +483,7 @@ export class VeLink {
       batch(() => {
         const target = p ? this.#mountNode().at(p) : this.#mountNode();
         syncSnapshotPreservingLocalVe(target, decodeWireTree(payload.wire as WirePayload), isGlobalRoot);
+        this.#watchSubtreePreserveVe(target, depth, isGlobalRoot);
       }, this.#origin);
     } else if (payload && payload.tree !== undefined) {
       batch(() => {
@@ -490,8 +491,14 @@ export class VeLink {
         const tmp = new Data(target.name());
         tmp.fromNative(payload.tree);
         syncSnapshotPreservingLocalVe(target, tmp, isGlobalRoot);
+        this.#watchSubtreePreserveVe(target, depth, isGlobalRoot);
       }, this.#origin);
     }
+  }
+
+  async batch(requests: Array<Record<string, unknown>>): Promise<unknown[]> {
+    const resp = await this.#request({ batch: requests });
+    return Array.isArray(resp.data) ? resp.data : [];
   }
 
   async unsubscribe(remotePath: string = ""): Promise<void> {
@@ -538,11 +545,29 @@ export class VeLink {
     this.#sock.send(text);
   }
 
+  #watchSubtreePreserveVe(target: Data, depth: number = -1, skipTopVe: boolean = false): void {
+    target.watch(true);
+    if (depth === 0) return;
+    const next = depth < 0 ? -1 : depth - 1;
+    for (const ch of target) {
+      if (skipTopVe && ch.name() === "ve") continue;
+      ch.watchAll(true, next);
+    }
+  }
+
   #attachLocalHooks(): void {
     this.#detachLocalHooks();
     const mountNode = this.#mountNode();
-    mountNode.watch(true);
-    this.#unsubBubble = mountNode.onActivated((ev) => this.#onLocalMutation(ev));
+    this.#watchSubtreePreserveVe(mountNode, -1, !this.mountPath);
+    this.#unsubBubble = mountNode.onActivated((ev) => {
+      if (ev.signal === DATA_ADDED && !isLocalVeSystemPath(ev.path)) {
+        for (const ch of ev.source) {
+          if (!this.mountPath && ev.source === mountNode && ch.name() === "ve") continue;
+          if (!ch.isWatching()) ch.watchAll(true);
+        }
+      }
+      this.#onLocalMutation(ev);
+    });
     this.#unsubCmd = this.#cmd.onChange((op, name, meta) => this.#onLocalCmdChange(op, name, meta));
     this.#unsubFlush = _addBatchFlushHook(() => this.#flushOutbound());
   }

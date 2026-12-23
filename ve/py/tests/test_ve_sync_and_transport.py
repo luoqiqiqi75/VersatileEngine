@@ -93,10 +93,16 @@ def test_fastapi_http_and_ws_adapter() -> None:
     # /health
     assert client.get("/health").json()["status"] == "ok"
 
-    # /at read & write
+    # /at read & write (including C++ HTTP_KEY_SEP `:` for duplicate siblings!)
     assert client.get("/at/robot/mode").json() == "idle"
     assert client.put("/at/robot/speed", json=1.5).status_code == 200
     assert d("robot/speed").get() == 1.5
+    d("robot/items").append("tag").set("first")
+    d("robot/items").append("tag").set("second")
+    assert client.get("/at/robot/items/tag:0").json() == "first"
+    assert client.get("/at/robot/items/tag:1").json() == "second"
+    assert client.put("/at/robot/items/tag:1", json="second-updated").status_code == 200
+    assert d("robot/items/tag#1").get() == "second-updated"
 
     # /cmd/<name>
     res = client.post("/cmd/robot.set_mode", json={"mode": "auto"}).json()
@@ -183,20 +189,49 @@ def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
     cmd.unreg("demo.ping")
     assert d("ve/factory/cmd/demo", False) is None
 
-    # 2. Node<Asset> & Node<Data> parity + Result C++ (code, msg) overload
+    # 2. Concise API surface (no mechanical at_key/at_path/find_key/reserve bloat) + root/parent(level)/cd
     assert Result.fail(-3, "not found").code == -3
     assert Result.fail(-3, "not found").message == "not found"
-    nav_shard = Asset.from_native({"a": 10, "b": 20, "c": 30}, "nav")
+    nav_shard = Asset.from_native({"a": 10, "b": {"sub": 25}, "c": 30}, "nav")
     assert nav_shard.first().name() == "a"
     assert nav_shard.last().name() == "c"
     assert nav_shard.first().next().name() == "b"
     assert nav_shard.last().prev().name() == "b"
-    assert nav_shard.is_ancestor_of(nav_shard.at_path("b")) is True
-    assert nav_shard.at_key("c").get() == 30
+    sub_asset = nav_shard.find("b/sub")
+    assert sub_asset is not None
+    assert sub_asset.root() is nav_shard
+    assert sub_asset.parent(0) is sub_asset
+    assert sub_asset.parent(1).name() == "b"
+    assert sub_asset.parent() is sub_asset.parent(1)
+    assert sub_asset.parent(2) is nav_shard
+    assert sub_asset.parent(3) is None
+    assert sub_asset.parent(-1) is None
+    assert sub_asset.cd("..").name() == "b"
+    assert sub_asset.cd("../..").cd("c").get() == 30
+    assert sub_asset.cd("/a").get() == 10
+    assert nav_shard.is_ancestor_of(sub_asset) is True
+    assert not hasattr(nav_shard, "at_path")
+    assert not hasattr(nav_shard, "at_key")
+    assert not hasattr(nav_shard, "find_key")
 
-    # 3. Internal wire / remote sync methods are not exposed on public surfaces
+    # 3. Internal wire / remote sync / C++-only shims are not exposed on public surfaces
     node = d("sensor/temp")
-    assert d().at_path("sensor/temp") is node
+    assert node.root() is d()
+    assert node.parent(0) is node
+    assert node.parent(1) is d("sensor")
+    assert node.parent(2) is d()
+    assert node.cd("..") is d("sensor")
+    assert node.cd("/sensor/temp") is node
+    # `find` / `at` treat `..` as a literal child name
+    dot_dot = d("sensor").at("..")
+    assert dot_dot.name() == ".."
+    assert d("sensor").find("..") is dot_dot
+    d("sensor").rm(dot_dot)
+
+    assert not hasattr(node, "at_path")
+    assert not hasattr(node, "at_key")
+    assert not hasattr(node, "find_key")
+    assert not hasattr(node, "reserve")
     assert not hasattr(node, "to_wire_tree")
     assert not hasattr(Data, "from_wire_tree")
     assert not hasattr(node, "then")
@@ -204,6 +239,84 @@ def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
     assert not hasattr(cmd, "unreg_remote")
     assert not hasattr(cmd, "clear_remote_origin")
     assert not hasattr(asset, "get_shard")
+
+    # 3b. Batch insert, append(name, overlap), XML & Markdown schemas, search & cmd.batch
+    list_root = Data("list_root")
+    added_events = []
+    list_root.on_added(lambda ev: added_events.append((ev.key, ev.overlap)))
+    first_dup = list_root.append("item", 2)  # 1 + 2 = 3 items
+    assert list_root.count("item") == 3
+    assert list_root.child("item", 0) is first_dup
+    assert added_events == [("item", 2)]
+    list_root.append(2)  # 1 + 2 = 3 anon items
+    assert list_root.count("") == 3
+    assert list_root.count() == 6
+    assert list_root.insert(Data("oob"), 99) is False
+    assert list_root.insert(Data("oob"), -99) is False
+
+    assert schema.formats() == ["bin", "json", "md", "xml"]
+    xml_in = '<robot id="arm6"><joint name="j1">1.5</joint><joint name="j2">-0.5</joint></robot>'
+    xml_node = Data("robot")
+    assert schema.to_data("xml", xml_node, xml_in) is True
+    assert xml_node.get("@id") == "arm6"
+    assert xml_node.find("joint").get("@name") == "j1"
+    assert xml_node.find("joint").get() == "1.5"
+    assert xml_node.find("joint#1").get("@name") == "j2"
+    xml_out = schema.from_data("xml", xml_node)
+    xml_round = Data("robot")
+    assert schema.to_data("xml", xml_round, xml_out) is True
+    assert xml_round.find("joint#1").get() == "-0.5"
+
+    html_node = Data("page")
+    assert schema.to_data("xml", html_node, '<div><img src="a.png"><p>Hello</div>') is True
+    assert html_node.find("img").get("@src") == "a.png"
+    assert html_node.find("p").get() == "Hello"
+
+    md_text = "\n".join(
+        [
+            "Preamble intro.",
+            "",
+            "# **Core** Engine",
+            "Main body",
+            "```",
+            "# Not a heading",
+            "```",
+            "### Deep Jump",
+            "Jumped body",
+        ]
+    )
+    md_node = Data("doc")
+    assert schema.to_data("md", md_node, md_text) is True
+    assert md_node.get() == "Preamble intro."
+    core_sec = md_node.child("Core Engine")
+    assert core_sec is not None
+    assert core_sec.get("_title") == "**Core** Engine"
+    assert "# Not a heading" in core_sec.get()
+    deep_sec = core_sec.child("Deep Jump")
+    assert deep_sec is not None
+    assert deep_sec.get("_level") == 3
+    md_exported = schema.from_data("md", md_node)
+    assert "# **Core** Engine" in md_exported
+    assert "### Deep Jump" in md_exported
+
+    d("cfg/http_port").set(8080)
+    d("cfg/ws_port").set(12100)
+    assert d().search("*_port", mode="glob") == ["cfg/http_port", "cfg/ws_port"]
+    assert d().search("8080", target="value") == ["cfg/http_port"]
+    assert nav_shard.search("sub", mode="exact") == ["b/sub"]
+
+    cmd.reg("math.inc", lambda v=0: v + 1)
+    batch_res = asyncio.run(
+        cmd.batch(
+            [
+                ("math.inc", {"v": 10}),
+                {"cmd": "search", "params": {"pattern": "*_port", "mode": "glob"}},
+            ]
+        )
+    )
+    assert batch_res[0].data == 11
+    assert batch_res[1].data == {"matches": ["cfg/http_port", "cfg/ws_port"], "count": 2}
+    cmd.unreg("math.inc")
 
     # 4. Virtual mount directories & awaitable once()
     asset.mount("knowledge/law", Asset.from_native({"宪法": "1982"}, "法律"))

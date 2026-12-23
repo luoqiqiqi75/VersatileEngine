@@ -17,6 +17,7 @@ from ..data import (
     COPY_REMOVE,
     COPY_STRICT,
     COPY_UPDATE,
+    DATA_ADDED,
     Data,
     DataEvent,
     batch,
@@ -38,9 +39,10 @@ def _sync_snapshot_preserving_local_ve(target: Data, incoming: Data, is_global_r
         if k not in inc_keys:
             target.take(cur_ch)
     for k, src_ch in inc_entries:
-        dst = target.find_key(k)
+        dst = target.find(k)
         if dst is None:
             dst = target.append(src_ch.name())
+            assert dst is not None
         dst.copy(src_ch, COPY_DEFAULT | COPY_REMOVE | COPY_UPDATE)
     target.update(incoming.get())
 
@@ -137,8 +139,8 @@ class WsLink:
         self._recv_task = asyncio.create_task(self._recv_loop())
 
         mount_node = self._mount_node()
-        mount_node.watch(True)
-        self._unsub_bubble = mount_node.on_activated(self._on_local_mutation)
+        self._watch_subtree_preserve_ve(mount_node, -1, not self.mount_path)
+        self._unsub_bubble = mount_node.on_activated(self._on_mount_activated)
         self._unsub_cmd = self._cmd.on_change(self._on_local_cmd_change)
 
         await self._send({"event": "cmd.sync", "commands": self._cmd._list_meta(local_only=True)})
@@ -187,6 +189,33 @@ class WsLink:
             with batch(origin=self._origin):
                 target = self._mount_node() if not norm_remote else self._mount_node().at(norm_remote)
                 _sync_snapshot_preserving_local_ve(target, _decode_wire_tree(data["wire"]), is_global_root)
+                self._watch_subtree_preserve_ve(target, depth, is_global_root)
+
+    async def batch(self, requests: list[Dict[str, Any]]) -> list[Any]:
+        resp = await self._request({"batch": requests})
+        out = resp.get("data")
+        return out if isinstance(out, list) else []
+
+    @staticmethod
+    def _watch_subtree_preserve_ve(target: Data, depth: int = -1, skip_top_ve: bool = False) -> None:
+        target.watch(True)
+        if depth == 0:
+            return
+        nxt = -1 if depth < 0 else depth - 1
+        for ch in target:
+            if skip_top_ve and ch.name() == "ve":
+                continue
+            ch.watch_all(True, nxt)
+
+    def _on_mount_activated(self, ev: DataEvent) -> None:
+        if ev.signal == DATA_ADDED and not _is_local_ve_system_path(ev.path):
+            mount_node = self._mount_node()
+            for ch in ev.source:
+                if not self.mount_path and ev.source is mount_node and ch.name() == "ve":
+                    continue
+                if not ch.is_watching():
+                    ch.watch_all(True)
+        self._on_local_mutation(ev)
 
     async def _call_remote_cmd(self, key: str, params: Dict[str, Any]) -> Result:
         resp = await self._request({"cmd": key, "params": params})

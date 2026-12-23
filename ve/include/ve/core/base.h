@@ -995,8 +995,9 @@ public:
 
     DerivedT* parent(int level) const
     {
-        auto* n = dPtr()->parent();
-        for (int i = 0; i < level && n; ++i, n = n->parent()) {}
+        if (level < 0) return nullptr;
+        auto* n = const_cast<DerivedT*>(dPtr());
+        for (int i = 0; i < level && n; ++i) n = n->parent();
         return n;
     }
 

@@ -163,8 +163,8 @@ VE_TEST(data_complex_deep_tree) {
         cur = cur->append("level");
 
     VE_ASSERT_EQ(cur->name(), "level");
-    VE_ASSERT(cur->parent(99) == &root);
-    VE_ASSERT(cur->parent(100) == nullptr);
+    VE_ASSERT(cur->parent(100) == &root);
+    VE_ASSERT(cur->parent(101) == nullptr);
 
     auto p = cur->path(&root);
     VE_ASSERT_EQ(root.find(p), cur);

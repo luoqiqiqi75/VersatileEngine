@@ -84,6 +84,8 @@ def test_conformance_case(case: dict) -> None:
             d(step["path"]).on_activated(lambda ev, t=tag: events[t].append(ev))
         elif op == "watch":
             d(step["path"]).watch(step["on"])
+        elif op == "watch_all":
+            d(step["path"]).watch_all(step["on"], step.get("depth", -1))
         elif op == "silent":
             d(step["path"]).silent(step["on"])
         elif op == "expect_event_count":

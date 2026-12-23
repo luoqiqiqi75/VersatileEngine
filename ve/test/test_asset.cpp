@@ -63,7 +63,8 @@ VE_TEST(asset_layout_and_node_mixin)
     Asset* b = root->at("a/b");
     VE_ASSERT(b != nullptr);
     VE_ASSERT_EQ(b->parent(), root->at("a"));
-    VE_ASSERT_EQ(b->parent(1), root);
+    VE_ASSERT_EQ(b->parent(1), root->at("a"));
+    VE_ASSERT_EQ(b->parent(2), root);
     VE_ASSERT(root->isAncestorOf(b));
     VE_ASSERT(!b->isAncestorOf(root));
 

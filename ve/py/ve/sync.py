@@ -123,19 +123,19 @@ def _apply_delta(root: Data, delta: Dict[str, Any], origin: Optional[str] = None
             idx = delta.get("index", -1)
             if wire is not None:
                 incoming = _decode_wire_tree(wire)
-                existing = parent.find_key(key) if key else None
+                existing = parent.find(key) if key else None
                 if existing is not None:
                     existing.copy(incoming, COPY_STRICT | COPY_UPDATE)
                 else:
                     parent.insert(incoming, idx if isinstance(idx, int) else -1)
             elif key:
-                parent.at_key(key)
+                parent.at(key)
         elif op == "remove":
             parent = root if not path else root.find(path)
             if parent is None:
                 return
             key = delta.get("key", "")
-            target = parent.find_key(key) if key else parent.child(delta.get("index", -1))
+            target = parent.find(key) if key else parent.child(delta.get("index", -1))
             if target is not None:
                 parent.take(target)
         elif op == "clear":
@@ -178,12 +178,31 @@ class SyncHub:
             if self._unsub_bubble:
                 self._unsub_bubble()
             self._watched_root = root
-            root.watch(True)
             self._unsub_bubble = root.on_activated(self._on_root_activated)
         if self._unsub_cmd is None:
             self._unsub_cmd = self._cmd.on_change(self._on_cmd_change)
         if self._unsub_flush is None:
             self._unsub_flush = _add_batch_flush_hook(self._flush_all_deltas)
+
+    def _enable_subscription_watch(self, path: str, depth: int = -1) -> None:
+        root = self._root_getter()
+        target = root if not path else root.find(path)
+        if target is None:
+            root.watch(True)
+            return
+        # Enable single-node watch along ancestor chain up to root so target bubbles to root
+        anc = target.parent()
+        while anc is not None:
+            anc.watch(True)
+            anc = anc.parent()
+        # Watch only the subscribed subtree up to `depth` (skipping local `ve/` system tree on root)
+        target.watch(True)
+        if depth != 0:
+            nxt = -1 if depth < 0 else depth - 1
+            for ch in target:
+                if not path and ch.name() == "ve":
+                    continue
+                ch.watch_all(True, nxt)
 
     # --- peer lifecycle ---
 
@@ -215,6 +234,28 @@ class SyncHub:
             return
         if _is_local_ve_system_path(ev.path):
             return
+        # Propagate watch onto dynamically added subtrees inside active subscription bounds
+        if ev.signal == DATA_ADDED:
+            root = self._root_getter()
+            for session in self._peers.values():
+                for sub_path, sub_cfg in session.subscriptions.items():
+                    if _is_under(ev.path, sub_path):
+                        sub_depth = sub_cfg.get("depth", -1)
+                        if sub_depth < 0:
+                            for ch in ev.source:
+                                if not sub_path and ev.source is root and ch.name() == "ve":
+                                    continue
+                                if not ch.is_watching():
+                                    ch.watch_all(True)
+                        else:
+                            rel = ev.path[len(sub_path) :].strip("/") if sub_path else ev.path
+                            cur_depth = len(split_path(rel)) + 1
+                            if cur_depth <= sub_depth:
+                                rem = sub_depth - cur_depth
+                                for ch in ev.source:
+                                    if not sub_path and ev.source is root and ch.name() == "ve":
+                                        continue
+                                    ch.watch_all(True, rem)
         delta = _event_to_delta(ev)
         if delta is None:
             return
@@ -465,6 +506,7 @@ class SyncHub:
             depth = params.get("depth", -1)
             immediate = bool(params.get("immediate", True))
             session.subscriptions[path] = {"depth": depth, "delta": bool(params.get("delta", True))}
+            self._enable_subscription_watch(path, depth)
             data_out: Dict[str, Any] = {"path": path}
             if immediate:
                 node = root if not path else root.find(path)
@@ -476,6 +518,24 @@ class SyncHub:
                         skip_top_ve=(not path),
                     )
             return {"code": 0, "data": data_out}
+
+        if op == "search":
+            pattern = params.get("pattern", "")
+            sub_root_path = _norm_path(params.get("root", path))
+            start_node = root if not sub_root_path else root.find(sub_root_path)
+            if start_node is None:
+                return {"code": -3, "message": f"not found: {sub_root_path}"}
+            try:
+                matches = start_node.search(
+                    str(pattern),
+                    mode=str(params.get("mode", "contains")),
+                    target=str(params.get("target", "key")),
+                    case_sensitive=bool(params.get("case_sensitive", False)),
+                    top=int(params.get("top", 100)),
+                )
+            except ValueError as exc:
+                return {"code": -2, "message": str(exc)}
+            return {"code": 0, "data": {"matches": matches, "count": len(matches)}}
 
         if op == "unsubscribe":
             if peer_id and peer_id in self._peers:

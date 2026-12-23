@@ -58,6 +58,29 @@ async def run(key: str, params=None, **kwargs):
     return await cmd.run(key, params, **kwargs)
 
 
+def search(
+    pattern: str,
+    *,
+    root: str = "",
+    mode: str = "contains",
+    target: str = "key",
+    case_sensitive: bool = False,
+    top: int = 100,
+):
+    start = d(root, False) if root else data.root()
+    return (
+        start.search(
+            pattern,
+            mode=mode,
+            target=target,
+            case_sensitive=case_sensitive,
+            top=top,
+        )
+        if start is not None
+        else []
+    )
+
+
 __all__ = [
     "d",
     "a",
@@ -69,6 +92,7 @@ __all__ = [
     "ls",
     "tree",
     "run",
+    "search",
     "data",
     "asset",
     "cmd",

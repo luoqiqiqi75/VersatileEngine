@@ -40,10 +40,12 @@ VE_TEST(data_parent_level) {
     Data* c = b->append("c");
 
     VE_ASSERT(c->parent() == b);
-    VE_ASSERT(c->parent(0) == b);
-    VE_ASSERT(c->parent(1) == a);
-    VE_ASSERT(c->parent(2) == &root);
-    VE_ASSERT(c->parent(3) == nullptr);
+    VE_ASSERT(c->parent(0) == c);
+    VE_ASSERT(c->parent(1) == b);
+    VE_ASSERT(c->parent(2) == a);
+    VE_ASSERT(c->parent(3) == &root);
+    VE_ASSERT(c->parent(4) == nullptr);
+    VE_ASSERT(c->parent(-1) == nullptr);
 }
 
 // ============================================================================

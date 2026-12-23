@@ -9,6 +9,8 @@ Built-in formats (zero third-party dependencies):
   - "json" : aligns with C++ schema::JsonS
   - "bin"  : byte-for-byte unified with C++ schema::BinS and ve::Asset
              (VEBN v1 flat indexed binary tree, optional transparent RFC 1952 GZIP)
+  - "xml"  : aligns with C++ schema::XmlS (`@attr` children <-> XML attributes, value <-> text)
+  - "md"   : aligns with C++ schema::MdS (ATX headings <-> child hierarchy, `_title` / `_level`)
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from typing import Any, Dict, List, Optional, Protocol, Union
 
 from .bin_format import decode_bin_records, encode_bin_tree
 from .data import COPY_DEFAULT, Data
+from .text_formats import export_md_tree, export_xml_tree, import_md_tree, import_xml_tree
 
 
 class SchemaFormat(Protocol):
@@ -40,10 +43,13 @@ class _JsonFormat:
         return json.dumps(val, ensure_ascii=False, indent=indent)
 
     def to_data(self, node: Data, raw: Union[str, bytes], copy_flags: int = COPY_DEFAULT) -> bool:
-        text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
-        parsed = json.loads(text)
-        node.from_native(parsed, copy_flags)
-        return True
+        try:
+            text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+            parsed = json.loads(text)
+            node.from_native(parsed, copy_flags)
+            return True
+        except Exception:
+            return False
 
 
 class _BinFormat:
@@ -86,10 +92,12 @@ class _BinFormat:
             nm, val, ch_start, ch_count = records[idx]
             cur = Data(nm, val)
             if ch_count > 0:
-                for ci in range(ch_start, ch_start + ch_count):
-                    child_node = built[ci]
-                    if child_node is not None:
-                        cur.insert(child_node)
+                ch_list = [
+                    built[ci]
+                    for ci in range(ch_start, ch_start + ch_count)
+                    if built[ci] is not None
+                ]
+                cur.insert(ch_list)  # type: ignore[arg-type]
             built[idx] = cur
 
         root_tmp = built[0]
@@ -99,11 +107,53 @@ class _BinFormat:
         return True
 
 
+class _XmlFormat:
+    def from_data(
+        self,
+        node: Data,
+        *,
+        indent: int = 2,
+        auto_ignore: bool = True,
+        newline: str = "\n",
+        tail: str = "\n",
+        depth: int = -1,
+    ) -> str:
+        return export_xml_tree(
+            node,
+            indent=indent,
+            auto_ignore=auto_ignore,
+            newline=newline,
+            tail=tail,
+            depth=depth,
+        )
+
+    def to_data(self, node: Data, raw: Union[str, bytes], copy_flags: int = COPY_DEFAULT) -> bool:
+        text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        return import_xml_tree(node, text, copy_flags)
+
+
+class _MdFormat:
+    def from_data(
+        self,
+        node: Data,
+        *,
+        auto_ignore: bool = True,
+        depth: int = -1,
+    ) -> str:
+        return export_md_tree(node, auto_ignore=auto_ignore, depth=depth)
+
+    def to_data(self, node: Data, raw: Union[str, bytes], copy_flags: int = COPY_DEFAULT) -> bool:
+        text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        return import_md_tree(node, text, copy_flags)
+
+
 class SchemaRegistry:
     def __init__(self) -> None:
         self._formats: Dict[str, SchemaFormat] = {}
         self.register("json", _JsonFormat())
         self.register("bin", _BinFormat())
+        self.register("xml", _XmlFormat())
+        self.register("md", _MdFormat())
 
     def register(self, name: str, fmt: SchemaFormat) -> None:
         self._formats[name.lower()] = fmt

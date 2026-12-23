@@ -10,10 +10,22 @@
  *   - "json" : aligns with C++ schema::JsonS
  *   - "bin"  : byte-for-byte unified with C++ schema::BinS and ve::Asset
  *              (VEBN v1 flat indexed binary tree, optional transparent RFC 1952 GZIP)
+ *   - "xml"  : aligns with C++ schema::XmlS (`@attr` children <-> XML attributes, value <-> text)
+ *   - "md"   : aligns with C++ schema::MdS (ATX headings <-> child hierarchy, `_title` / `_level`)
  */
 
 import { decodeBinRecords, encodeBinTree } from "./bin-format.js";
 import { COPY_DEFAULT, Data } from "./data.js";
+import {
+  type MdSchemaOptions,
+  type XmlSchemaOptions,
+  exportMdTree,
+  exportXmlTree,
+  importMdTree,
+  importXmlTree,
+} from "./text-formats.js";
+
+export type { MdSchemaOptions, XmlSchemaOptions } from "./text-formats.js";
 
 const textDecoder = new TextDecoder();
 
@@ -36,9 +48,13 @@ class JsonFormat implements SchemaFormat<string, JsonSchemaOptions> {
   }
 
   toData(node: Data, raw: string | Uint8Array, copyFlags: number = COPY_DEFAULT): boolean {
-    const text = typeof raw === "string" ? raw : textDecoder.decode(raw);
-    node.fromNative(JSON.parse(text), copyFlags);
-    return true;
+    try {
+      const text = typeof raw === "string" ? raw : textDecoder.decode(raw);
+      node.fromNative(JSON.parse(text), copyFlags);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -80,8 +96,12 @@ class BinFormat implements SchemaFormat<Uint8Array, BinSchemaOptions> {
     for (let idx = records.length - 1; idx >= 0; idx--) {
       const rec = records[idx];
       const cur = new Data(rec.name, rec.value);
-      for (let ci = rec.childStart; ci < rec.childStart + rec.childCount; ci++) {
-        cur.insert(built[ci]);
+      if (rec.childCount > 0) {
+        const ch = new Array<Data>(rec.childCount);
+        for (let i = 0; i < rec.childCount; i++) {
+          ch[i] = built[rec.childStart + i];
+        }
+        cur.insert(ch);
       }
       built[idx] = cur;
     }
@@ -91,12 +111,36 @@ class BinFormat implements SchemaFormat<Uint8Array, BinSchemaOptions> {
   }
 }
 
+class XmlFormat implements SchemaFormat<string, XmlSchemaOptions> {
+  fromData(node: Data, opts: XmlSchemaOptions = {}): string {
+    return exportXmlTree(node, opts);
+  }
+
+  toData(node: Data, raw: string | Uint8Array, copyFlags: number = COPY_DEFAULT): boolean {
+    const text = typeof raw === "string" ? raw : textDecoder.decode(raw);
+    return importXmlTree(node, text, copyFlags);
+  }
+}
+
+class MdFormat implements SchemaFormat<string, MdSchemaOptions> {
+  fromData(node: Data, opts: MdSchemaOptions = {}): string {
+    return exportMdTree(node, opts);
+  }
+
+  toData(node: Data, raw: string | Uint8Array, copyFlags: number = COPY_DEFAULT): boolean {
+    const text = typeof raw === "string" ? raw : textDecoder.decode(raw);
+    return importMdTree(node, text, copyFlags);
+  }
+}
+
 export class SchemaRegistry {
   #formats = new Map<string, SchemaFormat<any, any>>();
 
   constructor() {
     this.register("json", new JsonFormat());
     this.register("bin", new BinFormat());
+    this.register("xml", new XmlFormat());
+    this.register("md", new MdFormat());
   }
 
   register(name: string, fmt: SchemaFormat<any, any>): void {

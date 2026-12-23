@@ -93,6 +93,9 @@ export interface CommandRegOptions {
 
 export type CommandHandler<P = Record<string, any>> = (params: P) => unknown | Promise<unknown>;
 export type RawCommandHandler = (ctx: Data, input: Data, output: Data) => unknown | Promise<unknown>;
+export type BatchCommandItem =
+  | { cmd: string; params?: Record<string, unknown> }
+  | [cmd: string, params?: Record<string, unknown>];
 
 /** @internal */
 export type _RemoteRunner = (key: string, params: Record<string, unknown>) => Promise<Result>;
@@ -386,7 +389,38 @@ export class CommandRegistry {
     if (local) return this.#runLocal<T>(local, params);
     const remote = this.#pickRemote(key);
     if (remote) return (await remote.runner(key, params)) as Result<T>;
-    return Result.fail<T>(`command not found: ${key}`, -3);
+    if (key === "search") return this.#runBuiltinSearch(params) as Result<T>;
+    return Result.fail<T>(-3, `command not found: ${key}`);
+  }
+
+  async batch(items: readonly BatchCommandItem[]): Promise<Result[]> {
+    const results: Result[] = [];
+    for (const item of items) {
+      const key = Array.isArray(item) ? item[0] : item.cmd;
+      const params = (Array.isArray(item) ? item[1] : item.params) ?? {};
+      results.push(await this.run(key, params));
+    }
+    return results;
+  }
+
+  #runBuiltinSearch(params: Record<string, unknown>): Result<{ matches: string[]; count: number }> {
+    const pattern = typeof params.pattern === "string" ? params.pattern : "";
+    const rootPath = typeof params.root === "string" ? params.root : "";
+    const mode = (params.mode ?? "contains") as "contains" | "glob" | "exact";
+    const target = (params.target ?? "key") as "key" | "value";
+    const caseSensitive = Boolean(params.case_sensitive ?? params.caseSensitive ?? false);
+    const top = typeof params.top === "number" ? params.top : 100;
+
+    const baseRoot = this.#rootGetter();
+    const startNode = rootPath ? baseRoot.find(rootPath) : baseRoot;
+    if (!startNode) return Result.fail(-3, `not found: ${rootPath}`);
+    try {
+      const matches = startNode.search(pattern, { mode, target, caseSensitive, top });
+      return Result.ok({ matches, count: matches.length });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Result.fail(-2, msg);
+    }
   }
 
   async #runLocal<T>(entry: LocalEntry, params: Record<string, unknown>): Promise<Result<T>> {

@@ -24,6 +24,7 @@ export {
   toKey,
   type DataEvent,
   type Listener,
+  type SearchOptions,
   type Unsub,
 } from "./data.js";
 
@@ -36,6 +37,7 @@ export {
   cmd,
   command,
   version,
+  type BatchCommandItem,
   type CommandHandler,
   type CommandMeta,
   type CommandRegOptions,
@@ -47,7 +49,9 @@ export {
   schema,
   type BinSchemaOptions,
   type JsonSchemaOptions,
+  type MdSchemaOptions,
   type SchemaFormat,
+  type XmlSchemaOptions,
 } from "./schema.js";
 
 export {
@@ -62,9 +66,18 @@ export {
 
 import { Asset, a, asset } from "./asset.js";
 import { cmd, command, Result, version } from "./command.js";
-import { Data, batch, d, data } from "./data.js";
+import { Data, type SearchOptions, batch, d, data } from "./data.js";
 import { schema } from "./schema.js";
 import { connect, mount, unmount } from "./sync.js";
+
+export function search(
+  pattern: string,
+  options: SearchOptions & { root?: string } = {}
+): string[] {
+  const { root, ...rest } = options;
+  const start = root ? d(root, false) : data.root();
+  return start ? start.search(pattern, rest) : [];
+}
 
 const ve = {
   d,
@@ -79,6 +92,7 @@ const ve = {
   schema,
   Result,
   batch,
+  search,
   connect,
   mount,
   unmount,

@@ -2,14 +2,21 @@
  * Pure TypeScript VE Asset layer — immutable read-only tree shards & mount table.
  *
  * Mirrors C++ ve::Asset BIN_HASH_THRESHOLD = 12 and unified VEBN v1 binary format:
- *   - All internal fields use native ES2022 `#private` slots (zero runtime prototype leakage).
+ *   - All internal fields/helpers use native ES2022 `#private` slots (zero prototype leakage).
  *   - Leaves (0 children): zero array, zero Map.
  *   - Small nodes (1..12 children): pure { name, value, children[] } with zero Map (linear scan).
  *   - Large nodes (> 12 children): Map<string, Asset | Asset[]> direct pointer lookup.
+ *   - Concise public API: `child` + `find` (`at` alias) + `cd` (`/`, `.`, `..`) + `search`.
  */
 
 import { BIN_HASH_THRESHOLD, decodeBinRecords, encodeBinTree } from "./bin-format.js";
 import { Data, KEY_SEP, PATH_SEP, parseKey, splitPath, toKey, type Unsub } from "./data.js";
+import {
+  type SearchOptions,
+  formatTreeDump,
+  formatValuePreview,
+  searchNodeTree,
+} from "./tree-util.js";
 
 export interface AssetExportOptions {
   compress?: boolean;
@@ -19,6 +26,7 @@ export interface AssetExportOptions {
 type AssetNameSlot = Asset | Asset[];
 const EMPTY_ASSETS: readonly Asset[] = Object.freeze([]);
 const ASSET_HASH_THRESHOLD = BIN_HASH_THRESHOLD;
+const NODE_INSPECT = Symbol.for("nodejs.util.inspect.custom");
 
 const VIRTUAL_DIR_TOKEN = Symbol("ve.asset.virtualDir");
 interface VirtualDirSpec {
@@ -174,7 +182,14 @@ export class Asset {
     return this.#name;
   }
 
+  root(): Asset {
+    let cur: Asset = this;
+    while (cur.#parent !== null) cur = cur.#parent;
+    return cur;
+  }
+
   parent(level: number = 1): Asset | null {
+    if (level < 0) return null;
     let cur: Asset | null = this;
     for (let i = 0; i < level; i++) {
       if (!cur) return null;
@@ -349,21 +364,23 @@ export class Asset {
       if (slot === undefined) return [];
       return Array.isArray(slot) ? [...slot] : [slot];
     }
+    if (limit === 0) return [];
     const n = children.length;
-    const offset = nameOrOffset < 0 ? Math.max(0, n + nameOrOffset) : nameOrOffset;
-    if (offset >= n) return [];
+    const offset = nameOrOffset < 0 ? n + nameOrOffset : nameOrOffset;
+    if (offset < 0 || offset >= n) return [];
     return limit < 0 ? children.slice(offset) : children.slice(offset, offset + limit);
   }
 
   childEntries(offset: number = 0, limit: number = -1): Array<{ key: string; asset: Asset }> {
     const n = this.#children.length;
-    const start = offset < 0 ? Math.max(0, n + offset) : offset;
-    if (start >= n) return [];
+    if (n === 0 || limit === 0) return [];
+    const start = offset < 0 ? n + offset : offset;
+    if (start < 0 || start >= n) return [];
     const end = limit < 0 ? n : Math.min(n, start + limit);
     const mnames = this.#mountNames;
     const seen = new Map<string, number>();
     const out: Array<{ key: string; asset: Asset }> = [];
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < end; i++) {
       const ch = this.#children[i];
       const nm = mnames ? mnames[i] : ch.#name;
       let key: string;
@@ -374,7 +391,7 @@ export class Asset {
       } else {
         key = `#${i}`;
       }
-      if (i >= start && i < end) out.push({ key, asset: ch });
+      if (i >= start) out.push({ key, asset: ch });
     }
     return out;
   }
@@ -405,7 +422,7 @@ export class Asset {
     return this.ls(offset, limit);
   }
 
-  findKey(key: string, keySep: string = KEY_SEP): Asset | null {
+  #findKey(key: string, keySep: string = KEY_SEP): Asset | null {
     if (key.indexOf(keySep) === -1) {
       const named = this.#named;
       if (named !== null) {
@@ -466,7 +483,7 @@ export class Asset {
       const segEnd = end === -1 ? len : end;
       if (segEnd > start) {
         const seg = start === 0 && segEnd === len ? path : path.slice(start, segEnd);
-        const nxt = cur.findKey(seg, keySep);
+        const nxt = cur.#findKey(seg, keySep);
         if (!nxt) return null;
         cur = nxt;
       }
@@ -476,22 +493,22 @@ export class Asset {
     return cur;
   }
 
-  atKey(keyOrIndex: number | string, overlap: number = 0, keySep: string = KEY_SEP): Asset | null {
-    if (typeof keyOrIndex === "number") return this.child(keyOrIndex);
-    if (overlap !== 0) return this.child(keyOrIndex, overlap);
-    return this.findKey(keyOrIndex, keySep);
+  at(
+    pathOrIndex: string | number,
+    overlap: number = 0,
+    pathSep: string = PATH_SEP,
+    keySep: string = KEY_SEP
+  ): Asset | null {
+    if (typeof pathOrIndex === "number") return this.child(pathOrIndex);
+    if (overlap !== 0) return this.child(pathOrIndex, overlap);
+    return this.find(pathOrIndex, pathSep, keySep);
   }
 
-  at(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
-    return this.find(path, pathSep, keySep);
-  }
-
-  atPath(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
-    return this.find(path, pathSep, keySep);
-  }
-
-  has(key: string): boolean {
-    return this.findKey(key) !== null;
+  has(target: string | number | Asset, overlap: number = 0): boolean {
+    if (target instanceof Asset) return this.indexOf(target) >= 0;
+    if (typeof target === "number") return this.child(target) !== null;
+    if (overlap !== 0) return this.child(target, overlap) !== null;
+    return this.#findKey(target) !== null;
   }
 
   get<T = unknown>(pathOrIndex?: string | number, overlap: number = 0): T {
@@ -507,8 +524,30 @@ export class Asset {
     return this.toData(depth).toNative(depth, autoIgnore);
   }
 
+  // --- search & debug / REPL navigation ---
+
+  search(pattern: string, options: SearchOptions = {}): string[] {
+    return searchNodeTree<Asset>(
+      this,
+      (n) => n.#name,
+      (n) => n.#value,
+      (n) => n.childEntries().map((e) => ({ key: e.key, child: e.asset })),
+      pattern,
+      options
+    );
+  }
+
   dump(depth: number = -1, indent: number = 2): string {
-    return this.toData(depth).dump(depth, indent);
+    const rootLabel = this.#parent ? this.#parent.keyOf(this) : this.#name || "/";
+    return formatTreeDump<Asset>(
+      this,
+      rootLabel,
+      (n) => n.#value,
+      (n) => n.count(),
+      (n) => n.childEntries().map((e) => ({ key: e.key, child: e.asset })),
+      depth,
+      indent
+    );
   }
 
   tree(depth: number = -1, indent: number = 2): string {
@@ -520,11 +559,45 @@ export class Asset {
   }
 
   cd(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
-    return this.find(path, pathSep, keySep);
+    if (!path || path === ".") return this;
+    let cur: Asset | null = path.startsWith(pathSep) ? this.root() : this;
+    let start = path.startsWith(pathSep) ? pathSep.length : 0;
+    const len = path.length;
+    while (start < len && cur) {
+      let end = path.indexOf(pathSep, start);
+      if (end === -1) end = len;
+      if (end > start) {
+        const seg = path.slice(start, end);
+        if (seg === ".") {
+          // stay
+        } else if (seg === "..") {
+          cur = cur.#parent ?? cur;
+        } else {
+          cur = cur.#findKey(seg, keySep);
+        }
+      }
+      start = end + 1;
+    }
+    return cur;
   }
 
   up(levels: number = 1): Asset | null {
     return levels <= 0 ? this : this.parent(levels);
+  }
+
+  toString(): string {
+    const p = this.path();
+    const label = p ? `/${p}` : this.#name || "/";
+    const val = formatValuePreview(this.#value);
+    const cnt = this.#children.length;
+    if (cnt === 0) return `Asset(${label}${val ? ` = ${val}` : ""})`;
+    const previewKeys = this.ls(0, 5);
+    const more = cnt > 5 ? `, +${cnt - 5} more` : "";
+    return `Asset(${label}${val ? ` = ${val}` : ""}) [${cnt}: ${previewKeys.join(", ")}${more}]`;
+  }
+
+  [NODE_INSPECT](): string {
+    return this.toString();
   }
 
   [Symbol.iterator](): Iterator<Asset> {

@@ -93,12 +93,19 @@ def attach_to(
         reply = await hub.handle_message(None, body)
         return JSONResponse(reply or {"code": 0})
 
+    def _http_norm_and_sep(raw_path: str) -> tuple[str, str]:
+        norm = "/".join(split_path(raw_path))
+        # Align with C++ DataHttpServer `HTTP_KEY_SEP = ':'` (e.g. `/at/items/item:1` -> `items/item#1`),
+        # while still accepting URL-encoded `#` (`%23`) if explicitly sent.
+        key_sep = ":" if (":" in norm and "#" not in norm) else "#"
+        return norm, key_sep
+
     @app.get("/at")
     @app.get("/at/{path:path}")
     async def ve_at_get(path: str = "") -> JSONResponse:
         root = root_getter()
-        norm = "/".join(split_path(path))
-        node = root if not norm else root.find(norm)
+        norm, key_sep = _http_norm_and_sep(path)
+        node = root if not norm else root.find(norm, key_sep=key_sep)
         if node is None:
             return JSONResponse({"error": f"not found: {norm}"}, status_code=404)
         return JSONResponse(node.to_native(auto_ignore=True))
@@ -107,8 +114,8 @@ def attach_to(
     @app.post("/at/{path:path}")
     async def ve_at_write(path: str, req: Request) -> Response:
         root = root_getter()
-        norm = "/".join(split_path(path))
-        node = root if not norm else root.at(norm)
+        norm, key_sep = _http_norm_and_sep(path)
+        node = root if not norm else root.at(norm, key_sep=key_sep)
         body = await req.json()
         flags = COPY_STRICT if req.method == "POST" else COPY_DEFAULT
         node.from_native(body, flags)
@@ -117,8 +124,11 @@ def attach_to(
     @app.delete("/at/{path:path}")
     async def ve_at_delete(path: str) -> Response:
         root = root_getter()
-        norm = "/".join(split_path(path))
-        if not root.erase(norm):
+        norm, key_sep = _http_norm_and_sep(path)
+        if not norm:
+            return JSONResponse({"error": "cannot delete root"}, status_code=403)
+        target = root.find(norm, key_sep=key_sep)
+        if target is None or target.parent() is None or target.parent().take(target) is None:
             return JSONResponse({"error": f"not found: {norm}"}, status_code=404)
         return Response(status_code=200)
 

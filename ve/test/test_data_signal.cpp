@@ -280,6 +280,30 @@ VE_TEST(data_signal_activate_deep_chain) {
     VE_ASSERT_EQ(root_count, 1);
 }
 
+VE_TEST(data_signal_watchAll_depth_bounds_bubbling) {
+    Data root("root");
+    auto* a = root.append("a");
+    auto* b = a->append("b");
+    auto* c = b->append("c");
+
+    // watchAll with depth=1 watches root (0) and direct children a (1), NOT b (2) or c (3)
+    root.watchAll(true, 1);
+    VE_ASSERT(root.isWatching());
+    VE_ASSERT(a->isWatching());
+    VE_ASSERT(!b->isWatching());
+    VE_ASSERT(!c->isWatching());
+
+    int root_count = 0;
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int64_t, void*) { ++root_count; });
+
+    b->set(Var(1));
+    c->set(Var(2));
+    VE_ASSERT_EQ(root_count, 0);
+
+    a->set(Var(3));
+    VE_ASSERT_EQ(root_count, 1);
+}
+
 // ============================================================================
 // DATA_ACTIVATED — triggered by insert/remove
 // ============================================================================

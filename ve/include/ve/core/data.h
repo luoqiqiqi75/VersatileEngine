@@ -199,8 +199,8 @@ public:
     bool isWatching() const { return flags::get(_flags, WATCHING); }
     void watch(bool on) { flags::set(_flags, WATCHING, on); }
 
-    void watchAll(bool on);
-    void silentAll(bool on);
+    void watchAll(bool on, int depth = -1);
+    void silentAll(bool on, int depth = -1);
 
     // --- activate (signal bubbling) ---
     // Emits DATA_ACTIVATED on this node, then bubbles to parent while parent->isWatching().
@@ -346,7 +346,7 @@ public:
     Data* cd(std::string_view p,
              char path_sep = VE_NODE_PATH_SEP,
              char key_sep  = VE_NODE_KEY_SEP) const { return find(p, path_sep, key_sep); }
-    Data* up(int levels = 1) const { return levels <= 0 ? const_cast<Data*>(this) : parent(levels - 1); }
+    Data* up(int levels = 1) const { return levels <= 0 ? const_cast<Data*>(this) : parent(levels); }
 
     Data* mk(std::string_view p,
              char path_sep = VE_NODE_PATH_SEP,

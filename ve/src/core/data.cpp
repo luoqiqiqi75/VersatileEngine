@@ -675,16 +675,20 @@ void Data::activate(SignalT signal, Data* source)
     }
 }
 
-void Data::watchAll(bool on)
+void Data::watchAll(bool on, int depth)
 {
     watch(on);
-    for (auto* c : *this) c->watchAll(on);
+    if (depth == 0) return;
+    const int next = depth < 0 ? -1 : depth - 1;
+    for (auto* c : *this) c->watchAll(on, next);
 }
 
-void Data::silentAll(bool on)
+void Data::silentAll(bool on, int depth)
 {
     silent(on);
-    for (auto* c : *this) c->silentAll(on);
+    if (depth == 0) return;
+    const int next = depth < 0 ? -1 : depth - 1;
+    for (auto* c : *this) c->silentAll(on, next);
 }
 
 // ============================================================================

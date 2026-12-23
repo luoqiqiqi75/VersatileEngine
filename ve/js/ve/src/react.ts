@@ -118,23 +118,37 @@ export function useChildren(
 }
 
 /**
- * Explicitly subscribe to subtree bubbling (DATA_ACTIVATED) on a node.
- * Returns a monotonically increasing revision counter when anything under target changes.
+ * Explicitly subscribe to subtree bubbling (DATA_ACTIVATED) on a node up to `depth`.
+ * Calls `node.watchAll(true, depth)` (defaults to `-1` = subtree, or bounded `depth >= 0`).
+ * Returns a monotonically increasing revision counter when anything watched under target changes.
  */
-export function useWatch(target: string | Data | null): number {
+export function useWatch(target: string | Data | null, depth: number = -1): number {
   const node = resolveDataTarget(target);
   const revRef = useRef(0);
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!node) return () => {};
-      node.watch(true);
+      node.watchAll(true, depth);
       const notify = createCoalescedNotify(() => {
         revRef.current += 1;
         onStoreChange();
       });
-      return node.onActivated(notify);
+      return node.onActivated((ev) => {
+        if (ev.signal === DATA_ADDED && ev.value instanceof Data) {
+          let dist = 1;
+          let p = ev.source;
+          while (p && p !== node) {
+            dist++;
+            p = p.parent()!;
+          }
+          if (depth < 0 || dist <= depth) {
+            ev.value.watchAll(true, depth < 0 ? -1 : depth - dist);
+          }
+        }
+        notify();
+      });
     },
-    [node]
+    [node, depth]
   );
   const getSnapshot = useCallback(() => revRef.current, []);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

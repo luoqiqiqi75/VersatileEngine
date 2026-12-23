@@ -1,10 +1,11 @@
-"""Pure Python VE Data layer — reactive ordered tree with signal bubbling.
+"""Pure Python VE Data layer — reactive ordered tree with C++-aligned signal bubbling.
 
 Optimized for CPython memory and hot-path speed:
   - Leaf nodes allocate zero child lists, name-index dicts, or listener dicts.
   - Unique child names store raw int indices (upgrading to List[int] only on same-name overlap).
-  - Mutations skip path/key/DataEvent allocation when no listener or watching ancestor exists.
-  - find(path) inlines the common named-segment lookup without nested call overhead.
+  - Signal bubbling strictly matches C++ (`watch` / `watch_all(on, depth)`): unwatched mutations
+    check a single bool (`self._watching`) with zero ancestor-chain traversal.
+  - `find` / `at` resolve pure subpaths; `cd` supports filesystem `/`, `.`, and `..` navigation.
 """
 
 from __future__ import annotations
@@ -13,7 +14,21 @@ import asyncio
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import IntFlag
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, TYPE_CHECKING
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    TYPE_CHECKING,
+    Union,
+)
+
+from .tree_util import format_tree_dump, format_value_preview, search_node_tree
 
 if TYPE_CHECKING:
     from .asset import Asset
@@ -184,7 +199,15 @@ class Data:
     def name(self) -> str:
         return self._name
 
+    def root(self) -> "Data":
+        cur: Data = self
+        while cur._parent is not None:
+            cur = cur._parent
+        return cur
+
     def parent(self, level: int = 1) -> Optional["Data"]:
+        if level < 0:
+            return None
         cur: Optional[Data] = self
         for _ in range(level):
             if cur is None:
@@ -347,11 +370,11 @@ class Data:
             if slot is None:
                 return []
             return [children[slot]] if type(slot) is int else [children[i] for i in slot]
+        if limit == 0:
+            return []
         n = len(children)
-        offset = name_or_offset
-        if offset < 0:
-            offset = max(0, n + offset)
-        if offset >= n:
+        offset = name_or_offset + n if name_or_offset < 0 else name_or_offset
+        if offset < 0 or offset >= n:
             return []
         if limit < 0:
             return list(children[offset:])
@@ -359,17 +382,17 @@ class Data:
 
     def child_entries(self, offset: int = 0, limit: int = -1) -> List[Tuple[str, "Data"]]:
         children = self._children
-        if not children:
+        if not children or limit == 0:
             return []
         n = len(children)
-        if offset < 0:
-            offset = max(0, n + offset)
-        if offset >= n:
+        start = offset + n if offset < 0 else offset
+        if start < 0 or start >= n:
             return []
-        end = n if limit < 0 else min(n, offset + limit)
+        end = n if limit < 0 else min(n, start + limit)
         seen: Dict[str, int] = {}
         out: List[Tuple[str, Data]] = []
-        for i, ch in enumerate(children):
+        for i in range(end):
+            ch = children[i]
             nm = ch._name
             if nm:
                 ov = seen.get(nm, 0)
@@ -377,7 +400,7 @@ class Data:
                 key = nm if ov == 0 else f"{nm}#{ov}"
             else:
                 key = f"#{i}"
-            if offset <= i < end:
+            if i >= start:
                 out.append((key, ch))
         return out
 
@@ -403,8 +426,14 @@ class Data:
     def keys(self, offset: int = 0, limit: int = -1) -> List[str]:
         return self.ls(offset, limit)
 
-    def has(self, key: str) -> bool:
-        return self.find_key(key) is not None
+    def has(self, target: Union[str, int, "Data"], overlap: int = 0) -> bool:
+        if isinstance(target, Data):
+            return self.index_of(target) >= 0
+        if isinstance(target, int):
+            return self.child(target) is not None
+        if overlap != 0:
+            return self.child(target, overlap) is not None
+        return self._find_key(target) is not None
 
     def first(self) -> Optional["Data"]:
         return self._children[0] if self._children else None
@@ -439,11 +468,11 @@ class Data:
     def __getitem__(self, key: Union[int, str]) -> Optional["Data"]:
         if isinstance(key, int):
             return self.child(key)
-        return self.find_key(key)
+        return self._find_key(key)
 
-    # --- key & path lookup (fast inline hot path) ---
+    # --- subpath lookup (`find` = read-only, `at` = auto-create; `..` is a literal name) ---
 
-    def find_key(self, key: str, key_sep: str = KEY_SEP) -> Optional["Data"]:
+    def _find_key(self, key: str, key_sep: str = KEY_SEP) -> Optional["Data"]:
         children = self._children
         if not children:
             return None
@@ -458,16 +487,17 @@ class Data:
         name, idx = parse_key(key, key_sep)
         return self.child(idx) if not name else self.child(name, idx)
 
-    def at_key(self, key_or_index: Union[int, str], overlap: int = 0, key_sep: str = KEY_SEP) -> "Data":
+    def _at_key(self, key_or_index: Union[int, str], overlap: int = 0, key_sep: str = KEY_SEP) -> "Data":
         if isinstance(key_or_index, int):
-            idx = key_or_index
-            n = len(self._children) if self._children else 0
-            if idx < 0:
-                idx = max(0, n + idx)
-            while (len(self._children) if self._children else 0) <= idx:
-                self.append("")
+            existing = self.child(key_or_index)
+            if existing is not None:
+                return existing
+            if key_or_index < 0:
+                raise IndexError(f"negative index out of range: {key_or_index}")
+            cur_cnt = len(self._children) if self._children else 0
+            self.append("", key_or_index - cur_cnt)
             assert self._children is not None
-            return self._children[idx]
+            return self._children[key_or_index]
         if overlap == 0 and key_sep not in key_or_index:
             children = self._children
             if children:
@@ -476,28 +506,25 @@ class Data:
                     slot = nidx.get(key_or_index)
                     if slot is not None:
                         return children[slot] if type(slot) is int else children[slot[0]]
-            return self.append(key_or_index)
+            created = self.append(key_or_index)
+            assert created is not None
+            return created
         if overlap != 0:
             name, idx = key_or_index, overlap
         else:
             name, idx = parse_key(key_or_index, key_sep)
         if not name:
-            n = len(self._children) if self._children else 0
-            if idx < 0:
-                idx = max(0, n + idx)
-            while (len(self._children) if self._children else 0) <= idx:
-                self.append("")
-            assert self._children is not None
-            return self._children[idx]
+            return self._at_key(idx, 0, key_sep)
         existing = self.child(name, idx)
         if existing is not None:
             return existing
+        if idx < 0:
+            raise IndexError(f"negative overlap out of range: {idx}")
         cur_cnt = self.count(name)
-        last_node: Optional[Data] = None
-        for _ in range(idx + 1 - cur_cnt):
-            last_node = self.append(name)
-        assert last_node is not None
-        return last_node
+        self.append(name, idx - cur_cnt)
+        found = self.child(name, idx)
+        assert found is not None
+        return found
 
     def find(self, path: str, path_sep: str = PATH_SEP, key_sep: str = KEY_SEP) -> Optional["Data"]:
         if not path:
@@ -518,7 +545,7 @@ class Data:
                     return None
                 cur = children[slot] if type(slot) is int else children[slot[0]]
             else:
-                nxt = cur.find_key(seg, key_sep)
+                nxt = cur._find_key(seg, key_sep)
                 if nxt is None:
                     return None
                 cur = nxt
@@ -532,22 +559,16 @@ class Data:
         key_sep: str = KEY_SEP,
     ) -> "Data":
         if isinstance(path_or_index, int):
-            return self.at_key(path_or_index)
+            return self._at_key(path_or_index)
         if overlap != 0:
-            return self.at_key(path_or_index, overlap, key_sep)
+            return self._at_key(path_or_index, overlap, key_sep)
         if not path_or_index:
             return self
         cur: Data = self
         for seg in path_or_index.split(path_sep):
             if seg:
-                cur = cur.at_key(seg, 0, key_sep)
+                cur = cur._at_key(seg, 0, key_sep)
         return cur
-
-    def at_path(self, path: str, path_sep: str = PATH_SEP, key_sep: str = KEY_SEP) -> "Data":
-        return self.at(path, 0, path_sep, key_sep)
-
-    def reserve(self, _child_count: int = 0, _unique_name_count: int = -1) -> "Data":
-        return self
 
     # --- value get / set / update ---
 
@@ -573,7 +594,7 @@ class Data:
         if value is _UNSET:
             old = self._value
             self._value = path_or_value
-            if self._needs_emit(DATA_CHANGED):
+            if self._should_emit(DATA_CHANGED):
                 self._emit_change(DATA_CHANGED, "set", value=self._value, old_value=old)
             return self
         target = self.at(path_or_value)
@@ -586,28 +607,32 @@ class Data:
                 return False
             old = self._value
             self._value = path_or_value
-            if self._needs_emit(DATA_CHANGED):
+            if self._should_emit(DATA_CHANGED):
                 self._emit_change(DATA_CHANGED, "set", value=self._value, old_value=old)
             return True
         target = self.at(path_or_value)
         return target.update(value)
 
-    # --- child mutations ---
+    # --- child mutations (single + batch insert, C++-aligned overlap) ---
 
-    def insert(self, child: "Data", index: int = -1) -> bool:
-        if child is self or (child._children and child.is_ancestor_of(self)):
+    def insert(self, child_or_children: Union["Data", Sequence["Data"]], index: int = -1) -> bool:
+        if not isinstance(child_or_children, Data):
+            return self._insert_batch(child_or_children, index)
+        child = child_or_children
+        if child is None or child is self or (child._children and child.is_ancestor_of(self)):
             return False
         if child._parent is not None:
             child._parent.take(child)
+
         children = self._children
+        n = len(children) if children is not None else 0
+        pos = index + n + 1 if index < 0 else index
+        if pos < 0 or pos > n:
+            return False
+
         if children is None:
             children = []
             self._children = children
-        n = len(children)
-        if index < 0:
-            pos = n if index == -1 else max(0, n + index + 1)
-        else:
-            pos = min(n, index)
         child._parent = self
         nm = child._name
         if pos == n:
@@ -635,7 +660,7 @@ class Data:
             if nm:
                 self._has_overlap = True
 
-        if self._needs_emit(DATA_ADDED):
+        if self._should_emit(DATA_ADDED):
             if not nm:
                 key = f"#{pos}"
             elif pos == n and not self._index_dirty and self._name_index is not None:
@@ -646,12 +671,89 @@ class Data:
             self._emit_change(DATA_ADDED, "add", key=key, index=pos, overlap=0, value=child)
         return True
 
-    def append(self, name: str = "", overlap: int = 0) -> "Data":
-        if overlap > 0:
-            return self.at_key(name, overlap)
-        node = Data(name)
-        self.insert(node, -1)
-        return node
+    def _insert_batch(self, batch_seq: Sequence["Data"], index: int) -> bool:
+        batch_list = list(batch_seq)
+        if not batch_list:
+            return True
+        if len(batch_list) == 1:
+            return self.insert(batch_list[0], index)
+        for c in batch_list:
+            if c is None or not isinstance(c, Data) or c is self or (c._children and c.is_ancestor_of(self)):
+                return False
+        for c in batch_list:
+            if c._parent is not None:
+                c._parent.take(c)
+
+        children = self._children
+        n = len(children) if children is not None else 0
+        pos = index + n + 1 if index < 0 else index
+        if pos < 0 or pos > n:
+            return False
+
+        if children is None:
+            children = []
+            self._children = children
+
+        if pos == n:
+            for i, c in enumerate(batch_list):
+                gi = n + i
+                c._parent = self
+                children.append(c)
+                nm = c._name
+                if nm:
+                    if not self._index_dirty:
+                        nidx = self._name_index
+                        if nidx is None:
+                            nidx = {}
+                            self._name_index = nidx
+                        slot = nidx.get(nm)
+                        if slot is None:
+                            nidx[nm] = gi
+                        else:
+                            self._has_overlap = True
+                            if type(slot) is int:
+                                nidx[nm] = [slot, gi]
+                            else:
+                                slot.append(gi)
+                    else:
+                        self._has_overlap = True
+        else:
+            for c in batch_list:
+                c._parent = self
+                if c._name:
+                    self._has_overlap = True
+            children[pos:pos] = batch_list
+            self._index_dirty = True
+
+        if self._should_emit(DATA_ADDED):
+            first_child = batch_list[0]
+            first_key = self.key_of(first_child) if first_child._name else f"#{pos}"
+            self._emit_change(
+                DATA_ADDED,
+                "add",
+                key=first_key,
+                index=pos,
+                overlap=len(batch_list) - 1,
+                value=first_child,
+            )
+        return True
+
+    def append(self, name: Union[str, int] = "", overlap: int = 0) -> Optional["Data"]:
+        if isinstance(name, int):
+            real_name = ""
+            ov = name
+        else:
+            real_name = name
+            ov = overlap
+        if ov < 0:
+            return None
+        if ov == 0:
+            node = Data(real_name)
+            self.insert(node, -1)
+            return node
+        batch_nodes = [Data(real_name) for _ in range(1 + ov)]
+        self.insert(batch_nodes, -1)
+        return batch_nodes[0]
 
     def take(self, target: Union["Data", int, str], overlap: int = 0) -> Optional["Data"]:
         children = self._children
@@ -667,7 +769,7 @@ class Data:
             pos = self.index_of(node)
             if pos < 0:
                 return None
-        need = self._needs_emit(DATA_REMOVED)
+        need = self._should_emit(DATA_REMOVED)
         nm = node._name
         if need:
             if not nm:
@@ -719,6 +821,8 @@ class Data:
 
     def remove(self, target: Union["Data", int, str], overlap: Optional[int] = None) -> bool:
         if isinstance(target, str) and overlap is None:
+            if target == "":
+                return self.take(-1) is not None
             matches = self.children(target)
             if not matches:
                 return False
@@ -728,6 +832,8 @@ class Data:
         return self.take(target, 0 if overlap is None else overlap) is not None
 
     def erase(self, path: str) -> bool:
+        if not path:
+            return False
         node = self.find(path)
         if node is None or node._parent is None:
             return False
@@ -748,12 +854,14 @@ class Data:
         self._name_index = None
         self._index_dirty = False
         self._has_overlap = False
-        if self._needs_emit(DATA_REMOVED):
+        if self._should_emit(DATA_REMOVED):
             self._emit_change(DATA_REMOVED, "clear", key="#0", index=0, overlap=cnt - 1)
 
     # --- copy / native conversion / asset import ---
 
     def copy(self, other: "Data", copy_flags: int = COPY_DEFAULT, depth: int = -1) -> "Data":
+        if other is None or other is self:
+            return self
         do_insert = bool(copy_flags & COPY_INSERT)
         do_remove = bool(copy_flags & COPY_REMOVE)
         do_update = bool(copy_flags & COPY_UPDATE)
@@ -772,11 +880,12 @@ class Data:
 
             next_depth = -1 if depth < 0 else depth - 1
             for k, src_child in other_entries:
-                dst_child = self.find_key(k)
+                dst_child = self._find_key(k)
                 if dst_child is None:
                     if not do_insert:
                         continue
                     dst_child = self.append(src_child._name)
+                    assert dst_child is not None
                 dst_child.copy(src_child, copy_flags, next_depth)
 
         if do_replace or self._value is None:
@@ -819,23 +928,40 @@ class Data:
     def from_native(self, val: Any, copy_flags: int = COPY_DEFAULT) -> "Data":
         return self.copy(_native_to_data(self._name, val), copy_flags)
 
+    # --- search & debug / REPL navigation ---
+
+    def search(
+        self,
+        pattern: str,
+        *,
+        mode: str = "contains",
+        target: str = "key",
+        case_sensitive: bool = False,
+        top: int = 100,
+    ) -> List[str]:
+        return search_node_tree(
+            self,
+            lambda n: n._name,
+            lambda n: n._value,
+            lambda n: n.child_entries(),
+            pattern,
+            mode=mode,
+            target=target,
+            case_sensitive=case_sensitive,
+            top=top,
+        )
+
     def dump(self, depth: int = -1, indent: int = 2) -> str:
-        lines: List[str] = []
-
-        def _walk(node: Data, level: int, key_label: str) -> None:
-            pad = " " * (level * indent)
-            val_str = "" if node._value is None else f" = {node._value!r}"
-            lines.append(f"{pad}{key_label}{val_str}")
-            if depth >= 0 and level >= depth:
-                return
-            for k, ch in node.child_entries():
-                _walk(ch, level + 1, k)
-
         root_label = self._parent.key_of(self) if self._parent is not None else (self._name or "/")
-        _walk(self, 0, root_label)
-        return "\n".join(lines)
-
-    # --- REPL convenience aliases ---
+        return format_tree_dump(
+            self,
+            root_label,
+            lambda n: n._value,
+            lambda n: n.count(),
+            lambda n: n.child_entries(),
+            depth,
+            indent,
+        )
 
     def tree(self, depth: int = -1, indent: int = 2) -> str:
         return self.dump(depth, indent)
@@ -844,7 +970,23 @@ class Data:
         return self.path()
 
     def cd(self, path: str, path_sep: str = PATH_SEP, key_sep: str = KEY_SEP) -> Optional["Data"]:
-        return self.find(path, path_sep, key_sep)
+        """Filesystem-style navigation (unlike ``find``/``at`` which are pure subpath lookups):
+        leading ``/`` starts at ``self.root()``, ``.`` stays, ``..`` moves to ``parent()``.
+        """
+        if not path or path == ".":
+            return self
+        cur: Optional[Data] = self.root() if path.startswith(path_sep) else self
+        rel = path[len(path_sep) :] if path.startswith(path_sep) else path
+        for seg in rel.split(path_sep):
+            if not seg or seg == ".":
+                continue
+            if cur is None:
+                return None
+            if seg == "..":
+                cur = cur._parent if cur._parent is not None else cur
+            else:
+                cur = cur._find_key(seg, key_sep)
+        return cur
 
     def up(self, levels: int = 1) -> Optional["Data"]:
         return self if levels <= 0 else self.parent(levels)
@@ -858,7 +1000,7 @@ class Data:
     def cp(self, other: "Data", copy_flags: int = COPY_DEFAULT, depth: int = -1) -> "Data":
         return self.copy(other, copy_flags, depth)
 
-    # --- signals & bubbling ---
+    # --- signals & C++-aligned bubbling (`watch` / `watch_all(on, depth)`) ---
 
     def is_watching(self) -> bool:
         return self._watching
@@ -867,11 +1009,12 @@ class Data:
         self._watching = on
         return self
 
-    def watch_all(self, on: bool = True) -> "Data":
+    def watch_all(self, on: bool = True, depth: int = -1) -> "Data":
         self._watching = on
-        if self._children:
+        if depth != 0 and self._children:
+            nxt = -1 if depth < 0 else depth - 1
             for ch in self._children:
-                ch.watch_all(on)
+                ch.watch_all(on, nxt)
         return self
 
     def is_silent(self) -> bool:
@@ -881,11 +1024,12 @@ class Data:
         self._silent = on
         return self
 
-    def silent_all(self, on: bool = True) -> "Data":
+    def silent_all(self, on: bool = True, depth: int = -1) -> "Data":
         self._silent = on
-        if self._children:
+        if depth != 0 and self._children:
+            nxt = -1 if depth < 0 else depth - 1
             for ch in self._children:
-                ch.silent_all(on)
+                ch.silent_all(on, nxt)
         return self
 
     def on(self, signal: int, fn: Callable[..., Any]) -> Callable[[], None]:
@@ -967,40 +1111,50 @@ class Data:
     def on_activated(self, fn: Callable[..., Any]) -> Callable[[], None]:
         return self.on(DATA_ACTIVATED, fn)
 
-    def _needs_emit(self, signal: int) -> bool:
+    def _should_emit(self, signal: int) -> bool:
         if self._silent:
             return False
         if self._listeners is not None and signal in self._listeners:
             return True
+        if not self._watching:
+            return False
         cur: Optional[Data] = self
         while cur is not None:
             if cur._silent:
                 return False
-            if cur._watching and cur._listeners is not None and DATA_ACTIVATED in cur._listeners:
+            if cur._listeners is not None and DATA_ACTIVATED in cur._listeners:
                 return True
-            cur = cur._parent
+            p = cur._parent
+            if p is None or not p._watching:
+                break
+            cur = p
         return False
 
-    def activate(self, signal: int, source: Optional["Data"] = None, event: Optional[DataEvent] = None) -> None:
+    def activate(
+        self,
+        signal: int,
+        source: Optional["Data"] = None,
+        event: Optional[DataEvent] = None,
+    ) -> None:
+        if self._silent:
+            return
         src = source or self
         ev = event
-        cur: Optional[Data] = self
-        while cur is not None:
-            if cur._silent:
-                break
-            if cur._watching and cur._listeners is not None and DATA_ACTIVATED in cur._listeners:
-                if ev is None:
-                    ev = DataEvent(
-                        signal=signal,
-                        source=src,
-                        target=self,
-                        path=src.path(),
-                        op="activate",
-                        value=src._value,
-                        origin=_current_origin(),
-                    )
-                cur._dispatch(DATA_ACTIVATED, ev)
-            cur = cur._parent
+        if self._listeners is not None and DATA_ACTIVATED in self._listeners:
+            if ev is None:
+                ev = DataEvent(
+                    signal=signal,
+                    source=src,
+                    target=self,
+                    path=src.path(),
+                    op="activate",
+                    value=src._value,
+                    origin=_current_origin(),
+                )
+            self._dispatch(DATA_ACTIVATED, ev)
+        p = self._parent
+        if p is not None and p._watching:
+            p.activate(signal, src, ev)
 
     def _dispatch(self, signal: int, ev: DataEvent) -> None:
         if self._listeners is None:
@@ -1038,10 +1192,22 @@ class Data:
             origin=_current_origin(),
         )
         self._dispatch(signal, ev)
-        self.activate(signal, self, ev)
+        if self._watching:
+            self.activate(signal, self, ev)
 
     def __repr__(self) -> str:
-        return f"Data(path={self.path()!r}, value={self._value!r}, count={self.size()})"
+        p = self.path()
+        label = f"/{p}" if p else (self._name or "/")
+        val = format_value_preview(self._value)
+        cnt = self.size()
+        if cnt == 0:
+            return f"Data({label}{f' = {val}' if val else ''})"
+        preview = ", ".join(self.ls(0, 5))
+        more = f", +{cnt - 5} more" if cnt > 5 else ""
+        return f"Data({label}{f' = {val}' if val else ''}) [{cnt}: {preview}{more}]"
+
+    def __str__(self) -> str:
+        return self.dump(depth=2)
 
 
 def _native_to_data(name: str, obj: Any) -> Data:

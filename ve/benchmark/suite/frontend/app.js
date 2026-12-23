@@ -276,12 +276,13 @@ async function runDataJs() {
 
   const cachedLeaves = samplePaths.slice(0, totalPartialWrites).map((p) => root.find(p));
   let bubbleHits = 0;
-  root.watch(true);
+  root.watchAll(true, 2);
   const unsubBubble = root.onActivated(() => bubbleHits++);
   t0 = performance.now();
   for (let i = 0; i < totalPartialWrites; i++) cachedLeaves[i].update(i + 100000);
   const veBubbleMs = performance.now() - t0;
   unsubBubble();
+  root.watchAll(false, 2);
 
   // --- Events & DOM Binding Scaling (N = 200 -> 5,000 real DOM rows, 40 frames x 50 leaves) ---
   const domFrames = 40;

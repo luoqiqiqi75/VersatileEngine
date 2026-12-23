@@ -472,7 +472,43 @@ class CommandRegistry:
         if picked is not None:
             _entry, runner = picked
             return await runner(key, merged)
-        return Result.fail(f"command not found: {key}", code=-3)
+        if key == "search":
+            return self._run_builtin_search(merged)
+        return Result.fail(-3, f"command not found: {key}")
+
+    async def batch(
+        self,
+        items: List[Union[Dict[str, Any], Tuple[str, Optional[Dict[str, Any]]]]],
+    ) -> List[Result]:
+        results: List[Result] = []
+        for item in items:
+            if isinstance(item, tuple):
+                k = item[0]
+                p = item[1] if len(item) > 1 and item[1] is not None else {}
+            else:
+                k = str(item.get("cmd", ""))
+                p = item.get("params") or {}
+            results.append(await self.run(k, p))
+        return results
+
+    def _run_builtin_search(self, params: Dict[str, Any]) -> Result:
+        pattern = str(params.get("pattern", ""))
+        root_path = str(params.get("root", ""))
+        base_root = self._root_getter()
+        start_node = base_root if not root_path else base_root.find(root_path)
+        if start_node is None:
+            return Result.fail(-3, f"not found: {root_path}")
+        try:
+            matches = start_node.search(
+                pattern,
+                mode=str(params.get("mode", "contains")),
+                target=str(params.get("target", "key")),
+                case_sensitive=bool(params.get("case_sensitive", params.get("caseSensitive", False))),
+                top=int(params.get("top", 100)),
+            )
+            return Result.ok({"matches": matches, "count": len(matches)})
+        except ValueError as exc:
+            return Result.fail(-2, str(exc))
 
     async def _run_local(self, entry: _CommandEntry, params: Dict[str, Any]) -> Result:
         fn = entry.fn

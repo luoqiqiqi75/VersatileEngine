@@ -4,6 +4,7 @@ Mirrors C++ ve::Asset BIN_HASH_THRESHOLD = 12 and unified VEBN v1 binary format:
   - Leaf nodes (0 children): zero dict (_named = None, _children = ()).
   - Small nodes (1..12 children): zero dict (_named = None), linear scan over tuple.
   - Large nodes (> 12 children): dict mapping name -> child Asset (or tuple on overlap).
+  - Concise public API: ``child`` + ``find`` (``at`` alias) + ``cd`` (``/``, ``.``, ``..``) + ``search``.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from .bin_format import BIN_HASH_THRESHOLD, decode_bin_records, encode_bin_tree
 from .data import Data, KEY_SEP, PATH_SEP, parse_key, split_path, to_key
+from .tree_util import format_tree_dump, format_value_preview, search_node_tree
 
 AssetNameSlot = Union["Asset", Tuple["Asset", ...]]
 ASSET_HASH_THRESHOLD = BIN_HASH_THRESHOLD
@@ -90,7 +92,6 @@ class Asset:
         records = decode_bin_records(raw)
         if not records:
             return cls("", None, ())
-        # Bottom-up construction from BFS table (zero recursion)
         built: List[Optional[Asset]] = [None] * len(records)
         for idx in range(len(records) - 1, -1, -1):
             nm, val, ch_start, ch_count = records[idx]
@@ -131,8 +132,11 @@ class Asset:
             if cur_depth != 0 and node._children:
                 nxt = -1 if cur_depth < 0 else cur_depth - 1
                 mnames = node._mount_names
-                for i, ch in enumerate(node._children):
-                    d_node.insert(_build(ch, mnames[i] if mnames is not None else None, nxt))
+                ch_list = [
+                    _build(ch, mnames[i] if mnames is not None else None, nxt)
+                    for i, ch in enumerate(node._children)
+                ]
+                d_node.insert(ch_list)
             return d_node
 
         return _build(self, None, depth)
@@ -142,7 +146,15 @@ class Asset:
     def name(self) -> str:
         return self._name
 
+    def root(self) -> "Asset":
+        cur: Asset = self
+        while cur._parent is not None:
+            cur = cur._parent
+        return cur
+
     def parent(self, level: int = 1) -> Optional["Asset"]:
+        if level < 0:
+            return None
         cur: Optional[Asset] = self
         for _ in range(level):
             if cur is None:
@@ -307,11 +319,11 @@ class Asset:
             if slot is None:
                 return []
             return [slot] if type(slot) is Asset else list(slot)
+        if limit == 0:
+            return []
         n = len(children)
-        offset = name_or_offset
-        if offset < 0:
-            offset = max(0, n + offset)
-        if offset >= n:
+        offset = name_or_offset + n if name_or_offset < 0 else name_or_offset
+        if offset < 0 or offset >= n:
             return []
         if limit < 0:
             return list(children[offset:])
@@ -319,18 +331,18 @@ class Asset:
 
     def child_entries(self, offset: int = 0, limit: int = -1) -> List[Tuple[str, "Asset"]]:
         children = self._children
-        if not children:
+        if not children or limit == 0:
             return []
         n = len(children)
-        if offset < 0:
-            offset = max(0, n + offset)
-        if offset >= n:
+        start = offset + n if offset < 0 else offset
+        if start < 0 or start >= n:
             return []
-        end = n if limit < 0 else min(n, offset + limit)
+        end = n if limit < 0 else min(n, start + limit)
         mnames = self._mount_names
         seen: Dict[str, int] = {}
         out: List[Tuple[str, Asset]] = []
-        for i, ch in enumerate(children):
+        for i in range(end):
+            ch = children[i]
             nm = mnames[i] if mnames is not None else ch._name
             if nm:
                 ov = seen.get(nm, 0)
@@ -338,7 +350,7 @@ class Asset:
                 key = nm if ov == 0 else f"{nm}#{ov}"
             else:
                 key = f"#{i}"
-            if offset <= i < end:
+            if i >= start:
                 out.append((key, ch))
         return out
 
@@ -362,7 +374,7 @@ class Asset:
     def keys(self, offset: int = 0, limit: int = -1) -> List[str]:
         return self.ls(offset, limit)
 
-    def find_key(self, key: str, key_sep: str = KEY_SEP) -> Optional["Asset"]:
+    def _find_key(self, key: str, key_sep: str = KEY_SEP) -> Optional["Asset"]:
         if key_sep not in key:
             named = self._named
             if named is not None:
@@ -420,29 +432,33 @@ class Asset:
                     else:
                         return None
             else:
-                nxt = cur.find_key(seg, key_sep)
+                nxt = cur._find_key(seg, key_sep)
                 if nxt is None:
                     return None
                 cur = nxt
         return cur
 
-    def at_key(
+    def at(
         self,
-        key_or_index: Union[int, str],
+        path_or_index: Union[str, int],
         overlap: int = 0,
+        path_sep: str = PATH_SEP,
         key_sep: str = KEY_SEP,
     ) -> Optional["Asset"]:
-        if isinstance(key_or_index, int):
-            return self.child(key_or_index)
+        if isinstance(path_or_index, int):
+            return self.child(path_or_index)
         if overlap != 0:
-            return self.child(key_or_index, overlap)
-        return self.find_key(key_or_index, key_sep)
+            return self.child(path_or_index, overlap)
+        return self.find(path_or_index, path_sep, key_sep)
 
-    at = find
-    at_path = find
-
-    def has(self, key: str) -> bool:
-        return self.find_key(key) is not None
+    def has(self, target: Union[str, int, "Asset"], overlap: int = 0) -> bool:
+        if isinstance(target, Asset):
+            return self.index_of(target) >= 0
+        if isinstance(target, int):
+            return self.child(target) is not None
+        if overlap != 0:
+            return self.child(target, overlap) is not None
+        return self._find_key(target) is not None
 
     def get(
         self,
@@ -465,8 +481,40 @@ class Asset:
     def to_native(self, depth: int = -1, auto_ignore: bool = True) -> Any:
         return self.to_data(depth).to_native(depth, auto_ignore)
 
+    # --- search & debug / REPL navigation ---
+
+    def search(
+        self,
+        pattern: str,
+        *,
+        mode: str = "contains",
+        target: str = "key",
+        case_sensitive: bool = False,
+        top: int = 100,
+    ) -> List[str]:
+        return search_node_tree(
+            self,
+            lambda n: n._name,
+            lambda n: n._value,
+            lambda n: n.child_entries(),
+            pattern,
+            mode=mode,
+            target=target,
+            case_sensitive=case_sensitive,
+            top=top,
+        )
+
     def dump(self, depth: int = -1, indent: int = 2) -> str:
-        return self.to_data(depth).dump(depth, indent)
+        root_label = self._parent.key_of(self) if self._parent is not None else (self._name or "/")
+        return format_tree_dump(
+            self,
+            root_label,
+            lambda n: n._value,
+            lambda n: n.count(),
+            lambda n: n.child_entries(),
+            depth,
+            indent,
+        )
 
     def tree(self, depth: int = -1, indent: int = 2) -> str:
         return self.dump(depth, indent)
@@ -475,7 +523,20 @@ class Asset:
         return self.path()
 
     def cd(self, path: str, path_sep: str = PATH_SEP, key_sep: str = KEY_SEP) -> Optional["Asset"]:
-        return self.find(path, path_sep, key_sep)
+        if not path or path == ".":
+            return self
+        cur: Optional[Asset] = self.root() if path.startswith(path_sep) else self
+        rel = path[len(path_sep) :] if path.startswith(path_sep) else path
+        for seg in rel.split(path_sep):
+            if not seg or seg == ".":
+                continue
+            if cur is None:
+                return None
+            if seg == "..":
+                cur = cur._parent if cur._parent is not None else cur
+            else:
+                cur = cur._find_key(seg, key_sep)
+        return cur
 
     def up(self, levels: int = 1) -> Optional["Asset"]:
         return self if levels <= 0 else self.parent(levels)
@@ -489,10 +550,21 @@ class Asset:
     def __getitem__(self, key: Union[int, str]) -> Optional["Asset"]:
         if isinstance(key, int):
             return self.child(key)
-        return self.find_key(key)
+        return self._find_key(key)
 
     def __repr__(self) -> str:
-        return f"Asset(name={self._name!r}, value={self._value!r}, count={len(self._children)})"
+        p = self.path()
+        label = f"/{p}" if p else (self._name or "/")
+        val = format_value_preview(self._value)
+        cnt = len(self._children)
+        if cnt == 0:
+            return f"Asset({label}{f' = {val}' if val else ''})"
+        preview = ", ".join(self.ls(0, 5))
+        more = f", +{cnt - 5} more" if cnt > 5 else ""
+        return f"Asset({label}{f' = {val}' if val else ''}) [{cnt}: {preview}{more}]"
+
+    def __str__(self) -> str:
+        return self.dump(depth=2)
 
 
 def _create_virtual_dir(name: str, entries: List[Tuple[str, Asset, bool]]) -> Asset:

@@ -341,7 +341,7 @@ static Result up(Data* ctx, Data* in, Data* out)
     auto* s = sess(ctx);
     auto args = argvFromContext(ctx);
     int n = (args.size() > 1 && isInt(args[1])) ? std::stoi(args[1]) : 1;
-    auto* p = s->current->parent(n - 1);
+    auto* p = s->current->parent(n);
     if (!p) return Result::fail("cannot go up " + std::to_string(n) + " levels");
     s->current = p;
     setCurrentOut(out, s->current, s->root);

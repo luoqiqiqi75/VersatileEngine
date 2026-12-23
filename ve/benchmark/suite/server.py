@@ -203,13 +203,14 @@ def cmd_py_data(node_count: int = 20000) -> Dict[str, Any]:
         nonlocal bubble_hits
         bubble_hits += 1
 
-    root.watch(True)
+    root.watch_all(True, 2)
     unsub = root.on_activated(on_bubble)
     t0 = time.perf_counter()
     for i, leaf in enumerate(cached_leaves):
         leaf.update(float(i + 100000))
     ve_bubble_ms = (time.perf_counter() - t0) * 1000
     unsub()
+    root.watch_all(False, 2)
 
     # Dynamic Insert & Delete 2,000 nodes with on_added / on_removed
     g0 = root.child("g0")
