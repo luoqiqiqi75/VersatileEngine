@@ -1061,17 +1061,33 @@ public:
     {
         if (path.empty()) return const_cast<DerivedT*>(dPtr());
         const DerivedT* cur = dPtr();
-        if (path[0] == path_sep) {
-            cur = root();
-            path.remove_prefix(1);
-            if (path.empty()) return const_cast<DerivedT*>(cur);
-        }
         while (!path.empty() && cur) {
             auto slash = path.find(path_sep);
             auto seg = (slash == std::string_view::npos) ? path : path.substr(0, slash);
             path = (slash == std::string_view::npos) ? std::string_view{} : path.substr(slash + 1);
             if (seg.empty()) continue;
             cur = cur->atKey(seg, key_sep);
+        }
+        return const_cast<DerivedT*>(cur);
+    }
+
+    DerivedT* cd(std::string_view path,
+                 char path_sep = VE_NODE_PATH_SEP,
+                 char key_sep  = VE_NODE_KEY_SEP) const
+    {
+        if (path.empty() || path == ".") return const_cast<DerivedT*>(dPtr());
+        const DerivedT* cur = dPtr();
+        if (path[0] == path_sep) {
+            cur = root();
+            path.remove_prefix(1);
+        }
+        while (!path.empty() && cur) {
+            auto slash = path.find(path_sep);
+            auto seg = (slash == std::string_view::npos) ? path : path.substr(0, slash);
+            path = (slash == std::string_view::npos) ? std::string_view{} : path.substr(slash + 1);
+            if (seg.empty() || seg == ".") continue;
+            if (seg == "..") cur = cur->parent() ? cur->parent() : cur;
+            else cur = cur->atKey(seg, key_sep);
         }
         return const_cast<DerivedT*>(cur);
     }

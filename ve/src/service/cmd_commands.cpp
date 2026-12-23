@@ -208,7 +208,8 @@ static Result save(Data* ctx, Data* in, Data* out)
     std::string path = in->get("path").toString();
     if (!s && path.empty()) return Result::fail(ERR_INVALID, "path required without session");
     Data* root = s ? s->root : data::root();
-    Data* target = (s ? s->current : root)->find(path);
+    const bool abs = !path.empty() && path[0] == '/';
+    Data* target = (abs ? root : (s ? s->current : root))->cd(abs ? path.substr(1) : path);
     if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
 
     std::string file, format;
@@ -234,8 +235,10 @@ static Result load(Data* ctx, Data* in, Data* out)
     std::string path = in->get("path").toString();
     if (!s && path.empty()) return Result::fail(ERR_INVALID, "path required without session");
     Data* root = s ? s->root : data::root();
-    Data* base = s ? s->current : root;
-    Data* target = base->find(path);
+    const bool abs = !path.empty() && path[0] == '/';
+    Data* base = abs ? root : (s ? s->current : root);
+    std::string rel = abs ? path.substr(1) : path;
+    Data* target = base->cd(rel);
 
     // target may not exist yet: default file name comes from the last path key
     std::string name;
@@ -257,7 +260,13 @@ static Result load(Data* ctx, Data* in, Data* out)
                       std::istreambuf_iterator<char>());
     if (ifs.bad()) return Result::fail("cannot read: " + file);
 
-    if (!target) target = base->at(path);
+    if (!target) {
+        auto slash = rel.rfind('/');
+        if (slash != std::string::npos) {
+            if (Data* p = base->cd(rel.substr(0, slash))) target = p->at(rel.substr(slash + 1));
+        }
+        if (!target) target = base->at(rel);
+    }
     if (!target) return Result::fail(ERR_INVALID, "invalid path: " + path);
     if (!schema::schemaToData(format, target, data))
         return Result::fail("import failed (" + format + ")");

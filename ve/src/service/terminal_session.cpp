@@ -121,13 +121,7 @@ static std::vector<std::string> completeNodePath(Data* root, Data* cur, const st
     else { parentPath = token.substr(0, slash); leafPrefix = token.substr(slash + 1); }
     Data* base = absolute ? root : cur;
     if (!parentPath.empty()) {
-        if (absolute) {
-            std::string rel = parentPath;
-            if (!rel.empty() && rel[0] == '/') rel.erase(rel.begin());
-            base = rel.empty() ? root : root->find(rel);
-        } else {
-            base = cur->find(parentPath);
-        }
+        base = absolute ? root->cd(parentPath.substr(1)) : cur->cd(parentPath);
     }
     if (!base) return {};
     std::string pathPrefix = (slash == std::string::npos) ? "" : token.substr(0, slash + 1);
@@ -257,11 +251,7 @@ struct C {
 static Data* resolveNode(Data* root, Data* cur, const std::string& path)
 {
     if (path.empty() || path == ".") return cur;
-    bool absolute = path[0] == '/';
-    Data* base = absolute ? root : cur;
-    std::string relPath = absolute ? path.substr(1) : path;
-    if (relPath.empty()) return base;
-    return base->find(relPath);
+    return path[0] == '/' ? root->cd(path.substr(1)) : cur->cd(path);
 }
 
 static std::vector<std::string> argvFromContext(Data* ctx)
@@ -308,11 +298,6 @@ static Result cd(Data* ctx, Data* in, Data* out)
     auto args = argvFromContext(ctx);
     if (args.size() < 2) return Result::fail("usage: cd <path>");
     auto& path = args[1];
-    if (path == "..") {
-        s->current = s->current->parent() ? s->current->parent() : s->current;
-        setCurrentOut(out, s->current, s->root);
-        return Result::ok();
-    }
     auto* n = resolveNode(s->root, s->current, path);
     if (!n) return Result::fail("not found: " + path);
     s->current = n;

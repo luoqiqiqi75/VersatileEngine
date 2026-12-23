@@ -511,3 +511,29 @@ VE_TEST(asset_and_bins_unified_with_compression)
     std::error_code ec;
     std::filesystem::remove(std::filesystem::u8path(gz_file), ec);
 }
+
+VE_TEST(asset_subpath_and_cd_navigation)
+{
+    Data src("root");
+    src.at("a/b/c")->set(42);
+    src.at("a/sib")->set(7);
+    auto pack = Asset::fromData(&src);
+    VE_ASSERT(pack.valid());
+
+    Asset* r = pack.root();
+    Asset* c = r->at("a/b/c");
+    Asset* sib = r->at("a/sib");
+    VE_ASSERT(c && sib);
+
+    // at / find on Asset are strictly subpath-only
+    VE_ASSERT(c->find("/a/b/c") == nullptr);
+    VE_ASSERT(c->at("/a") == nullptr);
+    VE_ASSERT(c->find("..") == nullptr);
+
+    // cd supports /, ., ..
+    VE_ASSERT_EQ(c->cd("/"), r);
+    VE_ASSERT_EQ(c->cd("/a/b/c"), c);
+    VE_ASSERT_EQ(c->cd(".."), r->at("a/b"));
+    VE_ASSERT_EQ(c->cd("../../sib"), sib);
+    VE_ASSERT_EQ(r->cd(".."), r);
+}

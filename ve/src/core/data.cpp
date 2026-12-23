@@ -627,11 +627,6 @@ Data* Data::atPath(std::string_view path, char path_sep, char key_sep)
 {
     if (path.empty()) return this;
     Data* cur = this;
-    if (path[0] == path_sep) {
-        cur = root();
-        path.remove_prefix(1);
-        if (path.empty()) return cur;
-    }
 
     while (!path.empty() && cur) {
         auto slash = path.find(path_sep);

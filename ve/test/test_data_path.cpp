@@ -147,15 +147,36 @@ VE_TEST(data_find_global_index) {
     VE_ASSERT(root.find("#2") == nullptr);
 }
 
-VE_TEST(data_find_absolute) {
+VE_TEST(data_subpath_and_cd_navigation) {
     Data root("root");
     Data* a = root.append("a");
     Data* b = a->append("b");
     Data* c = b->append("c");
+    Data* sibling = a->append("sib");
 
-    VE_ASSERT_EQ(c->find("/a/b/c"), c);
-    VE_ASSERT_EQ(b->find("/a/b"), b);
-    VE_ASSERT_EQ(c->find("/a"), a);
+    // find / at are strictly subpath-only (never escape to root or parent)
+    VE_ASSERT(c->find("/a/b/c") == nullptr);
+    VE_ASSERT(b->find("/a/b") == nullptr);
+    VE_ASSERT(c->find("/a") == nullptr);
+    Data* literal_dotdot = c->at("..");
+    VE_ASSERT_EQ(literal_dotdot->name(), "..");
+    VE_ASSERT_EQ(literal_dotdot->parent(), c);
+    c->remove(literal_dotdot);
+
+    // cd handles /, ., .. aligned with REPL filesystem navigation
+    VE_ASSERT_EQ(c->cd(""), c);
+    VE_ASSERT_EQ(c->cd("."), c);
+    VE_ASSERT_EQ(c->cd("/"), &root);
+    VE_ASSERT_EQ(c->cd("/a/b/c"), c);
+    VE_ASSERT_EQ(b->cd("/a/b"), b);
+    VE_ASSERT_EQ(c->cd("/a"), a);
+    VE_ASSERT_EQ(c->cd(".."), b);
+    VE_ASSERT_EQ(c->cd("../.."), a);
+    VE_ASSERT_EQ(c->cd("../../.."), &root);
+    VE_ASSERT_EQ(c->cd("../../../.."), &root);
+    VE_ASSERT_EQ(c->cd("../../sib"), sibling);
+    VE_ASSERT_EQ(b->cd("./c/.."), b);
+    VE_ASSERT(c->cd("/nonexistent") == nullptr);
 }
 
 VE_TEST(data_find_nested_index) {

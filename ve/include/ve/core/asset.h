@@ -226,7 +226,7 @@ public:
 
     Asset* cd(std::string_view p,
               char path_sep = VE_NODE_PATH_SEP,
-              char key_sep  = VE_NODE_KEY_SEP) const { return find(p, path_sep, key_sep); }
+              char key_sep  = VE_NODE_KEY_SEP) const { return Node<Asset>::cd(p, path_sep, key_sep); }
     Asset* up(int levels = 1) const { return levels <= 0 ? const_cast<Asset*>(this) : parent(levels); }
 
     // Global mount-table lookup hook for Node<Asset>::RefT(path, path_sep, key_sep)
