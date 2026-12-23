@@ -2,26 +2,26 @@
 # ve_deps.cmake — VersatileEngine 依赖管理
 # =============================================================================
 #
-# 内置依赖 (随 deps/ 目录分发):
+# 内置依赖 (随 ve/cpp/deps/ 目录分发):
 #   ve_dep_spdlog    — spdlog 1.12 (logging, header-only)
 #   ve_dep_asio      — standalone asio 1.29 (header-only)
 #   ve_dep_asio2     — asio2 2.9 (high-level networking, header-only)
-#   ve_dep_simdjson  — simdjson（deps/simdjson，add_subdirectory，始终静态归档，链接 simdjson::simdjson）
-#   ve_dep_pugixml   — pugixml（deps/pugixml，静态库，链接 pugixml::pugixml）
+#   ve_dep_simdjson  — simdjson（ve/cpp/deps/simdjson，add_subdirectory，始终静态归档，链接 simdjson::simdjson）
+#   ve_dep_pugixml   — pugixml（ve/cpp/deps/pugixml，静态库，链接 pugixml::pugixml）
 #   ve_dep_msgpack   — msgpack-c 6.1.1 (serialization, header-only)
 #
 # 外部依赖由各子项目按需调用 ve_find_package() 声明:
 #   rtt/           -> nlohmann_json::nlohmann_json
 #
 # ve_find_package 查找顺序: 本地路径 → find_package → FetchContent
-# 本地路径在 cmake/_local.cmake 中配置 (gitignored)；simdjson 不在此列，仅用 deps/simdjson
+# 本地路径在 cmake/_local.cmake 中配置 (gitignored)；simdjson 不在此列，仅用 ve/cpp/deps/simdjson
 #
-# VE_DEPS_ROOT: 若调用方已设置 (CACHE)，则沿用；否则使用 VE 自身目录下的 deps，
-# 以便 add_subdirectory(VersatileEngine) 时 deps 仍指向 VE/deps。
+# VE_DEPS_ROOT: 若调用方已设置 (CACHE)，则沿用；否则使用 VE 自身目录下的 ve/cpp/deps，
+# 以便 add_subdirectory(VersatileEngine) 时 deps 仍指向 VE/ve/cpp/deps。
 # =============================================================================
 
 if(NOT DEFINED VE_DEPS_ROOT)
-  set(VE_DEPS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/deps")
+  set(VE_DEPS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/ve/cpp/deps")
 endif()
 set(VE_DEPS_ASIO2_ROOT "${VE_DEPS_ROOT}/asio2")
 set(VE_DEPS_3RD  "${VE_DEPS_ASIO2_ROOT}/3rd")
@@ -161,7 +161,7 @@ set(VE_DEPS_SIMDJSON_ROOT "${VE_DEPS_ROOT}/simdjson")
 if(NOT EXISTS "${VE_DEPS_SIMDJSON_ROOT}/CMakeLists.txt")
     message(FATAL_ERROR
         "Bundled simdjson missing: ${VE_DEPS_SIMDJSON_ROOT}\n"
-        "Place the simdjson source tree at deps/simdjson (with top-level CMakeLists.txt).")
+        "Place the simdjson source tree at ve/cpp/deps/simdjson (with top-level CMakeLists.txt).")
 endif()
 
 set(_VE_DEPS_SIMDJSON_SAVE_BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS}")

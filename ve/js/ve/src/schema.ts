@@ -1,7 +1,7 @@
 /**
  * Independent VE Schema layer for cross-language serialization (C++ / Python / JS).
  *
- * Aligned with C++ ve/include/ve/core/schema.h:
+ * Aligned with C++ ve/cpp/include/ve/core/schema.h:
  *   - schema.fromData(fmt, node, opts?)
  *   - schema.toData(fmt, node, raw, copyFlags?)
  *   - schema.register(name, formatHandler)

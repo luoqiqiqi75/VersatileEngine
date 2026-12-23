@@ -1,5 +1,5 @@
 # =============================================================================
-# ve/program/CMakeLists.txt - ve entry process + module DLLs
+# ve/cpp/program/CMakeLists.txt - ve entry process + module DLLs
 # =============================================================================
 # Target must not be named "ve" because it conflicts with
 # the core shared library target on Unix builds.

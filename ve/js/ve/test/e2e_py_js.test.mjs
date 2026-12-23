@@ -23,7 +23,7 @@ import ve, { Asset, DATA_ADDED, DATA_REMOVED, NodeClient, a, asset, cmd, d, data
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
-const pyServerScript = path.resolve(repoRoot, "ve/py/examples/ve_proof_server.py");
+const pyServerScript = path.resolve(repoRoot, "example/py/ve_proof_server.py");
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));

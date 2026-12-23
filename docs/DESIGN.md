@@ -247,7 +247,7 @@ Return `Result::ok()` / `Result::fail(code, msg)` / `Result::accept()`.
 ### Instruction schema is the contract
 
 Every command ships an `instruction` subtree in a JSON resource (e.g.
-`ve/res/service/cmd.json`) with `description`, `usage`, `input_schema`,
+`ve/cpp/res/service/cmd.json`) with `description`, `usage`, `input_schema`,
 `output_schema`. The schema is not documentation — it is executable:
 
 - **`command::bind` maps CLI tokens to `in` fields using the schema.** Property
@@ -275,7 +275,7 @@ if (Data* args_n = in->find("args")) {
 ```
 
 After that, read named fields from `in` uniformly. `search` in
-`ve/src/service/cmd_commands.cpp` is the canonical reference.
+`ve/cpp/src/service/cmd_commands.cpp` is the canonical reference.
 
 ### If the CLI shape does not fit the schema, fix the schema — not the parser
 

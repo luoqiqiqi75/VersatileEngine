@@ -43,7 +43,7 @@ Detailed design lineage is in [docs/HISTORY.md](docs/HISTORY.md).
 |  Service Layer                                   ve/service/    |
 |  Terminal REPL | HTTP API | WebSocket push | TCP Binary IPC     |
 +-----------------------------------------------------------------+
-|  Core Layer                              ve/ (pure C++17)       |
+|  Core Layer                          ve/cpp/ (pure C++17)       |
 |  Data | Var | Object | Command | Module | Entry | Loop          |
 +-----------------------------------------------------------------+
 ```
@@ -110,7 +110,7 @@ The loop remains available for command cleanup until modules have been destroyed
 - **Qt** (optional): 5.12+ or 6.x (only needed for `qt/` modules)
 - **FastDDS** (optional): fastrtps + fastcdr (only needed for `ros/` DDS adapter)
 
-> All other dependencies (asio2, asio, spdlog, fmt, cereal, simdjson) are bundled in `deps/` and require no separate installation.
+> All other C++ dependencies (asio2, asio, spdlog, fmt, cereal, simdjson, pugixml, msgpack-c) are bundled in `ve/cpp/deps/` and require no separate installation.
 
 ### Building
 
@@ -132,7 +132,7 @@ cmake --build build_test --target ve_test --config Debug
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `VE_BUILD_TEST` | ON | Build `ve/test/` -> `ve_test` executable (pure C++, no deps beyond libve) |
+| `VE_BUILD_TEST` | ON | Build `ve/cpp/test/` -> `ve_test` executable (pure C++, no deps beyond libve) |
 | `VE_BUILD_EXAMPLE` | ON | Build example module DLLs (ve_example, etc.) |
 | `VE_BUILD_QT` | ON | Build `qt/` -> `libveqt` (needs Qt5/Qt6) |
 | `VE_BUILD_DDS` | ON | Build `ros/` -> `libvedds` (needs FastDDS) |
@@ -260,7 +260,7 @@ directory by default, overridable with `-c <path>`. It holds only what VE needs
 to boot (`app`, `log`, `version`, `blacklist`, `plugins`) plus a `modules`
 subtree that VE copies onto the node tree. See
 [CORE.md](docs/CORE.md#veentry) for the format. Keep only needed overrides in
-`ve.json`; [ve_full.json](ve/program/ve_full.json) lists the built-in defaults
+`ve.json`; [ve_full.json](ve/cpp/program/ve_full.json) lists the built-in defaults
 for reference and is not loaded automatically. The default task pool uses CPU
 count × 2; set the `VE_LOOP_POOL_THREADS` compile-time macro through CMake
 with `-DVE_LOOP_POOL_THREADS=8` to override it. JSON files are repository
@@ -302,16 +302,21 @@ the connection loop.
 
 ```
 VersatileEngine/
-├── ve/                         Pure C++17 core (libve) + services + tests
-│   ├── include/ve/             Public API headers
-│   ├── src/                    Core + service implementations
-│   ├── test/                   513 unit tests (custom framework)
-│   ├── js/                     JavaScript SDK + React admin UI
-│   └── program/                ve.exe entry + example modules
+├── ve/
+│   ├── cpp/                    Pure C++17 core (libve) + services + tests
+│   │   ├── include/ve/         Public API headers
+│   │   ├── src/                Core + service implementations
+│   │   ├── deps/               Bundled C++ dependencies (asio2, simdjson, pugixml, etc.)
+│   │   ├── test/               Unit & service tests
+│   │   └── program/            ve.exe entry + modules
+│   ├── js/                     JavaScript / TypeScript VE runtime & SDK
+│   ├── py/                     Python VE runtime & client
+│   └── spec/                   Cross-language conformance test vectors
+├── benchmark/                  Cross-language comparison & benchmark suites
+├── example/                    End-to-end showcase & client examples (nn_visualizer, py)
 ├── qt/                         Qt/QML adapter (libveqt, optional)
 ├── ros/                        DDS/ROS adapter (libvedds, optional)
 ├── rtt/                        RTT adapter (libvertt, pure C++)
-├── deps/                       Bundled dependencies (asio2, simdjson, etc.)
 ├── cmake/                      Build utilities
 └── docs/                       Documentation
 ```
@@ -332,7 +337,7 @@ VE is designed for real-time systems with minimal overhead:
 | MD import (667 lines) | <10ms | Lightweight heading parser |
 | WebSocket push latency | <1ms | Direct observer → socket |
 
-Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/test/test_data_bench.cpp` for reproducible tests.
+Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/cpp/test/test_data_bench.cpp` for reproducible tests.
 
 **Comparison with alternatives**:
 

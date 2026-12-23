@@ -152,11 +152,11 @@ async def shutdown():
     await ve_client.close()
 ```
 
-See `examples/fastapi_example.py` for a complete FastAPI integration example.
+See `../../example/py/fastapi_example.py` for a complete FastAPI integration example.
 
 ## Examples
 
-See `examples/`:
+See `../../example/py/`:
 
 - `simple_test.py` - Basic sync client usage
 - `test_client.py` - All transport types

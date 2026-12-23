@@ -1,5 +1,5 @@
 # =============================================================================
-# core/test/CMakeLists.txt — ve_test executable (pure C++, no Qt)
+# ve/cpp/test/CMakeLists.txt — ve_test executable (pure C++, no Qt)
 # =============================================================================
 
 message(STATUS "")

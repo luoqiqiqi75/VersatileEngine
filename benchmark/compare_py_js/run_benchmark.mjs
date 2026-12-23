@@ -41,7 +41,7 @@ const {
 const { asset, cmd, d, data } = await import("ve");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "../../..");
+const repoRoot = path.resolve(__dirname, "../..");
 
 const DEVICES = 500; // 500 devices x 10 metrics = 5,500+ nodes
 const MOUNTED_ROWS = 200; // 200 real React 19 DeviceRow components mounted

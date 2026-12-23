@@ -4,7 +4,7 @@
 // Mirrors core/test/test_data_bench.cpp so that results can be compared
 // side-by-side with ve::Data benchmarks.
 //
-// Compare with ve/test/test_data_bench.cpp - tags: "copy:", "schema: json", "schema: bin",
+// Compare with ve/cpp/test/test_data_bench.cpp - tags: "copy:", "schema: json", "schema: bin",
 //   "insert 100k named/anon (signals default|watch root ON|silent)".
 // API differences vs ve::Data::copy / schema import:
 //   • copyFrom(context, other, auto_insert, auto_remove) has no auto_update; ve::Data::copy has
@@ -270,7 +270,7 @@ static void complex_ensure_erase()
 // Benchmarks
 // ============================================================================
 
-// Mirrors: node_bench_insert_100k_named_* (ve/test/test_data_bench.cpp)
+// Mirrors: node_bench_insert_100k_named_* (ve/cpp/test/test_data_bench.cpp)
 static void bench_insert_100k_named_default()
 {
     ModuleObject root("root");

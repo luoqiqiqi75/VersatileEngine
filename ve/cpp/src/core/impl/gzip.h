@@ -1,5 +1,5 @@
 // ----------------------------------------------------------------------------
-// ve/src/core/impl/gzip.h — Self-contained RFC 1952 GZIP / RFC 1951 DEFLATE
+// ve/cpp/src/core/impl/gzip.h — Self-contained RFC 1952 GZIP / RFC 1951 DEFLATE
 // ----------------------------------------------------------------------------
 // Zero external dependencies, portable C++17, exception-free.
 //   - gzipDecompress : Full RFC 1951 INFLATE (Stored + Fixed + Dynamic Huffman)

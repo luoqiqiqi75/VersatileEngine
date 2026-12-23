@@ -348,7 +348,7 @@ reserved key.
 #### Thread pool and logging
 
 Keep only the settings you want to change in `ve.json`. The repository's
-[ve_full.json](../ve/program/ve_full.json) lists the built-in defaults for log,
+[ve_full.json](../ve/cpp/program/ve_full.json) lists the built-in defaults for log,
 core, client and server settings, including connection timeouts, port retry
 limits and terminal options. It is a reference file and is never merged into
 the startup configuration automatically. Missing settings use code defaults;

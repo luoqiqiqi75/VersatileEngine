@@ -1,6 +1,6 @@
 /**
  * Zero-dependency XML and Markdown Schema codecs for VE Data trees.
- * Aligned 1:1 with C++ `ve/src/core/impl/xml.cpp` (`XmlS`) and `ve/src/core/impl/md.cpp` (`MdS`).
+ * Aligned 1:1 with C++ `ve/cpp/src/core/impl/xml.cpp` (`XmlS`) and `ve/cpp/src/core/impl/md.cpp` (`MdS`).
  */
 
 import { COPY_DEFAULT, Data } from "./data.js";

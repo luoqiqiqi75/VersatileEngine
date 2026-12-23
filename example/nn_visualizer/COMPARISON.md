@@ -6,10 +6,10 @@
 
 ```powershell
 # VE 版（端口 12450）
-uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_visualizer/backend_ve.py
+uv run --with fastapi --with uvicorn --with websockets python example/nn_visualizer/backend_ve.py
 
 # 普通 FastAPI + WS 版（端口 12451）
-uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_visualizer/backend_plain.py
+uv run --with fastapi --with uvicorn --with websockets python example/nn_visualizer/backend_plain.py
 ```
 
 ## 2. 胶水与业务代码量对比（扣除共享 MLP 与 Canvas 渲染）

@@ -1,6 +1,6 @@
 /**
  * Shared iterative DFS search & debug formatting helpers for VE Data and Asset trees.
- * Aligned with C++ `cmd::search` (`ve/src/service/cmd_commands.cpp`).
+ * Aligned with C++ `cmd::search` (`ve/cpp/src/service/cmd_commands.cpp`).
  */
 
 export interface SearchOptions {

@@ -1,6 +1,6 @@
 """Shared iterative DFS search & readable tree formatting helpers for Python VE Data and Asset.
 
-Aligned with C++ ``cmd::search`` (``ve/src/service/cmd_commands.cpp``).
+Aligned with C++ ``cmd::search`` (``ve/cpp/src/service/cmd_commands.cpp``).
 """
 
 from __future__ import annotations

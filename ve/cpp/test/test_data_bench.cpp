@@ -1,6 +1,6 @@
 // test_data_bench.cpp — stress tests, complex structures, benchmarks
 //
-// Optional large JSON roundtrip: configure with -DVE_DATA_BENCH_LARGE=ON (see ve/test/CMakeLists.txt).
+// Optional large JSON roundtrip: configure with -DVE_DATA_BENCH_LARGE=ON (see ve/cpp/test/CMakeLists.txt).
 // ASan: configure with -DCMAKE_CXX_FLAGS="-fsanitize=address" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address".
 // Fuzzing importTree/simdjson is not part of this target; use a dedicated harness if needed.
 //

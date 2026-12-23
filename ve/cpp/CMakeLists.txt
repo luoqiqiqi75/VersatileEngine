@@ -1,5 +1,5 @@
 # =============================================================================
-# ve/CMakeLists.txt - pure C++ base library -> libve / libve.dll
+# ve/cpp/CMakeLists.txt - pure C++ base library -> libve / libve.dll
 #
 # Provides: ve/global.h (VE_API), ve/core/base.h (Object, Manager),
 #           ve/core/log.h,

@@ -1,4 +1,4 @@
-"""Framework-agnostic VE Envelope v2.1 engine (aligned with C++ ``ve/src/service/node_commands.cpp``).
+"""Framework-agnostic VE Envelope v2.1 engine (aligned with C++ ``ve/cpp/src/service/node_commands.cpp``).
 
 Zero web-framework dependencies: transport adapters (FastAPI, Starlette, aiohttp,
 websockets, etc.) only implement the tiny PeerConnection protocol.

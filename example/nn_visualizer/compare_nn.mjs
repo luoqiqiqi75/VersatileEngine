@@ -3,7 +3,7 @@
  *
  * Runs BOTH real Python servers, executes the exact same training/LR/arch/milestone workflow,
  * checks ZERO DeprecationWarnings, verifies JS `dump()` JSON format, measures real traffic/latency/LOC,
- * and writes ve/benchmark/nn_visualizer/COMPARISON.md.
+ * and writes example/nn_visualizer/COMPARISON.md.
  */
 
 import assert from "node:assert/strict";
@@ -12,10 +12,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ve, { Asset, a, asset, cmd, d, data } from "../../js/ve/dist/index.js";
+import ve, { Asset, a, asset, cmd, d, data } from "../../ve/js/ve/dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "../../..");
+const repoRoot = path.resolve(__dirname, "../..");
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -280,10 +280,10 @@ const md = `# Neural Playground 同界面对照报告：VE vs 普通 FastAPI + W
 
 \`\`\`powershell
 # VE 版（端口 12450）
-uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_visualizer/backend_ve.py
+uv run --with fastapi --with uvicorn --with websockets python example/nn_visualizer/backend_ve.py
 
 # 普通 FastAPI + WS 版（端口 12451）
-uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_visualizer/backend_plain.py
+uv run --with fastapi --with uvicorn --with websockets python example/nn_visualizer/backend_plain.py
 \`\`\`
 
 ## 2. 胶水与业务代码量对比（扣除共享 MLP 与 Canvas 渲染）

@@ -172,7 +172,7 @@ Data* Data::parent() const { return _p->parent; }
 
 - Public headers: `{component}/include/ve/{component}/`
 - Implementation: `{component}/src/`
-- Platform-specific: `ve/platform/{win,linux,unsupported}/`
+- Platform-specific: `ve/cpp/platform/{win,posix,unsupported}/`
 - Qt headers: `qt/include/ve/qt/`
 
 ### Header Files (.h)

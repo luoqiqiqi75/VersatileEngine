@@ -337,7 +337,7 @@ the same way. What `keys()`/`help` list is what you call.
 The inline `help` string is fine for simple commands. For full docs — `usage`,
 `category`, `input_schema` (required for CLI-token arg binding in the REPL),
 `output_schema` — register the callable without a help string and load an embedded
-JSON instead, the way VE core does (`ve/res/service/*.json`) and `ve/ros`
+JSON instead, the way VE core does (`ve/cpp/res/service/*.json`) and `ve/ros`
 (`ros/res/service/ros.json`):
 
 ```cpp

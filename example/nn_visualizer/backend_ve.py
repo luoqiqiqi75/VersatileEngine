@@ -1,7 +1,7 @@
 """VE Neural Playground Backend — Pure Data / Asset / Command (Zero DTOs, Zero REST/WS glue).
 
 Run:
-    uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_visualizer/backend_ve.py
+    uv run --with fastapi --with uvicorn --with websockets python example/nn_visualizer/backend_ve.py
 Open: http://127.0.0.1:12450
 """
 
@@ -15,7 +15,8 @@ import sys
 from typing import Dict, List
 
 HERE = Path(__file__).resolve().parent
-PY_ROOT = HERE.parents[1] / "py"
+REPO_ROOT = HERE.parents[1]
+PY_ROOT = REPO_ROOT / "ve" / "py"
 for p in (str(HERE), str(PY_ROOT)):
     if p not in sys.path:
         sys.path.insert(0, p)
@@ -169,7 +170,7 @@ def build_app():
     from fastapi.staticfiles import StaticFiles
 
     app = create_app(lifespan=lifespan)
-    app.mount("/ve-js", StaticFiles(directory=str(HERE.parents[1] / "js" / "ve" / "dist")), name="ve-js")
+    app.mount("/ve-js", StaticFiles(directory=str(REPO_ROOT / "ve" / "js" / "ve" / "dist")), name="ve-js")
     app.mount("/static", StaticFiles(directory=str(HERE / "frontend")), name="static")
 
     @app.get("/")

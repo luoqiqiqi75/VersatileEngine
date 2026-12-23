@@ -1,7 +1,7 @@
-# Smoke-test VE HTTP / WebSocket / optional TCP REPL after starting ve.exe with ve/program/ve.json.
+# Smoke-test VE HTTP / WebSocket / optional TCP REPL after starting ve.exe with ve/cpp/program/ve.json.
 # Usage (from repo root):
-#   .\ve\scripts\verify-repl-http-ws.ps1
-#   .\ve\scripts\verify-repl-http-ws.ps1 -HttpPort 12000 -WsPort 12100 -ReplPort 10000
+#   .\ve\cpp\scripts\verify-repl-http-ws.ps1
+#   .\ve\cpp\scripts\verify-repl-http-ws.ps1 -HttpPort 12000 -WsPort 12100 -ReplPort 10000
 
 param(
     [int] $HttpPort = 12000,
@@ -18,7 +18,7 @@ Write-Step "HTTP GET /health"
 $healthCode = curl.exe -s -o $env:TEMP\ve_health.txt -w "%{http_code}" "http://127.0.0.1:$HttpPort/health"
 if ($LASTEXITCODE -ne 0) {
     Write-Host "FAIL: curl exit $LASTEXITCODE (is ve.exe running?)" -ForegroundColor Red
-    Write-Host "Example: cmake-build-release-vs2022\bin\ve.exe ve\program\ve.json"
+    Write-Host "Example: cmake-build-release-vs2022\bin\ve.exe ve\cpp\program\ve.json"
     exit 1
 }
 Write-Host "HTTP status: $healthCode"

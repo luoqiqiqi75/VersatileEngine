@@ -76,7 +76,7 @@ have been removed from the public surface.
 ## Command instructions
 
 Command docs (`description`, `category`, `usage`, `input_schema`, `output_schema`)
-live in `res/service/ros.json`, mirroring VE core's `ve/res/service/*.json`. The
+live in `res/service/ros.json`, mirroring VE core's `ve/cpp/res/service/*.json`. The
 file is embedded into `libveros` via `ve_embed_files()` and loaded at module
 `init()` with `JsonS::toData(command::factory().data(), res::read("ve/service/ros.json"))`.
 

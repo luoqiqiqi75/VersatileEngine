@@ -136,7 +136,7 @@ StaticServer 在独立进程中测试：
 
 ### 6.1 每连接 loop 实际创建一个线程
 
-[`AsioLoop::start()`](../../ve/src/core/loop.cpp#L247) 中直接创建 `std::thread`：
+[`AsioLoop::start()`](../../ve/cpp/src/core/loop.cpp#L247) 中直接创建 `std::thread`：
 
 ```cpp
 _p->worker = std::thread([this] { _p->run(this); });
@@ -144,8 +144,8 @@ _p->worker = std::thread([this] { _p->run(this); });
 
 Terminal 和 Node TCP 在每次连接时分别创建并启动该 loop：
 
-- [`TerminalReplServer::start()`](../../ve/src/service/terminal_service.cpp#L406)
-- [`NodeTcpServer::start()`](../../ve/src/service/node_tcp_server.cpp#L188)
+- [`TerminalReplServer::start()`](../../ve/cpp/src/service/terminal_service.cpp#L406)
+- [`NodeTcpServer::start()`](../../ve/cpp/src/service/node_tcp_server.cpp#L188)
 
 因此当前设计并不是轻量的“每连接一个逻辑事件队列”，而是“每连接一个线程”。300 个空闲连接增加约 2.4 GB 虚拟栈，与 300 × 8 MB 的默认线程栈吻合。
 
@@ -196,19 +196,19 @@ Node TCP 300 并发请求的结果变为：
 
 ### 6.3 cleanup 单线程存在队头阻塞
 
-[`ConnectionLoopCleanup::retire()`](../../ve/src/service/server_util.h#L123) 先让连接 loop `quit()`，再把 `stop()` 投递到唯一的 cleanup loop：
+[`ConnectionLoopCleanup::retire()`](../../ve/cpp/src/service/server_util.h#L123) 先让连接 loop `quit()`，再把 `stop()` 投递到唯一的 cleanup loop：
 
 ```cpp
 state->loop->quit();
 _loop.post([state = std::move(state)] { state->loop->stop(); });
 ```
 
-而 [`AsioLoop::stop()`](../../ve/src/core/loop.cpp#L264) 会直接 `join()` worker。这意味着一个不返回的连接任务会阻塞 cleanup loop，后续所有待回收的连接状态都排在它后面。
+而 [`AsioLoop::stop()`](../../ve/cpp/src/core/loop.cpp#L264) 会直接 `join()` worker。这意味着一个不返回的连接任务会阻塞 cleanup loop，后续所有待回收的连接状态都排在它后面。
 
 当前存在两个没有超时的同步等待点：
 
-- Node TCP 的 [`reply.get()`](../../ve/src/service/node_tcp_server.cpp#L140)；
-- Terminal 的 [`finished.get()`](../../ve/src/service/terminal_session.cpp#L1237)。
+- Node TCP 的 [`reply.get()`](../../ve/cpp/src/service/node_tcp_server.cpp#L140)；
+- Terminal 的 [`finished.get()`](../../ve/cpp/src/service/terminal_session.cpp#L1237)。
 
 潜在后果：
 
@@ -224,8 +224,8 @@ _loop.post([state = std::move(state)] { state->loop->stop(); });
 
 Node UDP 对业务层表现为无连接协议，但 asio2 会按远端 IP:port 查找或创建 session：
 
-- [`udp_server.hpp`](../../deps/asio2/include/asio2/udp/udp_server.hpp#L643)
-- 默认 [`udp_silence_timeout = 60 * 1000`](../../deps/asio2/include/asio2/base/detail/util.hpp#L216)
+- [`udp_server.hpp`](../../ve/cpp/deps/asio2/include/asio2/udp/udp_server.hpp#L643)
+- 默认 [`udp_silence_timeout = 60 * 1000`](../../ve/cpp/deps/asio2/include/asio2/base/detail/util.hpp#L216)
 
 干净进程中的第一波结果：
 
@@ -254,7 +254,7 @@ Node UDP 对业务层表现为无连接协议，但 asio2 会按远端 IP:port �
 
 ### 6.5 StaticServer 高频 404 日志风暴
 
-[`StaticServer::Private::tryServeFile()`](../../ve/src/service/static_http_server.cpp#L257) 对除少数浏览器探测路径之外的每个文件缺失输出 warning：
+[`StaticServer::Private::tryServeFile()`](../../ve/cpp/src/service/static_http_server.cpp#L257) 对除少数浏览器探测路径之外的每个文件缺失输出 warning：
 
 ```cpp
 veLogWs("[static] file missing:", full.string(), ec ? ec.message().c_str() : "");

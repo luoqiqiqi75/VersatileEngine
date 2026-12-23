@@ -15,7 +15,7 @@ import asyncio
 from pathlib import Path
 import sys
 
-PY_ROOT = Path(__file__).resolve().parents[3] / "py"
+PY_ROOT = Path(__file__).resolve().parents[3] / "ve" / "py"
 if str(PY_ROOT) not in sys.path:
     sys.path.insert(0, str(PY_ROOT))
 

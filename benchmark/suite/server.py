@@ -5,7 +5,7 @@ FastAPI+WS baseline (/plain/ws + /plain/*) in one process so the interactive
 browser dashboard can run all 6 comparison suites with a single command.
 
 Run:
-    uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/suite/server.py
+    uv run --with fastapi --with uvicorn --with websockets python benchmark/suite/server.py
 Open: http://127.0.0.1:12480
 """
 
@@ -25,7 +25,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 HERE = Path(__file__).resolve().parent
-PY_ROOT = HERE.parents[1] / "py"
+REPO_ROOT = HERE.parents[1]
+PY_ROOT = REPO_ROOT / "ve" / "py"
 if str(PY_ROOT) not in sys.path:
     sys.path.insert(0, str(PY_ROOT))
 
@@ -522,7 +523,7 @@ def build_app():
             resp.headers["Pragma"] = "no-cache"
         return resp
 
-    app.mount("/ve-js", StaticFiles(directory=str(HERE.parents[1] / "js" / "ve" / "dist")), name="ve-js")
+    app.mount("/ve-js", StaticFiles(directory=str(REPO_ROOT / "ve" / "js" / "ve" / "dist")), name="ve-js")
     app.mount("/static", StaticFiles(directory=str(HERE / "frontend")), name="static")
 
     @app.get("/")

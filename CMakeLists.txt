@@ -37,9 +37,9 @@ message(STATUS "BUILD_SHARED_LIBS = ${BUILD_SHARED_LIBS}")
 option(VE_INSTALL "Install VE library, headers and CMake config" OFF)
 
 # ==========================================================================
-# ve/ - pure C++ base library -> libve
+# ve/cpp/ - pure C++ base library -> libve
 # ==========================================================================
-add_subdirectory(ve)
+add_subdirectory(ve/cpp)
 
 # ==========================================================================
 # Test option - build core unit tests (pure C++, no dependencies beyond libve)
@@ -49,11 +49,11 @@ option(VE_BUILD_EXAMPLE  "Build example module DLLs"                    ON)
 option(VE_BUILD_MCP      "Build standalone MCP bridge executable"        ON)
 
 if(VE_BUILD_TEST)
-    add_subdirectory(ve/test)
+    add_subdirectory(ve/cpp/test)
 endif()
 
 # ve.exe entry process + module DLLs (example, etc.)
-add_subdirectory(ve/program)
+add_subdirectory(ve/cpp/program)
 
 # ==========================================================================
 # Module options - all default ON; each module's CMakeLists.txt checks its

@@ -1,5 +1,5 @@
 /**
- * Headless smoke verifier for ve/benchmark/suite/server.py.
+ * Headless smoke verifier for benchmark/suite/server.py.
  * Launches the unified suite server and verifies every backend endpoint, VE command,
  * BinS interop, lazy subscription, Plain WS baseline, and HTML page serving.
  */
@@ -9,10 +9,10 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ve, { Data, VeLink, cmd, schema } from "../../js/ve/dist/index.js";
+import ve, { Data, VeLink, cmd, schema } from "../../ve/js/ve/dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "../../..");
+const repoRoot = path.resolve(__dirname, "../..");
 const port = 12485;
 
 function sleep(ms) {

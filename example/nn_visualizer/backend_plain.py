@@ -4,7 +4,7 @@ Implements the EXACT same features and serves the EXACT same UI as backend_ve.py
 using standard open-source FastAPI + WebSocket patterns (for apples-to-apples comparison).
 
 Run:
-    uv run --with fastapi --with uvicorn --with websockets python ve/benchmark/nn_visualizer/backend_plain.py
+    uv run --with fastapi --with uvicorn --with websockets python example/nn_visualizer/backend_plain.py
 Open: http://127.0.0.1:12451
 """
 
