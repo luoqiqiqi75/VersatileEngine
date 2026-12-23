@@ -67,9 +67,9 @@ export function parseKey(key: string, keySep: string = KEY_SEP): [string, number
   return [key, 0];
 }
 
-export function toKey(name: string, index: number = 0, keySep: string = KEY_SEP): string {
-  if (!name) return `${keySep}${index}`;
-  return index === 0 ? name : `${name}${keySep}${index}`;
+export function toKey(name: string, index: number = -1, keySep: string = KEY_SEP): string {
+  if (!name) return `${keySep}${index < 0 ? 0 : index}`;
+  return index < 0 ? name : `${name}${keySep}${index}`;
 }
 
 export function splitPath(path: string, pathSep: string = PATH_SEP): string[] {
@@ -343,15 +343,22 @@ export class Data {
     const start = offset < 0 ? n + offset : offset;
     if (start < 0 || start >= n) return [];
     const end = limit < 0 ? n : Math.min(n, start + limit);
-    const seen = new Map<string, number>();
     const out: Array<{ key: string; data: Data }> = [];
+    if (!this.#hasOverlap) {
+      for (let i = start; i < end; i++) {
+        const ch = children[i];
+        out.push({ key: ch.#name || `#${i}`, data: ch });
+      }
+      return out;
+    }
+    const seen = new Map<string, number>();
     for (let i = 0; i < end; i++) {
       const ch = children[i];
       let key: string;
       if (ch.#name) {
         const ov = seen.get(ch.#name) ?? 0;
         seen.set(ch.#name, ov + 1);
-        key = ov === 0 ? ch.#name : `${ch.#name}#${ov}`;
+        key = this.count(ch.#name) > 1 ? `${ch.#name}#${ov}` : ch.#name;
       } else {
         key = `#${i}`;
       }
@@ -737,7 +744,7 @@ export class Data {
           key = nm;
         } else {
           const ov = slot.indexOf(pos);
-          key = ov <= 0 ? nm : `${nm}#${ov}`;
+          key = `${nm}#${ov < 0 ? 0 : ov}`;
         }
       } else {
         let total = 0;
@@ -748,7 +755,7 @@ export class Data {
             total++;
           }
         }
-        key = total <= 1 || rank === 0 ? nm : `${nm}#${rank}`;
+        key = total <= 1 ? nm : `${nm}#${rank}`;
       }
     }
     if (pos === lastIdx) {
@@ -1108,6 +1115,12 @@ export class Data {
 
   onActivated(fn: Listener): Unsub {
     return this.on(DATA_ACTIVATED, fn);
+  }
+
+  trigger(signal: number = DATA_CHANGED): void {
+    if (this.#shouldEmit(signal)) {
+      this.#emitChange(signal, "trigger", { value: this.#value, oldValue: this.#value });
+    }
   }
 
   #shouldEmit(signal: number): boolean {

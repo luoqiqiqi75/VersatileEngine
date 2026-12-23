@@ -118,6 +118,8 @@ export let _unregRemoteCommand!: (reg: CommandRegistry, name: string, origin?: s
 /** @internal */
 export let _clearRemoteOrigin!: (reg: CommandRegistry, origin: string) => void;
 /** @internal */
+export let _setRemoteFallback!: (reg: CommandRegistry, origin: string, runner: _RemoteRunner) => void;
+/** @internal */
 export let _listCommandMeta!: (reg: CommandRegistry, localOnly?: boolean) => CommandMeta[];
 
 function keyToPath(key: string): string {
@@ -128,12 +130,14 @@ export class CommandRegistry {
   #rootGetter: () => Data;
   #local = new Map<string, LocalEntry>();
   #remote = new Map<string, Map<string, { meta: CommandMeta; runner: _RemoteRunner }>>();
+  #fallbacks = new Map<string, _RemoteRunner>();
   #listeners: Array<(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta) => void> = [];
 
   static {
     _regRemoteCommand = (reg, meta, origin, runner) => reg.#regRemote(meta, origin, runner);
     _unregRemoteCommand = (reg, name, origin) => reg.#unregRemote(name, origin);
     _clearRemoteOrigin = (reg, origin) => reg.#clearRemoteOrigin(origin);
+    _setRemoteFallback = (reg, origin, runner) => reg.#fallbacks.set(origin, runner);
     _listCommandMeta = (reg, localOnly = false) => reg.#listMeta(localOnly);
   }
 
@@ -337,6 +341,7 @@ export class CommandRegistry {
   }
 
   #clearRemoteOrigin(origin: string): void {
+    this.#fallbacks.delete(origin);
     for (const [k, byOrigin] of [...this.#remote.entries()]) {
       if (byOrigin.has(origin)) this.#unregRemote(k, origin);
     }
@@ -365,10 +370,6 @@ export class CommandRegistry {
     return prefix ? sorted.filter((k) => k.startsWith(prefix)) : sorted;
   }
 
-  list(prefix: string = ""): string[] {
-    return this.keys(prefix);
-  }
-
   describe(key: string): CommandMeta | null {
     const base = this.#local.get(key)?.meta ?? this.#pickRemote(key)?.meta;
     if (!base) return null;
@@ -378,6 +379,7 @@ export class CommandRegistry {
   clear(): void {
     this.#local.clear();
     this.#remote.clear();
+    this.#fallbacks.clear();
     const root = this.#rootGetter();
     root.erase("ve/factory/cmd");
   }
@@ -389,6 +391,9 @@ export class CommandRegistry {
     if (local) return this.#runLocal<T>(local, params);
     const remote = this.#pickRemote(key);
     if (remote) return (await remote.runner(key, params)) as Result<T>;
+    for (const runner of this.#fallbacks.values()) {
+      return (await runner(key, params)) as Result<T>;
+    }
     if (key === "search") return this.#runBuiltinSearch(params) as Result<T>;
     return Result.fail<T>(-3, `command not found: ${key}`);
   }

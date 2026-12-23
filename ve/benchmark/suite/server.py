@@ -468,12 +468,12 @@ async def cmd_rpc_echo(seq: int = 0, payload: str = "ping") -> Dict[str, Any]:
     return {"seq": seq, "echo": payload}
 
 
-@cmd.reg("bench.ve_burst", desc="Mutate K leaves in bench/devices via VE batched bubbling delta")
+@cmd.reg("bench.ve_burst", desc="Mutate K leaves in bench/devices and update bench/tick")
 async def cmd_ve_burst(count: int = 50, tick: int = 1) -> Dict[str, Any]:
     with batch():
-        d("bench/tick").set(tick)
         for i in range(count):
             d(f"bench/devices/dev_{i:04d}/m0").set(float(tick * 100 + i))
+        d("bench/tick").set(tick)
     return {"tick": tick, "updated": count}
 
 
@@ -483,7 +483,7 @@ async def cmd_reconnect_bump(value: int = 1) -> Dict[str, Any]:
     return {"value": value}
 
 
-@cmd.reg("bench.cmd_crud", desc="Dynamically reg/update/unreg a command to verify live sync")
+@cmd.reg("bench.cmd_crud", desc="Dynamically reg/update/unreg a command to verify live discovery")
 async def cmd_crud(action: str, name: str = "bench.dyn_echo") -> Dict[str, Any]:
     if action == "reg":
         cmd.reg(name, lambda x=1: {"version": 1, "x": x}, desc="Dynamic v1")
@@ -494,10 +494,10 @@ async def cmd_crud(action: str, name: str = "bench.dyn_echo") -> Dict[str, Any]:
     return {"action": action, "name": name, "has": cmd.has(name)}
 
 
-@cmd.reg("bench.reverse_rpc", desc="Python backend invokes frontend bench.client_ping command")
-async def cmd_reverse_rpc(payload: str = "hello-from-python") -> Dict[str, Any]:
-    res = await cmd.run("bench.client_ping", {"payload": payload})
-    return {"ok": res.is_success(), "from_js": res.data, "message": res.message}
+@cmd.reg("bench.async_job", desc="Background async command demonstrating Envelope v2.1 async: true")
+async def cmd_async_job(payload: str = "hello-async") -> Dict[str, Any]:
+    await asyncio.sleep(0.02)
+    return {"done": True, "upper": payload.upper()}
 
 
 # ============================================================================

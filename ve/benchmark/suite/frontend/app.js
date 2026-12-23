@@ -363,7 +363,7 @@ async function runDataJs() {
     htmlDoc.find("ul/li#1")?.get() === "工位 B" &&
     htmlDoc.find("p")?.get() === "状态: " &&
     htmlDoc.find("p/b")?.get() === "正常" &&
-    ulNode.ls().join(",") === "li,li#1,li#2" &&
+    ulNode.ls().join(",") === "li#0,li#1,li#2" &&
     ulNode.remove("li", 1) &&
     ulNode.children("li").map((c) => c.get()).join(",") === "工位 A,工位 C";
   if (!htmlOk) throw new Error("HTML duplicate-name tree check failed");
@@ -393,7 +393,7 @@ async function runDataJs() {
         <tr><td><b>查</b> · 小节点 3000×6 路径 (≤12 零Map)</td><td class="num">${smObjPathMs.toFixed(2)} ms (建 ${smObjBuildMs.toFixed(1)}ms)</td><td class="num">—</td><td class="num">—</td><td class="num good">${smAssetPathMs.toFixed(2)} ms (建 ${smAssetBuildMs.toFixed(1)}ms)</td></tr>
         <tr><td><b>改</b> · ${frames} 帧 × 50 叶局部修改</td><td class="num bad">${rebuildObjMs.toFixed(2)} ms (重建Obj)<br/>${rebuildArrMs.toFixed(2)} ms (重建Arr)</td><td class="num warn">${reactCloneMs.toFixed(2)} ms (路径浅拷)</td><td class="num good">${veBubbleMs.toFixed(2)} ms (${bubbleHits.toLocaleString()} 冒泡)</td><td class="num">只读</td></tr>
         <tr><td><b>删</b> · 删除 2,000 叶（含信号 / <code>silent</code> 尾删）</td><td class="num">${objDeleteMs.toFixed(2)} ms (无事件)</td><td class="num">—</td><td class="num cyan">${veDeleteMs.toFixed(2)} ms (${remHits} 信号) / <span class="good">${veDeleteSilentMs.toFixed(2)} ms (silent)</span></td><td class="num">只读</td></tr>
-        <tr><td><b>特色</b> · HTML 重名顺序节点 (<code>ul/li#1</code> + <code>p/b</code>)</td><td class="num bad">不支持同名 key</td><td class="num bad">需包装数组</td><td class="num good">PASS ✓ (<code>li,li#1,li#2</code> + 值与子节点共存)</td><td class="num good">同样支持</td></tr>
+        <tr><td><b>特色</b> · HTML 重名顺序节点 (<code>ul/li#1</code> + <code>p/b</code>)</td><td class="num bad">不支持同名 key</td><td class="num bad">需包装数组</td><td class="num good">PASS ✓ (<code>li#0,li#1,li#2</code> + 值与子节点共存)</td><td class="num good">同样支持</td></tr>
       </tbody>
     </table>
 
@@ -524,9 +524,14 @@ async function runDataMix() {
 
   const benchRoot = new Data("");
   const benchCmd = new CommandRegistry();
+  const subLeaves = Array.from({ length: leaves }, (_, i) => ({
+    path: `bench/devices/dev_${String(i).padStart(4, "0")}/m0`,
+    depth: 0,
+  }));
+  subLeaves.push({ path: "bench/tick", depth: 0 });
   const veLink = new VeLink(wsUrl, "", {
     subscribeRoot: false,
-    subscribePaths: ["bench"],
+    subscribePaths: subLeaves,
     reconnect: false,
     rootGetter: () => benchRoot,
     registry: benchCmd,
@@ -602,13 +607,13 @@ async function runDataMix() {
   lazyLink.close();
   const lazySavedPct = (1 - lazyKB / Math.max(0.01, fullKB)) * 100;
 
-  // Multi-client fan-out + 0 echo
+  // Multi-client fan-out + 0 echo (Option A exact-path subscribe + op:"set")
   const clients = [];
   for (let i = 0; i < clientCount; i++) {
     const r = new Data("");
     const l = new VeLink(wsUrl, "", {
       subscribeRoot: false,
-      subscribePaths: ["collab"],
+      subscribePaths: [{ path: "collab/val", depth: 0 }],
       reconnect: false,
       rootGetter: () => r,
       registry: new CommandRegistry(),
@@ -619,10 +624,11 @@ async function runDataMix() {
     clients.push({ r, l, getEvs: () => evs });
   }
   const targetVal = Math.floor(Math.random() * 90000) + 10000;
-  clients[0].r.at("collab/val").set(targetVal);
+  await clients[0].l.set("collab/val", targetVal);
   await waitUntil(() => clients.every((c) => c.r.at("collab/val").get() === targetVal));
   await sleep(150);
   const fanoutOk = clients.every((c) => c.r.at("collab/val").get() === targetVal);
+  // clients[0] gets 1 local change on set() + 1 server broadcast of identical value (suppressed by update() => still 1!)
   const zeroEchoOk = clients[0].getEvs() === 1;
   for (const c of clients) c.l.close();
 
@@ -631,7 +637,7 @@ async function runDataMix() {
   let activeWs = null;
   const recLink = new VeLink(wsUrl, "", {
     subscribeRoot: false,
-    subscribePaths: ["reconnect"],
+    subscribePaths: [{ path: "reconnect/counter", depth: 0 }],
     reconnect: true,
     reconnectMs: 120,
     rootGetter: () => recRoot,
@@ -891,33 +897,46 @@ async function runCmdMix() {
   const veTotalMs = performance.now() - tVeAll;
   veRtts.sort((a, b) => a - b);
 
-  // 3. Reverse RPC (Python -> JS browser command)
-  cmd.reg("bench.client_ping", ({ payload }) => ({
-    pong: String(payload).toUpperCase(),
-    from: "browser-js",
-  }));
-  await sleep(60);
-  const revT0 = performance.now();
-  const revRes = await cmd.run("bench.reverse_rpc", { payload: "hello-from-python" });
-  const revMs = performance.now() - revT0;
-  cmd.unreg("bench.client_ping");
-  const revOk = revRes.isSuccess() && revRes.data?.ok && revRes.data?.from_js?.pong === "HELLO-FROM-PYTHON";
+  // 3. Envelope v2.1 `async: true` two-stage execution + flat `batch`
+  let acceptedSeen = false;
+  const asyncT0 = performance.now();
+  const asyncRes = await mainLink.call(
+    "bench.async_job",
+    { payload: "hello-ve" },
+    { async: true, onAccepted: () => (acceptedSeen = true) }
+  );
+  const asyncMs = performance.now() - asyncT0;
+  const batchOut = await mainLink.batch([
+    { cmd: "bench.rpc_echo", params: { seq: 1, payload: "a" } },
+    { cmd: "bench.rpc_echo", params: { seq: 2, payload: "b" } },
+  ]);
+  const asyncBatchOk =
+    acceptedSeen &&
+    asyncRes.isSuccess() &&
+    asyncRes.data?.upper === "HELLO-VE" &&
+    batchOut.length === 2 &&
+    batchOut[0]?.seq === 1 &&
+    batchOut[1]?.seq === 2;
 
-  // 4. Dynamic Command CRUD live sync (Py reg -> update -> unreg -> JS sees live)
+  // 4. Dynamic Command CRUD live discovery (`op: "commands"` + `cmd.run`)
   const dynName = "bench.dyn_echo";
   await cmd.run("bench.cmd_crud", { action: "reg", name: dynName });
-  await waitUntil(() => cmd.has(dynName));
+  await mainLink.commands();
   const v1 = await cmd.run(dynName, { x: 7 });
 
   await cmd.run("bench.cmd_crud", { action: "update", name: dynName });
-  await sleep(50);
   const v2 = await cmd.run(dynName, { x: 7 });
 
   await cmd.run("bench.cmd_crud", { action: "unreg", name: dynName });
-  await waitUntil(() => !cmd.has(dynName));
-  const crudOk = v1.data?.version === 1 && v1.data?.x === 7 && v2.data?.version === 2 && v2.data?.x === 70 && !cmd.has(dynName);
+  await mainLink.commands();
+  const crudOk =
+    v1.data?.version === 1 &&
+    v1.data?.x === 7 &&
+    v2.data?.version === 2 &&
+    v2.data?.x === 70 &&
+    !cmd.has(dynName);
 
-  if (!revOk || !crudOk) throw new Error(`reverseRpc=${revOk} dynamicCrud=${crudOk}`);
+  if (!asyncBatchOk || !crudOk) throw new Error(`asyncBatch=${asyncBatchOk} dynamicCrud=${crudOk}`);
 
   const maxTotal = Math.max(httpTotalMs, veTotalMs);
 
@@ -932,12 +951,12 @@ async function runCmdMix() {
       </tbody>
     </table>
 
-    <h3 style="margin-top:18px;">2) 双向控制面 &amp; 动态同步校验</h3>
+    <h3 style="margin-top:18px;">2) Envelope v2.1 异步机制 (<code>async</code>) · 扁平批处理 (<code>batch</code>) · 动态命令发现</h3>
     <table>
       <thead><tr><th>能力</th><th>实测详情</th><th class="num">结果</th></tr></thead>
       <tbody>
-        <tr><td>反向 RPC（Py → 浏览器 JS）</td><td>Python 主动 <code>cmd.run("bench.client_ping")</code> → 返回 <code>${revRes.data?.from_js?.pong}</code>（${revMs.toFixed(1)} ms）</td><td class="num good">PASS ✓</td></tr>
-        <tr><td>动态 Command CRUD 实时同步</td><td>Py <code>reg</code> → JS 调 v1 (x=7) → Py <code>update</code> → JS 调 v2 (x=70) → Py <code>unreg</code> → JS 自动注销</td><td class="num good">PASS ✓</td></tr>
+        <tr><td><code>async: true</code> 两阶段执行 + 扁平 <code>batch</code></td><td>首帧立即确认 <code>accepted: true</code> → 完成后推送结果 <code>${asyncRes.data?.upper}</code>（${asyncMs.toFixed(1)} ms）；<code>batch</code> 扁平返回 2 项</td><td class="num good">PASS ✓</td></tr>
+        <tr><td>动态 Command CRUD 发现与执行</td><td>Py <code>reg</code> → JS 调 v1 (x=7) → Py <code>update</code> → JS 调 v2 (x=70) → Py <code>unreg</code> → <code>commands</code> 刷新注销</td><td class="num good">PASS ✓</td></tr>
       </tbody>
     </table>
 
@@ -946,7 +965,7 @@ async function runCmdMix() {
       ${renderBar("VE 复用 WS cmd.run", veTotalMs, maxTotal, `${veTotalMs.toFixed(1)} ms`, "ve")}
     </div>
     <div class="note">
-      <b>核心优势</b>：正向 RPC 复用已有 WS 通道（比 HTTP POST 快 <b>${(httpTotalMs / Math.max(0.1, veTotalMs)).toFixed(1)}×</b>），且无需为每个命令写 Pydantic Model、HTTP 路由和前端 <code>fetch</code>；更关键的是<b>原生支持 Python 反向调浏览器 JS</b> 以及<b>运行时动态增删改命令自动同步</b>。
+      <b>核心优势</b>：正向 RPC 复用已有 WS 通道（比 HTTP POST 快 <b>${(httpTotalMs / Math.max(0.1, veTotalMs)).toFixed(1)}×</b>），且无需为每个命令写 Pydantic Model、HTTP 路由和前端 <code>fetch</code>；同时与 C++ <code>DataWsServer</code> 完全互通（统一 <code>commands</code> / <code>describe</code> / <code>batch</code> / <code>async: true</code> 协议）。
     </div>`
   );
 }

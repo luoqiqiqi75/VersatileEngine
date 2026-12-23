@@ -34,6 +34,7 @@ function startServer() {
       "uv",
       [
         "run",
+        "--no-project",
         "--with",
         "fastapi",
         "--with",
@@ -131,7 +132,7 @@ try {
     const r = new Data("");
     const l = new VeLink(wsUrl, "", {
       subscribeRoot: false,
-      subscribePaths: ["collab"],
+      subscribePaths: [{ path: "collab/val", depth: 0 }],
       reconnect: false,
       rootGetter: () => r,
     });
@@ -140,7 +141,7 @@ try {
     clients.push(item);
     r.at("collab/val").onChanged(() => item.events++);
   }
-  clients[0].root.at("collab/val").set(55555);
+  await clients[0].link.set("collab/val", 55555);
   await waitUntil(() => clients.every((c) => c.root.get("collab/val") === 55555));
   await sleep(60);
   assert.deepEqual(
@@ -159,12 +160,23 @@ try {
   assert.equal(decoded.get("#3"), "anon0");
   assert.equal(decoded.get("raw")[4], 0xff);
 
-  // 6. Suite 6c reverse RPC
-  cmd.reg("bench.client_ping", ({ payload }) => ({ pong: true, echo: payload }));
-  await sleep(60);
-  const rev = await cmd.run("bench.reverse_rpc", { payload: "smoke" });
-  assert.equal(rev.isSuccess(), true);
-  assert.equal(rev.data.from_js.echo, "smoke");
+  // 6. Suite 6c Envelope v2.1 `async: true` + flat `batch`
+  let accepted = false;
+  const asyncJob = await link.call(
+    "bench.async_job",
+    { payload: "smoke" },
+    { async: true, onAccepted: () => (accepted = true) }
+  );
+  assert.equal(accepted, true);
+  assert.equal(asyncJob.isSuccess(), true);
+  assert.equal(asyncJob.data.upper, "SMOKE");
+  const flatBatch = await link.batch([
+    { cmd: "bench.rpc_echo", params: { seq: 1, payload: "a" } },
+    { cmd: "bench.rpc_echo", params: { seq: 2, payload: "b" } },
+  ]);
+  assert.equal(flatBatch.length, 2);
+  assert.equal(flatBatch[0].seq, 1);
+  assert.equal(flatBatch[1].seq, 2);
 
   // 7. Plain WS endpoint smoke check
   const pws = new WebSocket(`ws://127.0.0.1:${port}/plain/ws`);

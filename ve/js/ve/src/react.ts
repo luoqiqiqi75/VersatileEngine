@@ -118,23 +118,24 @@ export function useChildren(
 }
 
 /**
- * Explicitly subscribe to subtree bubbling (DATA_ACTIVATED) on a node up to `depth`.
- * Calls `node.watchAll(true, depth)` (defaults to `-1` = subtree, or bounded `depth >= 0`).
- * Returns a monotonically increasing revision counter when anything watched under target changes.
+ * Explicitly subscribe to activation on a node (defaults to `depth = 0`, single-node `watch(true)`
+ * rather than subtree-wide `watchAll`, avoiding accidental whole-tree watching).
+ * Pass a positive `depth` (e.g. `depth = 1`) only when bounded subtree bubbling is intentionally required.
  */
-export function useWatch(target: string | Data | null, depth: number = -1): number {
+export function useWatch(target: string | Data | null, depth: number = 0): number {
   const node = resolveDataTarget(target);
   const revRef = useRef(0);
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!node) return () => {};
-      node.watchAll(true, depth);
+      if (depth === 0) node.watch(true);
+      else node.watchAll(true, depth);
       const notify = createCoalescedNotify(() => {
         revRef.current += 1;
         onStoreChange();
       });
       return node.onActivated((ev) => {
-        if (ev.signal === DATA_ADDED && ev.value instanceof Data) {
+        if (depth !== 0 && ev.signal === DATA_ADDED && ev.value instanceof Data) {
           let dist = 1;
           let p = ev.source;
           while (p && p !== node) {

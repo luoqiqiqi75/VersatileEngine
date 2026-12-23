@@ -44,7 +44,7 @@
         { "op": "expect_get", "path": "list/#1", "expected": "anon1" },
         { "op": "expect_get", "path": "list/#2", "expected": "b" },
         { "op": "expect_get", "path": "list/#3", "expected": "anon2" },
-        { "op": "expect_keys", "path": "list", "expected": ["item", "#1", "item#1", "#3"] },
+        { "op": "expect_keys", "path": "list", "expected": ["item#0", "#1", "item#1", "#3"] },
         { "op": "expect_child_names", "path": "list", "expected": ["item"] }
       ]
     },

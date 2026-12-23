@@ -99,11 +99,11 @@ class Trainer:
             d("train/accuracy").set(round(acc, 4))
             d("train/history").set(list(self.history))
             self._sync_net()
+            d("net").trigger()
             d("train/boundary").set(self.mlp.boundary_grid())
-
-        if acc >= 0.95 and not self.milestone_sent and cmd.has("ui.milestone"):
-            self.milestone_sent = True
-            asyncio.create_task(cmd.run("ui.milestone", {"epoch": epoch, "accuracy": round(acc, 4), "dataset": ds}))
+            if acc >= 0.95 and not self.milestone_sent:
+                self.milestone_sent = True
+                d("train/milestone").set({"epoch": epoch, "accuracy": round(acc, 4), "dataset": ds})
 
         return {"epoch": epoch, "loss": round(loss, 4), "accuracy": round(acc, 4)}
 
@@ -119,7 +119,9 @@ class Trainer:
             d("train/accuracy").set(0.5)
             d("train/arch").set(list(self.mlp.arch))
             d("train/history").set([])
+            d("train/milestone").set(None)
             self._rebuild_net()
+            d("net").trigger()
             d("train/boundary").set(self.mlp.boundary_grid())
 
 

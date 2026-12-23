@@ -59,9 +59,14 @@ export {
   connect,
   mount,
   unmount,
+  type AsyncCallOptions,
+  type ChildrenOptions,
   type ConnectOptions,
+  type ImportOptions,
   type LinkStats,
   type SocketAdapter,
+  type SubscribeOptions,
+  type SubscribeTarget,
 } from "./sync.js";
 
 import { Asset, a, asset } from "./asset.js";

@@ -387,7 +387,7 @@ export class Asset {
       if (nm) {
         const ov = seen.get(nm) ?? 0;
         seen.set(nm, ov + 1);
-        key = ov === 0 ? nm : `${nm}#${ov}`;
+        key = this.count(nm) > 1 ? `${nm}#${ov}` : nm;
       } else {
         key = `#${i}`;
       }

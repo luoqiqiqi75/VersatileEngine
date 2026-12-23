@@ -347,7 +347,7 @@ class Asset:
             if nm:
                 ov = seen.get(nm, 0)
                 seen[nm] = ov + 1
-                key = nm if ov == 0 else f"{nm}#{ov}"
+                key = f"{nm}#{ov}" if self.count(nm) > 1 else nm
             else:
                 key = f"#{i}"
             if i >= start:

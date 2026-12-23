@@ -90,12 +90,15 @@ def test_fastapi_http_and_ws_adapter() -> None:
     app = create_app(hub)
     client = TestClient(app)
 
-    # /health
-    assert client.get("/health").json()["status"] == "ok"
+    # /health minimal fields (status + uptime_s) + extra tolerant fields
+    health = client.get("/health").json()
+    assert health["status"] == "ok"
+    assert isinstance(health["uptime_s"], int) and health["uptime_s"] >= 0
 
     # /at read & write (including C++ HTTP_KEY_SEP `:` for duplicate siblings!)
     assert client.get("/at/robot/mode").json() == "idle"
-    assert client.put("/at/robot/speed", json=1.5).status_code == 200
+    assert client.put("/at/robot/nonexistent", json=1.5).status_code == 404
+    assert client.put("/at/robot", json={"speed": 1.5}).status_code == 200
     assert d("robot/speed").get() == 1.5
     d("robot/items").append("tag").set("first")
     d("robot/items").append("tag").set("second")
@@ -104,18 +107,64 @@ def test_fastapi_http_and_ws_adapter() -> None:
     assert client.put("/at/robot/items/tag:1", json="second-updated").status_code == 200
     assert d("robot/items/tag#1").get() == "second-updated"
 
-    # /cmd/<name>
+    # /cmd/<name> sync & ?async=1 (HTTP 202 accepted)
     res = client.post("/cmd/robot.set_mode", json={"mode": "auto"}).json()
     assert res["code"] == 0
     assert res["data"] == {"mode": "auto"}
     assert d("robot/mode").get() == "auto"
 
-    # /ve envelope
-    env = client.post("/ve", json={"op": "get", "id": 1, "params": {"path": "robot/mode"}}).json()
-    assert env == {"id": 1, "code": 0, "data": {"value": "auto"}}
+    async_http = client.post("/cmd/robot.set_mode?async=1", json={"mode": "manual"})
+    assert async_http.status_code == 202
+    assert async_http.json() == {"code": 0, "accepted": True}
+
+    # /ve envelope: get, commands, children (item#0 + meta type), export (xml/md), flat batch, extra fields tolerated
+    env = client.post(
+        "/ve",
+        json={"op": "get", "id": 1, "params": {"path": "robot/speed"}, "extra_unused": 123},
+    ).json()
+    assert env == {"id": 1, "code": 0, "data": {"value": 1.5}}
 
     cmds = client.post("/ve", json={"op": "commands", "id": 2}).json()
     assert any(c["name"] == "robot.set_mode" for c in cmds["data"]["commands"])
+
+    ch_rep = client.post(
+        "/ve",
+        json={"op": "children", "id": 3, "params": {"path": "robot/items", "value": True, "meta": True}},
+    ).json()
+    assert ch_rep["data"]["children"] == [
+        {"key": "tag#0", "value": "first", "type": "String", "count": 0},
+        {"key": "tag#1", "value": "second-updated", "type": "String", "count": 0},
+    ]
+
+    xml_rep = client.post(
+        "/ve",
+        json={"op": "export", "id": 4, "params": {"path": "robot/items", "format": "xml"}},
+    ).json()
+    assert xml_rep["code"] == 0
+    assert xml_rep["data"]["format"] == "xml"
+    assert "<tag>first</tag>" in xml_rep["data"]["text"]
+
+    bin_err = client.post(
+        "/ve",
+        json={"op": "export", "id": 5, "params": {"path": "robot", "format": "bin"}},
+    ).json()
+    assert bin_err["code"] < 0
+
+    batch_rep = client.post(
+        "/ve",
+        json={
+            "id": 6,
+            "batch": [
+                {"op": "get", "params": {"path": "robot/speed"}},
+                {"op": "meta", "params": {"path": "robot/items"}},
+            ],
+        },
+    ).json()
+    assert batch_rep == {
+        "id": 6,
+        "code": 0,
+        "data": [{"value": 1.5}, {"type": "Null", "count": 2}],
+    }
 
     # /asset binary endpoint roundtrip (raw VEBN + ?compress=true GZIP auto-detect)
     raw = client.get("/asset/hw/arm").content
@@ -130,29 +179,25 @@ def test_fastapi_http_and_ws_adapter() -> None:
     assert reloaded_gz.get("name") == "arm6"
     assert reloaded_gz.get("dof") == 6
 
-    # WebSocket subscribe + live delta push via Data bubbling
+    # WebSocket Envelope v2.1: exact-path subscribe (Option A) + data.changed + async two-stage reply
     with client.websocket_connect("/ws") as ws:
-        # First message is cmd.sync
-        first = ws.receive_json()
-        assert first["event"] == "cmd.sync"
-        assert any(c["name"] == "robot.set_mode" for c in first["commands"])
-
-        ws.send_json({"op": "subscribe", "id": 10, "params": {"path": "robot", "immediate": True}})
+        ws.send_json({"op": "subscribe", "id": 10, "params": {"path": "robot/joints/#0/pos", "immediate": True}})
         sub_reply = ws.receive_json()
-        assert sub_reply["id"] == 10
-        assert sub_reply["code"] == 0
-        assert "wire" in sub_reply["data"]
+        assert sub_reply == {"id": 10, "code": 0, "data": 0.1}
 
-        # Mutate in batch -> expect a single coalesced data.batch push
-        with batch():
-            d("robot/joints/#0/pos").set(0.99)
-            d("robot/joints/#1/pos").set(1.23)
+        # Sibling mutation does NOT trigger robot/joints/#0/pos subscription (Option A exact-path!)
+        d("robot/joints/#1/pos").set(1.23)
+        d("robot/joints/#0/pos").set(0.99)
 
         push = ws.receive_json()
-        assert push["event"] == "data.batch"
-        assert len(push["ops"]) == 2
-        assert push["ops"][0]["path"] == "robot/joints/#0/pos"
-        assert push["ops"][0]["value"] == 0.99
+        assert push == {"event": "data.changed", "path": "robot/joints/#0/pos", "data": 0.99}
+
+        # Async command over WS: immediate accepted frame followed by completion frame with same id
+        ws.send_json({"cmd": "robot.set_mode", "id": 11, "async": True, "params": {"mode": "turbo"}})
+        f1 = ws.receive_json()
+        f2 = ws.receive_json()
+        assert f1 == {"id": 11, "code": 0, "accepted": True}
+        assert f2 == {"id": 11, "code": 0, "data": {"mode": "turbo"}}
 
 
 def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
@@ -238,6 +283,7 @@ def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
     assert not hasattr(cmd, "reg_remote")
     assert not hasattr(cmd, "unreg_remote")
     assert not hasattr(cmd, "clear_remote_origin")
+    assert not hasattr(cmd, "list")
     assert not hasattr(asset, "get_shard")
 
     # 3b. Batch insert, append(name, overlap), XML & Markdown schemas, search & cmd.batch
@@ -247,8 +293,10 @@ def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
     first_dup = list_root.append("item", 2)  # 1 + 2 = 3 items
     assert list_root.count("item") == 3
     assert list_root.child("item", 0) is first_dup
-    assert added_events == [("item", 2)]
+    assert list_root.key_of(first_dup) == "item#0"
+    assert added_events == [("item#0", 2)]
     list_root.append(2)  # 1 + 2 = 3 anon items
+    assert list_root.ls() == ["item#0", "item#1", "item#2", "#3", "#4", "#5"]
     assert list_root.count("") == 3
     assert list_root.count() == 6
     assert list_root.insert(Data("oob"), 99) is False

@@ -5,8 +5,9 @@ can be replaced (e.g. aiohttp, bare ASGI, custom transport) without touching cor
 """
 
 import asyncio
+import time
 import uuid
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Optional, Set, Tuple
 
 from ..asset import AssetMountTable, asset as global_asset
 from ..command import CommandRegistry, command as global_command
@@ -36,6 +37,7 @@ def attach_to(
     from fastapi import Request, Response, WebSocket, WebSocketDisconnect
     from fastapi.responses import JSONResponse
 
+    start_mono = time.monotonic()
     root0 = root_getter()
     ws_d = root0.at("ve/server/data/ws")
     eff_ws_path = ws_path or ws_d.get("config/path") or "/ws"
@@ -49,7 +51,11 @@ def attach_to(
 
     @app.get("/health")
     async def ve_health() -> Dict[str, Any]:
-        return {"status": "ok", "ve": "py"}
+        return {
+            "status": "ok",
+            "uptime_s": int(time.monotonic() - start_mono),
+            "ve": "py",
+        }
 
     @app.websocket(eff_ws_path)
     async def ve_ws(ws: WebSocket) -> None:
@@ -70,9 +76,7 @@ def attach_to(
         try:
             while True:
                 msg = await ws.receive_json()
-                # Fast-path replies/events inline so reverse-RPC futures resolve immediately;
-                # dispatch command/request execution concurrently to allow bidirectional nested RPC.
-                if "cmd" in msg or "batch" in msg:
+                if isinstance(msg, dict) and ("cmd" in msg or "batch" in msg):
                     t = asyncio.create_task(_process(msg))
                     inflight.add(t)
                     t.add_done_callback(inflight.discard)
@@ -89,14 +93,17 @@ def attach_to(
 
     @app.post("/ve")
     async def ve_envelope(req: Request) -> JSONResponse:
-        body = await req.json()
+        try:
+            body = await req.json()
+        except Exception:
+            return JSONResponse({"code": -2, "message": "invalid JSON"}, status_code=200)
         reply = await hub.handle_message(None, body)
-        return JSONResponse(reply or {"code": 0})
+        out = reply or {"code": 0}
+        status = 202 if out.get("accepted") else 200
+        return JSONResponse(out, status_code=status)
 
-    def _http_norm_and_sep(raw_path: str) -> tuple[str, str]:
+    def _http_norm_and_sep(raw_path: str) -> Tuple[str, str]:
         norm = "/".join(split_path(raw_path))
-        # Align with C++ DataHttpServer `HTTP_KEY_SEP = ':'` (e.g. `/at/items/item:1` -> `items/item#1`),
-        # while still accepting URL-encoded `#` (`%23`) if explicitly sent.
         key_sep = ":" if (":" in norm and "#" not in norm) else "#"
         return norm, key_sep
 
@@ -115,8 +122,13 @@ def attach_to(
     async def ve_at_write(path: str, req: Request) -> Response:
         root = root_getter()
         norm, key_sep = _http_norm_and_sep(path)
-        node = root if not norm else root.at(norm, key_sep=key_sep)
-        body = await req.json()
+        node = root if not norm else root.find(norm, key_sep=key_sep)
+        if node is None:
+            return JSONResponse({"error": "node not found"}, status_code=404)
+        try:
+            body = await req.json()
+        except Exception:
+            return JSONResponse({"error": "invalid json"}, status_code=400)
         flags = COPY_STRICT if req.method == "POST" else COPY_DEFAULT
         node.from_native(body, flags)
         return Response(status_code=200)
@@ -133,15 +145,23 @@ def attach_to(
         return Response(status_code=200)
 
     @app.post("/cmd/{name}")
-    async def ve_cmd_post(name: str, req: Request) -> JSONResponse:
-        try:
-            params = await req.json()
-        except Exception:
+    async def ve_cmd_post(name: str, req: Request, async_: Optional[str] = None) -> JSONResponse:
+        raw_body = await req.body()
+        if raw_body:
+            try:
+                params = await req.json()
+            except Exception:
+                return JSONResponse({"code": -2, "message": "bad request"}, status_code=200)
+        else:
             params = {}
         if not isinstance(params, dict):
             params = {"args": params}
-        res = await registry.run(name, params)
-        return JSONResponse(res.to_dict())
+        q_async = req.query_params.get("async", async_ or "")
+        is_async = q_async in ("1", "true", "True")
+        reply = await hub.handle_message(None, {"cmd": name, "params": params, "async": is_async})
+        out = reply or {"code": 0}
+        status = 202 if out.get("accepted") else 200
+        return JSONResponse(out, status_code=status)
 
     @app.get("/asset/{mount_path:path}")
     async def ve_asset_get(mount_path: str, compress: bool = False) -> Response:
@@ -162,9 +182,7 @@ def create_app(
     assets: AssetMountTable = global_asset,
     registry: CommandRegistry = global_command,
 ) -> Any:
-    """Create a standalone FastAPI app serving VE WS + HTTP endpoints.
-    Reads pre-configured ``ve/server/data/http/config/*`` from the Data tree when not overridden.
-    """
+    """Create a standalone FastAPI app serving VE WS + HTTP endpoints."""
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
 
@@ -196,9 +214,7 @@ async def serve(
     hub: SyncHub = default_hub,
     log_level: str = "warning",
 ) -> None:
-    """Start standalone VE server (FastAPI + Uvicorn).
-    Honors pre-configured ``ve/server/data/http/config/{host,port}`` on the Data tree.
-    """
+    """Start standalone VE server (FastAPI + Uvicorn)."""
     import uvicorn
 
     http_d = global_data.root().at("ve/server/data/http")

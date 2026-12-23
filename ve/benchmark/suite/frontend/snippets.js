@@ -124,8 +124,8 @@ class AlarmManager {
 }`,
         veCode: `import { d } from "ve";
 
-// 无需 DeviceManager / EventBus：数据树本身就是事件总线
-d("stations").watch(true);
+// 无需 DeviceManager / EventBus：限定深度 watchAll(true, 4) 沿监听链冒泡
+d("stations").watchAll(true, 4);
 
 const unsubAlarm = d("stations").onActivated((ev) => {
   const path = ev.source.path();
@@ -174,7 +174,7 @@ const rawIdx = ul.children.indexOf(lis[1]);
 if (rawIdx >= 0) ul.children.splice(rawIdx, 1);`,
         veCode: `import { Data } from "ve";
 
-// 原生支持：严格插入顺序 + 同名节点(li / li#1 / li#2) + 节点自身值与子节点共存
+// 原生支持：严格插入顺序 + 同名节点(li#0 / li#1 / li#2) + 节点自身值与子节点共存
 const doc = new Data("body");
 doc.append("h1").set("产线监控");
 
@@ -189,8 +189,8 @@ p.append("b").set("正常");                    // 又有子标签 <b>
 // 路径直达第 2 个 <li> / <p><b> / 列出所有同名键
 const secondLi = doc.find("ul/li#1").get();   // "工位 B"
 const boldText = doc.find("p/b").get();       // "正常"
-const allLis = ul.children("li");             // [li, li#1, li#2]
-ul.ls();                                      // ["li", "li#1", "li#2"]
+const allLis = ul.children("li");             // [li#0, li#1, li#2]
+ul.ls();                                      // ["li#0", "li#1", "li#2"]
 
 // 删除第 2 个 <li>：一行按 key 精准删除
 ul.remove("li", 1);`,
@@ -306,8 +306,8 @@ bus.emit("temp_changed", {"path": "lineA/arm1/j4", "temp": 61.2})
 bus.flush()`,
         veCode: `from ve import batch, d
 
-# 告警与审计直接订阅数据树，与采集代码完全解耦（零 EventBus）
-d("stations").watch(True)
+# 告警与审计直接订阅数据树，与采集代码完全解耦（限定深度 watch_all，拒绝整树盲目 watch）
+d("stations").watch_all(True, 4)
 d("stations").on_activated(
     lambda ev: d(f"alarms/{ev.source.path()}").set(ev.value)
     if ev.op == "set" and ev.source.name() == "temp" and ev.value > 70
@@ -567,10 +567,10 @@ cmd.unreg("math.add")`,
     tabs: [
       {
         id: "rpc",
-        label: "JS ↔ Python 双向 RPC（纯 cmd，无需 ve/react）",
-        plainTitle: "普通 FastAPI HTTP + 前端 fetch + 手写 WS 反向 RPC",
-        veTitle: "VE 双向统一 cmd.reg / cmd.run（零路由 / 零 fetch）",
-        plainCode: `# === Python 后端：正向写 HTTP 路由，反向手写 req_id + Future 表 ===
+        label: "JS → Python 统一命令调用 · async 异步确认 · batch 批处理",
+        plainTitle: "普通 FastAPI HTTP + Pydantic + 手写后台任务轮询",
+        veTitle: "VE 统一 cmd.reg / cmd.run / async / batch（与 C++ 协议一致）",
+        plainCode: `# === Python 后端：每个接口手写 Pydantic + HTTP 路由 + 后台任务表 ===
 class EchoReq(BaseModel):
     seq: int
     payload: str
@@ -579,63 +579,61 @@ class EchoReq(BaseModel):
 async def api_echo(req: EchoReq):
     return {"seq": req.seq, "echo": req.payload}
 
-pending_rpcs: dict[str, asyncio.Future] = {}
-async def call_browser(ws: WebSocket, action: str, data: dict, timeout=5.0):
-    req_id = str(uuid.uuid4())
-    fut = asyncio.get_running_loop().create_future()
-    pending_rpcs[req_id] = fut
-    await ws.send_json({"type": "rpc_req", "id": req_id, "action": action, "data": data})
-    try: return await asyncio.wait_for(fut, timeout)
-    finally: pending_rpcs.pop(req_id, None)
+jobs: dict[str, dict] = {}
+@app.post("/api/job", status_code=202)
+async def start_job(payload: str):
+    jid = str(uuid.uuid4())
+    jobs[jid] = {"done": False}
+    async def _bg():
+        await asyncio.sleep(0.02)
+        jobs[jid] = {"done": True, "upper": payload.upper()}
+    asyncio.create_task(_bg())
+    return {"job_id": jid}
 
-// === 前端（React/JS）：正向 fetch + 反向手写 WS 分发回包 ===
-function ControlPanel({ ws }) {
-  const [msg, setMsg] = useState("");
-  useEffect(() => {
-    const onMsg = (e) => {
-      const m = JSON.parse(e.data);
-      if (m.type === "rpc_req" && m.action === "ui.toast") {
-        setMsg(m.data.payload);
-        ws.send(JSON.stringify({ type: "rpc_res", id: m.id, data: { ok: true } }));
-      }
-    };
-    ws.addEventListener("message", onMsg);
-    return () => ws.removeEventListener("message", onMsg);
-  }, [ws]);
+@app.get("/api/job/{jid}")
+async def poll_job(jid: str):
+    return jobs.get(jid, {"done": False})
 
-  async function onEcho() {
-    const r = await fetch("/api/echo", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seq: 1, payload: "ping" }),
-    });
-    if (!r.ok) throw new Error(await r.text());
-    setMsg(JSON.stringify(await r.json()));
+// === 前端（React/JS）：手写 fetch + 轮询定时器 + 逐个串行请求 ===
+async function onRun() {
+  const r1 = await fetch("/api/echo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seq: 1, payload: "ping" }),
+  }).then((r) => r.json());
+  const { job_id } = await fetch("/api/job?payload=hello", { method: "POST" }).then((r) => r.json());
+  while (true) {
+    const st = await fetch(\`/api/job/\${job_id}\`).then((r) => r.json());
+    if (st.done) return { r1, st };
+    await new Promise((r) => setTimeout(r, 30));
   }
-  return <button onClick={onEcho}>Echo {msg}</button>;
 }`,
-        veCode: `# === Python 后端 ===
+        veCode: `# === Python 后端（零 Pydantic / 零 HTTP 路由）===
 @cmd.reg("bench.rpc_echo", desc="回显")
 async def rpc_echo(seq: int = 0, payload: str = "ping"):
     return {"seq": seq, "echo": payload}
 
-# 反向调用前端已注册命令（写法与调本地完全一致）
-res = await cmd.run("ui.toast", {"payload": "训练完成！"})
+@cmd.reg("bench.async_job", desc="耗时任务")
+async def async_job(payload: str = "hello"):
+    await asyncio.sleep(0.02)
+    return {"done": True, "upper": payload.upper()}
 
-// === 前端（纯 cmd，React / Vue / 原生 JS 直接用）===
-import { cmd } from "ve";
+// === 前端（C++ / Py / JS 三端统一的 Envelope v2.1）===
+import ve, { cmd } from "ve";
 
-// 供 Python 反向调用的前端命令
-cmd.reg("ui.toast", ({ payload }) => {
-  showToast(payload);
-  return { ok: true };
-});
+const link = await ve.connect("ws://host/ws");
 
-// 按钮点击直接调用 Python 命令（复用同一 WS，无需 HTTP 路由与 fetch）
-async function onEcho() {
-  const res = await cmd.run("bench.rpc_echo", { seq: 1, payload: "ping" });
-  if (res.isSuccess()) showToast(res.data.echo);
-}`,
+// 1. 直接调命令（复用 WS）
+const res = await cmd.run("bench.rpc_echo", { seq: 1, payload: "ping" });
+
+// 2. async: true 两阶段异步机制（立即收到 accepted: true，完成后同 id 推送结果，零轮询！）
+const job = await link.call("bench.async_job", { payload: "hello" }, { async: true });
+
+// 3. batch 扁平批量执行
+const [a, b] = await link.batch([
+  { cmd: "bench.rpc_echo", params: { seq: 1, payload: "a" } },
+  { cmd: "bench.rpc_echo", params: { seq: 2, payload: "b" } },
+]);`,
       },
     ],
   },

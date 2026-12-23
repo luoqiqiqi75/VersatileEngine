@@ -59,20 +59,20 @@ d("train/arch").onChanged(({ value }) => {
 });
 d("train/boundary").onChanged(({ value }) => renderBoundary(dom.bndCanvas, value, currentPoints()));
 d("train/history").onChanged(({ value }) => renderLoss(dom.lossCanvas, value));
-
-// 2. Bidirectional Command + direct Data write-back
-cmd.reg("ui.milestone", ({ epoch, accuracy, dataset }) => {
-  showToast(`🎉 ${dataset} reached ${(Number(accuracy) * 100).toFixed(1)}% at Epoch ${epoch}`);
-  return { shown: true };
+d("train/milestone").onChanged(({ value }) => {
+  if (value && typeof value === "object") {
+    showToast(`🎉 ${value.dataset} reached ${(Number(value.accuracy) * 100).toFixed(1)}% at Epoch ${value.epoch}`);
+  }
 });
 
+// 2. Commands + direct Data write-back
 dom.btnToggle.onclick = () => cmd.run(d("train/status").get() === "running" ? "train.pause" : "train.start");
 dom.btnStep.onclick = () => cmd.run("train.step", { steps: 3 });
 dom.btnReset.onclick = () => cmd.run("train.reset");
 dom.lrSlider.oninput = () => {
   const v = Number(dom.lrSlider.value);
   dom.lrVal.textContent = v.toFixed(3);
-  d("train/lr").set(v);
+  link?.set("train/lr", v);
 };
 document.querySelectorAll("#datasetChips button").forEach((b) => (b.onclick = () => cmd.run("dataset.select", { name: b.dataset.ds })));
 document.querySelectorAll("#archChips button").forEach((b) => (b.onclick = () => cmd.run("net.set_arch", { layers: b.dataset.arch.split(",").map(Number) })));
@@ -86,9 +86,26 @@ dom.netCanvas.onmouseleave = () => {
   dom.hoverInfo.textContent = "Hover neuron to inspect";
 };
 
-// 3. Boot: 1 line connect + 1 line binary Asset mount
+// 3. Boot: exact-path Envelope v2.1 subscriptions + binary Asset mount
 const proto = location.protocol === "https:" ? "wss:" : "ws:";
-const [conn, dsShard] = await Promise.all([ve.connect(`${proto}//${location.host}/ws`), Asset.fetch("/asset/datasets")]);
+const [conn, dsShard] = await Promise.all([
+  ve.connect(`${proto}//${location.host}/ws`, {
+    subscribePaths: [
+      "net",
+      { path: "train/status", depth: 0 },
+      { path: "train/lr", depth: 0 },
+      { path: "train/dataset", depth: 0 },
+      { path: "train/epoch", depth: 0 },
+      { path: "train/loss", depth: 0 },
+      { path: "train/accuracy", depth: 0 },
+      { path: "train/arch", depth: 0 },
+      { path: "train/history", depth: 0 },
+      { path: "train/boundary", depth: 0 },
+      { path: "train/milestone", depth: 0 },
+    ],
+  }),
+  Asset.fetch("/asset/datasets"),
+]);
 link = conn;
 asset.mount("datasets", dsShard);
 dom.connDot.classList.remove("off");

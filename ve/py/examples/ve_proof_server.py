@@ -1,4 +1,4 @@
-"""Python VE proof server: 5,000+ Data nodes, read-only Asset shard, and bidirectional Command CRUD."""
+"""Python VE proof server: 5,000+ Data nodes, read-only Asset shard, and Envelope v2.1 Commands."""
 
 from __future__ import annotations
 
@@ -20,13 +20,14 @@ def seed_large_tree(device_count: int = 500, fields_per_device: int = 10) -> int
         d("system/status").set("running")
         d("system/tick").set(0)
         d("config/gain").set(1.0)
+        d("tasks")
         devs = d("devices")
         for i in range(device_count):
             dev = devs.at(f"dev_{i:04d}")
             dev.set(f"device-{i}")
             for f in range(fields_per_device):
                 dev.at(f"m{f}").set(round(i * 0.1 + f, 3))
-    return device_count * (fields_per_device + 1) + 4
+    return device_count * (fields_per_device + 1) + 5
 
 
 def seed_readonly_asset() -> None:
@@ -45,26 +46,29 @@ def seed_readonly_asset() -> None:
 
 
 def register_commands() -> None:
-    @cmd.reg("bench.burst", desc="Batch update K leaf nodes via Data bubbling")
+    @cmd.reg("bench.burst", desc="Batch update K leaf nodes")
     async def bench_burst(count: int = 50, tick: int = 1) -> dict:
         with batch():
-            d("system/tick").set(tick)
             for i in range(count):
                 d(f"devices/dev_{i:04d}/m0").set(tick * 100 + i)
+            d("system/tick").set(tick)
         return {"updated": count, "tick": tick}
 
-    @cmd.reg("task.add", desc="Add a task entry dynamically")
+    @cmd.reg("task.add", desc="Add a task entry and explicitly trigger tasks container")
     async def task_add(id: str, title: str) -> dict:
         with batch():
             t = d(f"tasks/{id}")
             t.set("running")
             t.set("title", title)
             t.set("progress", 0.0)
+            d("tasks").trigger()
         return {"id": id}
 
-    @cmd.reg("task.remove", desc="Remove a task entry")
+    @cmd.reg("task.remove", desc="Remove a task entry and explicitly trigger tasks container")
     async def task_remove(id: str) -> dict:
         ok = d("tasks").remove(id)
+        if ok:
+            d("tasks").trigger()
         return {"removed": ok}
 
     @cmd.reg("cmd.demo_mutate", desc="Dynamically add/update/remove a runtime command")
@@ -77,10 +81,10 @@ def register_commands() -> None:
             cmd.unreg(name)
         return {"action": action, "name": name, "has": cmd.has(name)}
 
-    @cmd.reg("client.call_ui", desc="Reverse-RPC: Python backend invokes a JS frontend command")
-    async def call_ui(msg: str) -> dict:
-        res = await cmd.run("ui.toast", {"msg": msg})
-        return {"ok": res.is_success(), "from_js": res.data}
+    @cmd.reg("job.compute", desc="Async background job demonstrating Envelope v2.1 async: true")
+    async def job_compute(x: int = 21) -> dict:
+        await asyncio.sleep(0.03)
+        return {"result": x * 2}
 
 
 async def main() -> None:

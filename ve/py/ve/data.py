@@ -90,10 +90,10 @@ def parse_key(key: str, key_sep: str = KEY_SEP) -> Tuple[str, int]:
     return (key, 0)
 
 
-def to_key(name: str, index: int = 0, key_sep: str = KEY_SEP) -> str:
+def to_key(name: str, index: int = -1, key_sep: str = KEY_SEP) -> str:
     if not name:
-        return f"{key_sep}{index}"
-    return name if index == 0 else f"{name}{key_sep}{index}"
+        return f"{key_sep}{0 if index < 0 else index}"
+    return name if index < 0 else f"{name}{key_sep}{index}"
 
 
 def split_path(path: str, path_sep: str = PATH_SEP) -> List[str]:
@@ -389,6 +389,8 @@ class Data:
         if start < 0 or start >= n:
             return []
         end = n if limit < 0 else min(n, start + limit)
+        if not self._has_overlap:
+            return [(children[i]._name or f"#{i}", children[i]) for i in range(start, end)]
         seen: Dict[str, int] = {}
         out: List[Tuple[str, Data]] = []
         for i in range(end):
@@ -397,7 +399,7 @@ class Data:
             if nm:
                 ov = seen.get(nm, 0)
                 seen[nm] = ov + 1
-                key = nm if ov == 0 else f"{nm}#{ov}"
+                key = f"{nm}#{ov}" if self.count(nm) > 1 else nm
             else:
                 key = f"#{i}"
             if i >= start:
@@ -782,7 +784,7 @@ class Data:
                     key = nm
                 else:
                     ov = slot.index(pos) if pos in slot else 0
-                    key = nm if ov == 0 else f"{nm}#{ov}"
+                    key = f"{nm}#{ov}"
             else:
                 total = 0
                 rank = 0
@@ -791,7 +793,7 @@ class Data:
                         if i == pos:
                             rank = total
                         total += 1
-                key = nm if total <= 1 or rank == 0 else f"{nm}#{rank}"
+                key = nm if total <= 1 else f"{nm}#{rank}"
         else:
             key = ""
         if pos == last_idx:
@@ -1110,6 +1112,10 @@ class Data:
 
     def on_activated(self, fn: Callable[..., Any]) -> Callable[[], None]:
         return self.on(DATA_ACTIVATED, fn)
+
+    def trigger(self, signal: int = DATA_CHANGED) -> None:
+        if self._should_emit(signal):
+            self._emit_change(signal, "trigger", value=self._value, old_value=self._value)
 
     def _should_emit(self, signal: int) -> bool:
         if self._silent:

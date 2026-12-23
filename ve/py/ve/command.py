@@ -173,6 +173,7 @@ class CommandRegistry:
         self._root_getter = root_getter
         self._local: Dict[str, _CommandEntry] = {}
         self._remote: Dict[str, Dict[str, Tuple[_CommandEntry, _RemoteRunner]]] = {}
+        self._fallbacks: Dict[str, _RemoteRunner] = {}
         self._listeners: List[Callable[[str, str, Optional[Dict[str, Any]]], None]] = []
 
     def _factory_root(self, create: bool = True) -> Optional[Data]:
@@ -412,7 +413,11 @@ class CommandRegistry:
             self._remove_entry_from_data(name)
         self._notify("unreg", name, None)
 
+    def _set_remote_fallback(self, origin: str, runner: _RemoteRunner) -> None:
+        self._fallbacks[origin] = runner
+
     def _clear_remote_origin(self, origin: str) -> None:
+        self._fallbacks.pop(origin, None)
         names = [k for k, by_origin in list(self._remote.items()) if origin in by_origin]
         for name in names:
             self._unreg_remote(name, origin)
@@ -441,9 +446,6 @@ class CommandRegistry:
             out = [k for k in out if k.startswith(prefix)]
         return out
 
-    def list(self, prefix: str = "") -> List[str]:
-        return self.keys(prefix)
-
     def describe(self, key: str) -> Optional[Dict[str, Any]]:
         if key in self._local:
             return self._read_live_meta(self._local[key])
@@ -455,6 +457,7 @@ class CommandRegistry:
     def clear(self) -> None:
         self._local.clear()
         self._remote.clear()
+        self._fallbacks.clear()
         self._root_getter().erase("ve/factory/cmd")
 
     # --- execution ---
@@ -471,6 +474,8 @@ class CommandRegistry:
         picked = self._pick_remote(key)
         if picked is not None:
             _entry, runner = picked
+            return await runner(key, merged)
+        for runner in self._fallbacks.values():
             return await runner(key, merged)
         if key == "search":
             return self._run_builtin_search(merged)

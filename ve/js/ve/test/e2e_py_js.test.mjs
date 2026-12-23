@@ -1,15 +1,16 @@
 /**
- * Real cross-process E2E proof: Python FastAPI/WS VE backend <-> Pure JS VE client.
+ * Real cross-process E2E proof: Python FastAPI/WS VE backend <-> Pure JS VE client
+ * speaking 100% standard C++ Envelope v2.1 (zero custom wire/delta/reverse-RPC extensions).
  *
  * Verifies:
- *  1. 5,500+ nested Data nodes sync automatically from Python -> JS
- *  2. 20x50 leaf updates via bubbling delta frames:
- *     - tiny delta wire bytes (vs full tree)
- *     - ONLY mutated leaf listeners fire (0 unrelated nodes, 0 parent list re-renders)
- *  3. Bidirectional Data write-back (JS set -> Python sees it, zero echo loop)
- *  4. Dynamic Command CRUD in Python (reg / update / unreg) live-reflected in JS
- *  5. Reverse RPC: JS registers `ui.toast`, Python backend calls it and gets JS result!
- *  6. Cross-language binary Asset (Python VE bin bytes over HTTP -> JS Asset.fromBytes -> ve.a())
+ *  1. 5,500+ nested Data nodes export cleanly via standard `op: "export"`
+ *  2. Exact-path `op: "subscribe"` (Option A, no default watchAll!):
+ *     - tiny `data.changed` frames (~60 B/event) only for subscribed leaves
+ *     - ONLY mutated subscribed leaf listeners fire (0 unrelated nodes, 0 parent list re-renders)
+ *  3. Explicit parent `trigger()` notification for dynamic subtree add/remove (`tasks`)
+ *  4. Client -> Server Data mutation (`op: "set"`) & flat `batch` execution
+ *  5. Dynamic Command CRUD + `async: true` two-stage (`accepted: true` -> completion) execution
+ *  6. Cross-language binary Asset (Python VEBN bytes over HTTP -> JS Asset.fromBytes -> ve.a())
  */
 
 import test from "node:test";
@@ -18,7 +19,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ve, { Asset, DATA_ADDED, DATA_CHANGED, DATA_REMOVED, a, asset, cmd, d, data } from "../dist/index.js";
+import ve, { Asset, DATA_ADDED, DATA_REMOVED, a, asset, cmd, d, data } from "../dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
@@ -43,6 +44,7 @@ function startPythonServer(port, devices = 500) {
       "uv",
       [
         "run",
+        "--no-project",
         "--with",
         "fastapi",
         "--with",
@@ -87,7 +89,7 @@ function startPythonServer(port, devices = 500) {
   });
 }
 
-test("E2E Python backend <-> JS frontend: 5500+ nodes, delta bubbling, bidirectional CRUD/RPC, binary Asset", async () => {
+test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.1", async () => {
   data.reset();
   asset.unmountAll();
   cmd.clear();
@@ -97,27 +99,34 @@ test("E2E Python backend <-> JS frontend: 5500+ nodes, delta bubbling, bidirecti
   let link = null;
 
   try {
-    // 1. Connect & sync 5,500+ nodes
+    // 0. /health minimal alignment (status + uptime_s)
+    const health = await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.json());
+    assert.equal(health.status, "ok");
+    assert.equal(typeof health.uptime_s, "number");
+
+    // 1. Connect (default subscribeRoot = false, no default watchAll!) + standard `export`
     const t0 = performance.now();
     link = await ve.connect(`ws://127.0.0.1:${port}/ws`, { reconnect: false });
+    await link.export("");
     const syncMs = performance.now() - t0;
     const initBytes = link.stats.bytesReceived;
 
+    assert.equal(d("devices").isWatching(), false, "Nodes must NOT default to watching");
     assert.equal(d("system/status").get(), "running");
     assert.equal(d("devices").count(), 500);
     assert.equal(d("devices/dev_0499/m9").get(), 58.9);
 
-    // 2. Fine-grained reactivity proof (mirrors React useData / useChildren!)
+    // 2. Option A exact-path subscriptions (no whole-tree watchAll!)
+    await link.subscribe("system/tick", { depth: 0, immediate: true });
+    await link.subscribe("devices/dev_0010/m0", { depth: 0, immediate: true });
+
     let listStructuralRenders = 0;
     let watchedLeafRenders = 0;
     let unrelatedLeafRenders = 0;
-    let parentBubbles = 0;
 
     const devList = d("devices");
-    devList.watchAll(true, 2);
     devList.on(DATA_ADDED, () => listStructuralRenders++);
     devList.on(DATA_REMOVED, () => listStructuralRenders++);
-    devList.onActivated(() => parentBubbles++);
     d("devices/dev_0010/m0").onChanged(() => watchedLeafRenders++);
     d("devices/dev_0400/m0").onChanged(() => unrelatedLeafRenders++);
 
@@ -128,71 +137,70 @@ test("E2E Python backend <-> JS frontend: 5500+ nodes, delta bubbling, bidirecti
       const r = await cmd.run("bench.burst", { count: 50, tick });
       assert.equal(r.isSuccess(), true);
     }
-    await waitUntil(() => d("system/tick").get() === ticks);
+    await waitUntil(() => d("system/tick").get() === ticks && d("devices/dev_0010/m0").get() === ticks * 100 + 10);
     const burstMs = performance.now() - burstStart;
-    const deltaBytes = link.stats.bytesReceived - bytesBeforeBurst;
+    const pushBytes = link.stats.bytesReceived - bytesBeforeBurst;
 
-    // Proof assertions:
     assert.equal(d("devices/dev_0010/m0").get(), ticks * 100 + 10);
-    assert.equal(watchedLeafRenders, ticks, "Target leaf fires exactly once per tick");
-    assert.equal(unrelatedLeafRenders, 0, "Unrelated leaf NEVER re-renders");
+    assert.equal(watchedLeafRenders, ticks, "Subscribed leaf fires exactly once per tick");
+    assert.equal(unrelatedLeafRenders, 0, "Unsubscribed leaf receives 0 network pushes");
     assert.equal(listStructuralRenders, 0, "Parent list NEVER re-renders on leaf value updates");
-    assert.ok(parentBubbles >= ticks * 50, "Bubbling still propagates to watching ancestor");
 
-    // 3. Dynamic child add/remove
+    // 3. Subtree add/remove driven by explicit server `d("tasks").trigger()` (Option A)
+    await link.subscribe("tasks", { immediate: true });
     await cmd.run("task.add", { id: "t1", title: "Pick & Place" });
     await waitUntil(() => d("tasks/t1/title", false)?.get() === "Pick & Place");
     await cmd.run("task.remove", { id: "t1" });
     await waitUntil(() => d("tasks/t1", false) === null);
 
-    // 4. Bidirectional Data write-back (JS -> Python) with zero echo loop
+    // 4. Client -> Server `op: "set"` + flat `batch` with zero echo loop
     let gainChanges = 0;
     d("config/gain").onChanged(() => gainChanges++);
-    d("config/gain").set(3.25);
-    await sleep(120);
+    await link.set("config/gain", 3.25);
     const httpCheck = await fetch(`http://127.0.0.1:${port}/at/config/gain`).then((r) => r.json());
     assert.equal(httpCheck, 3.25);
-    assert.equal(gainChanges, 1, "No echo loop back into JS");
+    assert.equal(gainChanges, 1, "Zero echo loop");
 
-    // 5. Dynamic Python Command CRUD live-mirrored into JS
+    const batchOut = await link.batch([
+      { op: "get", params: { path: "config/gain" } },
+      { op: "meta", params: { path: "devices" } },
+    ]);
+    assert.deepEqual(batchOut, [{ value: 3.25 }, { type: "Null", count: 500 }]);
+
+    // 5. Dynamic Command CRUD + `async: true` two-stage execution
     await cmd.run("cmd.demo_mutate", { action: "reg", name: "dynamic.ping" });
-    await waitUntil(() => cmd.has("dynamic.ping"));
+    await link.commands();
+    assert.equal(cmd.has("dynamic.ping"), true);
     assert.deepEqual((await cmd.run("dynamic.ping")).data, { v: 1 });
 
     await cmd.run("cmd.demo_mutate", { action: "update", name: "dynamic.ping" });
-    await sleep(60);
     assert.deepEqual((await cmd.run("dynamic.ping")).data, { v: 2 });
 
     await cmd.run("cmd.demo_mutate", { action: "unreg", name: "dynamic.ping" });
-    await waitUntil(() => !cmd.has("dynamic.ping"));
+    await link.commands();
+    assert.equal(cmd.has("dynamic.ping"), false);
 
-    // 6. Reverse RPC: JS registers `ui.toast`, Python backend invokes it!
-    const receivedToasts = [];
-    cmd.reg("ui.toast", ({ msg }) => {
-      receivedToasts.push(msg);
-      return { displayed: true, count: receivedToasts.length };
-    });
-    await sleep(80);
-    const reverseRes = await cmd.run("client.call_ui", { msg: "Hello from Python!" });
-    assert.equal(reverseRes.isSuccess(), true);
-    assert.deepEqual(reverseRes.data, {
-      ok: true,
-      from_js: { displayed: true, count: 1 },
-    });
-    assert.deepEqual(receivedToasts, ["Hello from Python!"]);
+    let acceptedCount = 0;
+    const asyncRes = await link.call(
+      "job.compute",
+      { x: 21 },
+      { async: true, onAccepted: () => acceptedCount++ }
+    );
+    assert.equal(acceptedCount, 1);
+    assert.equal(asyncRes.isSuccess(), true);
+    assert.deepEqual(asyncRes.data, { result: 42 });
 
-    // 7. Cross-language binary Asset (Python VE bin -> HTTP -> JS Asset.fromBytes -> ve.a())
+    // 6. Cross-language binary Asset (Python VEBN -> HTTP -> JS Asset.fromBytes -> ve.a())
     const catalog = await Asset.fetch(`http://127.0.0.1:${port}/asset/catalog`);
     asset.mount("catalog", catalog);
     assert.equal(a("catalog/version")?.get(), "3.0.0");
     assert.equal(a("catalog/models/arm6/dof")?.get(), 6);
     assert.equal(a("catalog/models/arm7/max_payload_kg")?.get(), 15.0);
 
-    // 8. Verify C++-aligned `ve/...` system subtrees on both JS client and Python server!
+    // 7. Verify C++-aligned `ve/...` system subtrees on both JS client and Python server
     assert.equal(d("ve/client/data/ws/root/runtime/connected")?.get(), true);
     assert.ok((d("ve/client/data/ws/root/runtime/bytes_received")?.get() ?? 0) > 1000);
-    assert.ok((d("ve/client/data/ws/root/runtime/delta_ops_received")?.get() ?? 0) >= 1000);
-    assert.equal(d("ve/factory/cmd/ui/toast")?.get(), "local");
+    assert.ok((d("ve/client/data/ws/root/runtime/events_received")?.get() ?? 0) >= ticks * 2);
     assert.ok(String(d("ve/factory/cmd/bench/burst")?.get()).startsWith("link:root:"));
 
     const srvVe = await fetch(`http://127.0.0.1:${port}/at/ve/server`).then((r) => r.json());
@@ -200,11 +208,10 @@ test("E2E Python backend <-> JS frontend: 5500+ nodes, delta bubbling, bidirecti
     assert.equal(srvVe.data.ws.runtime.peers, 1);
 
     console.log(
-      `\n[VE Py<->JS Proof]\n` +
+      `\n[VE Py<->JS Envelope v2.1 Proof]\n` +
         `  Server: ${banner}\n` +
-        `  Initial sync (5,500+ nodes): ${syncMs.toFixed(1)} ms (${(initBytes / 1024).toFixed(1)} KB)\n` +
-        `  Delta burst (20 ticks x 50 leaves = 1,000 updates): ${burstMs.toFixed(1)} ms, ` +
-        `${(deltaBytes / 1024).toFixed(1)} KB total (${(deltaBytes / 1000).toFixed(1)} B/update)\n` +
+        `  Initial export (5,500+ nodes): ${syncMs.toFixed(1)} ms (${(initBytes / 1024).toFixed(1)} KB)\n` +
+        `  Exact-path push (20 ticks): ${burstMs.toFixed(1)} ms, ${(pushBytes / 1024).toFixed(2)} KB total\n` +
         `  Fine-grained reactivity: targetLeaf=${watchedLeafRenders}, unrelatedLeaf=${unrelatedLeafRenders}, listRerenders=${listStructuralRenders}\n`
     );
   } finally {

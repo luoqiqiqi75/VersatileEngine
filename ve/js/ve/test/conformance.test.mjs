@@ -380,8 +380,10 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   const firstDup = listRoot.append("item", 2); // 1 + 2 = 3 items
   assert.equal(listRoot.count("item"), 3);
   assert.equal(listRoot.child("item", 0), firstDup);
-  assert.deepEqual(addedEvents, [{ key: "item", overlap: 2 }]);
+  assert.deepEqual(addedEvents, [{ key: "item#0", overlap: 2 }]);
+  assert.equal(listRoot.keyOf(firstDup), "item#0");
   listRoot.append(2); // 1 + 2 = 3 anon items
+  assert.deepEqual(listRoot.ls(), ["item#0", "item#1", "item#2", "#3", "#4", "#5"]);
   assert.equal(listRoot.count(""), 3);
   assert.equal(listRoot.count(), 6);
   assert.equal(listRoot.insert(new Data("oob"), 99), false);
@@ -463,6 +465,7 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   assert.equal("regRemote" in cmd, false);
   assert.equal("unregRemote" in cmd, false);
   assert.equal("clearRemoteOrigin" in cmd, false);
+  assert.equal("list" in cmd, false);
 
   // 4. Idiomatic Promise once() + callback once() + safe async return of Data (not Thenable!)
   const returnedNode = await (async () => node)();
