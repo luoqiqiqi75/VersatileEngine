@@ -188,6 +188,17 @@ test("E2E Python backend <-> JS frontend: 5500+ nodes, delta bubbling, bidirecti
     assert.equal(a("catalog/models/arm6/dof")?.get(), 6);
     assert.equal(a("catalog/models/arm7/max_payload_kg")?.get(), 15.0);
 
+    // 8. Verify C++-aligned `ve/...` system subtrees on both JS client and Python server!
+    assert.equal(d("ve/client/data/ws/root/runtime/connected")?.get(), true);
+    assert.ok((d("ve/client/data/ws/root/runtime/bytes_received")?.get() ?? 0) > 1000);
+    assert.ok((d("ve/client/data/ws/root/runtime/delta_ops_received")?.get() ?? 0) >= 1000);
+    assert.equal(d("ve/factory/cmd/ui/toast")?.get(), "local");
+    assert.ok(String(d("ve/factory/cmd/bench/burst")?.get()).startsWith("link:root:"));
+
+    const srvVe = await fetch(`http://127.0.0.1:${port}/at/ve/server`).then((r) => r.json());
+    assert.equal(srvVe.data.http.runtime.listening, true);
+    assert.equal(srvVe.data.ws.runtime.peers, 1);
+
     console.log(
       `\n[VE Py<->JS Proof]\n` +
         `  Server: ${banner}\n` +

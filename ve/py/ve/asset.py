@@ -150,6 +150,37 @@ class Asset:
             cur = cur._parent
         return cur
 
+    def is_ancestor_of(self, other: Optional["Asset"]) -> bool:
+        cur = other._parent if other is not None else None
+        while cur is not None:
+            if cur is self:
+                return True
+            cur = cur._parent
+        return False
+
+    def first(self) -> Optional["Asset"]:
+        return self._children[0] if self._children else None
+
+    def last(self) -> Optional["Asset"]:
+        return self._children[-1] if self._children else None
+
+    def sibling(self, offset: int) -> Optional["Asset"]:
+        p = self._parent
+        if p is None or not p._children:
+            return None
+        try:
+            idx = p._children.index(self)
+        except ValueError:
+            return None
+        target = idx + offset
+        return p._children[target] if 0 <= target < len(p._children) else None
+
+    def prev(self) -> Optional["Asset"]:
+        return self.sibling(-1)
+
+    def next(self) -> Optional["Asset"]:
+        return self.sibling(1)
+
     def path(self, ancestor: Optional["Asset"] = None, path_sep: str = PATH_SEP) -> str:
         parts: List[str] = []
         cur: Optional[Asset] = self
@@ -395,7 +426,20 @@ class Asset:
                 cur = nxt
         return cur
 
+    def at_key(
+        self,
+        key_or_index: Union[int, str],
+        overlap: int = 0,
+        key_sep: str = KEY_SEP,
+    ) -> Optional["Asset"]:
+        if isinstance(key_or_index, int):
+            return self.child(key_or_index)
+        if overlap != 0:
+            return self.child(key_or_index, overlap)
+        return self.find_key(key_or_index, key_sep)
+
     at = find
+    at_path = find
 
     def has(self, key: str) -> bool:
         return self.find_key(key) is not None

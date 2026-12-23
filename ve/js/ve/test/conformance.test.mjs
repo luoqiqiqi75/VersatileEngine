@@ -11,12 +11,14 @@ import {
   COPY_UPDATE,
   DATA_ADDED,
   Data,
+  Result,
   a,
   asset,
   cmd,
   d,
   data,
   schema,
+  version,
 } from "../dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -277,18 +279,59 @@ test("unified bin schema <-> Asset interop + GZIP compression & checksum auto-de
   asset.unmountAll();
 });
 
-test("encapsulation & idiomatic Promise once() (zero leaked _private / WireTree / thenChanged / _ve)", async () => {
+test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation & Promise once()", async () => {
   data.reset();
   cmd.clear();
   asset.unmountAll();
 
-  // 1. Registering commands never pollutes d().ls() with internal '_ve' node
-  cmd.reg("demo.ping", () => "pong", "Ping");
-  assert.deepEqual(d().ls(), []);
-  assert.deepEqual(cmd.list(), ["demo.ping"]);
+  // 1. C++-aligned ve/factory/cmd & ve/factory/version live on d("ve/...") (no _ve!)
+  cmd.reg(
+    "demo.ping",
+    ({ x }) => x,
+    {
+      description: "Ping command",
+      usage: "demo.ping [x]",
+      input_schema: { type: "object", properties: { x: { type: "integer" } } },
+    }
+  );
+  assert.deepEqual(d().ls(), ["ve"]);
+  assert.equal(d("_ve", false), null);
+  assert.equal(d("ve/factory/cmd/demo/ping")?.get(), "local");
+  assert.equal(d("ve/factory/cmd/demo/ping/instruction/description")?.get(), "Ping command");
+  assert.equal(
+    d("ve/factory/cmd/demo/ping/instruction/input_schema/properties/x/type")?.get(),
+    "integer"
+  );
 
-  // 2. Zero _private properties or internal methods on Data / Asset / CommandRegistry
+  // Live two-way truth: editing the Data node directly updates cmd.describe()!
+  d("ve/factory/cmd/demo/ping/instruction/description").set("Updated via Data tree");
+  assert.equal(cmd.describe("demo.ping")?.description, "Updated via Data tree");
+
+  version.reg("ve.core", 30000);
+  assert.equal(d("ve/factory/version/ve/core")?.get(), 30000);
+  assert.equal(version.number("ve.core"), 30000);
+  assert.equal(version.check("ve.core", 30000), true);
+  assert.equal(version.check("ve.core", 40000), false);
+
+  cmd.unreg("demo.ping");
+  assert.equal(d("ve/factory/cmd/demo", false), null);
+
+  // 2. Node<Asset> & Node<Data> parity + Result C++ (code, msg) overload
+  assert.equal(Result.fail(-3, "not found").code, -3);
+  assert.equal(Result.fail(-3, "not found").message, "not found");
+  assert.equal(Result.fail("bad", -5).code, -5);
+
+  const navShard = Asset.fromNative({ a: 10, b: 20, c: 30 }, "nav");
+  assert.equal(navShard.first()?.name(), "a");
+  assert.equal(navShard.last()?.name(), "c");
+  assert.equal(navShard.first()?.next()?.name(), "b");
+  assert.equal(navShard.last()?.prev()?.name(), "b");
+  assert.equal(navShard.isAncestorOf(navShard.atPath("b")), true);
+  assert.equal(navShard.atKey("c")?.get(), 30);
+
+  // 3. Zero _private properties or internal methods on Data / Asset / CommandRegistry
   const node = d("sensor/temp");
+  assert.equal(d().atPath("sensor/temp"), node);
   assert.deepEqual(Object.keys(node), []);
   for (const prop of Object.getOwnPropertyNames(Data.prototype)) {
     assert.equal(prop.startsWith("_"), false, `Leaked Data method: ${prop}`);
@@ -306,14 +349,14 @@ test("encapsulation & idiomatic Promise once() (zero leaked _private / WireTree 
   for (const prop of Object.getOwnPropertyNames(Asset)) {
     assert.equal(prop.startsWith("_"), false, `Leaked static Asset member: ${prop}`);
   }
-  for (const prop of Object.getOwnPropertyNames( cmd.constructor.prototype )) {
+  for (const prop of Object.getOwnPropertyNames(cmd.constructor.prototype)) {
     assert.equal(prop.startsWith("_"), false, `Leaked CommandRegistry method: ${prop}`);
   }
   assert.equal("regRemote" in cmd, false);
   assert.equal("unregRemote" in cmd, false);
   assert.equal("clearRemoteOrigin" in cmd, false);
 
-  // 3. Idiomatic Promise once() + callback once() + safe async return of Data (not Thenable!)
+  // 4. Idiomatic Promise once() + callback once() + safe async return of Data (not Thenable!)
   const returnedNode = await (async () => node)();
   assert.equal(returnedNode, node);
 

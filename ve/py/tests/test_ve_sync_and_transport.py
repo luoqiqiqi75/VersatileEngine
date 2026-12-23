@@ -149,21 +149,54 @@ def test_fastapi_http_and_ws_adapter() -> None:
         assert push["ops"][0]["value"] == 0.99
 
 
-def test_encapsulation_and_awaitable_once() -> None:
+def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
     import asyncio
-    from ve import DATA_ADDED, Asset, a, asset, cmd, d, data
+    from ve import DATA_ADDED, Asset, Result, a, asset, cmd, d, data, version
 
     data.reset()
     cmd.clear()
     asset.unmount_all()
 
-    # 1. Command registration does not pollute d().ls() with '_ve'
-    cmd.reg("demo.ping", lambda: "pong", desc="Ping")
-    assert d().ls() == []
-    assert cmd.list() == ["demo.ping"]
+    # 1. C++-aligned ve/factory/cmd & ve/factory/version live on d("ve/...") (no _ve!)
+    def ping(x: int = 1) -> int:
+        return x
 
-    # 2. Internal wire / remote sync methods are not exposed on public surfaces
+    cmd.reg("demo.ping", ping, desc="Ping command", usage="demo.ping [x]")
+    assert d().ls() == ["ve"]
+    assert d("_ve", False) is None
+    assert d("ve/factory/cmd/demo/ping").get() == "local"
+    assert d("ve/factory/cmd/demo/ping/instruction/description").get() == "Ping command"
+    assert (
+        d("ve/factory/cmd/demo/ping/instruction/input_schema/properties/x/type").get()
+        == "integer"
+    )
+
+    # Live two-way truth: editing the Data node directly updates cmd.describe()!
+    d("ve/factory/cmd/demo/ping/instruction/description").set("Updated in Python Data tree")
+    assert cmd.describe("demo.ping")["description"] == "Updated in Python Data tree"
+
+    version.reg("ve.core", 30000)
+    assert d("ve/factory/version/ve/core").get() == 30000
+    assert version.number("ve.core") == 30000
+    assert version.check("ve.core", 30000) is True
+
+    cmd.unreg("demo.ping")
+    assert d("ve/factory/cmd/demo", False) is None
+
+    # 2. Node<Asset> & Node<Data> parity + Result C++ (code, msg) overload
+    assert Result.fail(-3, "not found").code == -3
+    assert Result.fail(-3, "not found").message == "not found"
+    nav_shard = Asset.from_native({"a": 10, "b": 20, "c": 30}, "nav")
+    assert nav_shard.first().name() == "a"
+    assert nav_shard.last().name() == "c"
+    assert nav_shard.first().next().name() == "b"
+    assert nav_shard.last().prev().name() == "b"
+    assert nav_shard.is_ancestor_of(nav_shard.at_path("b")) is True
+    assert nav_shard.at_key("c").get() == 30
+
+    # 3. Internal wire / remote sync methods are not exposed on public surfaces
     node = d("sensor/temp")
+    assert d().at_path("sensor/temp") is node
     assert not hasattr(node, "to_wire_tree")
     assert not hasattr(Data, "from_wire_tree")
     assert not hasattr(node, "then")
@@ -172,7 +205,7 @@ def test_encapsulation_and_awaitable_once() -> None:
     assert not hasattr(cmd, "clear_remote_origin")
     assert not hasattr(asset, "get_shard")
 
-    # 3. Virtual mount directories & awaitable once()
+    # 4. Virtual mount directories & awaitable once()
     asset.mount("knowledge/law", Asset.from_native({"宪法": "1982"}, "法律"))
     asset.mount("knowledge/taxonomy", Asset.from_native({"动物界": 1}, "分类"))
     assert a().ls() == ["knowledge"]

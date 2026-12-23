@@ -411,7 +411,8 @@ async def cmd_py_cmd(cmd_count: int = 1000, calls: int = 20000) -> Dict[str, Any
     plain_unreg_ms = (time.perf_counter() - t0) * 1000
 
     # --- 2. VE CommandRegistry ---
-    vr = CommandRegistry()
+    local_root = Data("")
+    vr = CommandRegistry(lambda: local_root)
     t0 = time.perf_counter()
     for i in range(n_cmd):
         vr.reg(f"op.{i}", lambda a=0, b=0: a + b, desc=f"op {i}")

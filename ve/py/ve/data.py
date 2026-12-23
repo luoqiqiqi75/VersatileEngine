@@ -543,6 +543,12 @@ class Data:
                 cur = cur.at_key(seg, 0, key_sep)
         return cur
 
+    def at_path(self, path: str, path_sep: str = PATH_SEP, key_sep: str = KEY_SEP) -> "Data":
+        return self.at(path, 0, path_sep, key_sep)
+
+    def reserve(self, _child_count: int = 0, _unique_name_count: int = -1) -> "Data":
+        return self
+
     # --- value get / set / update ---
 
     def get(

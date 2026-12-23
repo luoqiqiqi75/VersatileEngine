@@ -44,15 +44,25 @@ def _is_under(path: str, sub: str) -> bool:
     return path == sub or path.startswith(sub + "/")
 
 
-def _encode_wire_tree(node: Data, depth: int = -1, auto_ignore: bool = False) -> List[Any]:
+def _is_local_ve_system_path(path: str) -> bool:
+    return path == "ve" or path.startswith("ve/")
+
+
+def _encode_wire_tree(
+    node: Data,
+    depth: int = -1,
+    auto_ignore: bool = False,
+    skip_top_ve: bool = False,
+) -> List[Any]:
     nm = node.name()
     val = node.get()
     if depth != 0 and not node.empty():
         next_depth = -1 if depth < 0 else depth - 1
         ch = [
-            _encode_wire_tree(c, next_depth, auto_ignore)
+            _encode_wire_tree(c, next_depth, auto_ignore, False)
             for c in node
             if not (auto_ignore and c.name().startswith("_"))
+            and not (skip_top_ve and c.name() == "ve")
         ]
         if ch:
             return [nm, val, ch]
@@ -182,6 +192,7 @@ class SyncHub:
         self._loop = asyncio.get_running_loop()
         session = _PeerSession(conn)
         self._peers[conn.peer_id] = session
+        self._root_getter().at("ve/server/data/ws/runtime").update("peers", len(self._peers))
         await self._safe_send(
             conn,
             {"event": "cmd.sync", "commands": self._cmd._list_meta(local_only=True)},
@@ -194,12 +205,15 @@ class SyncHub:
                 if not fut.done():
                     fut.set_result(Result.fail("peer disconnected"))
             session.pending_rpc.clear()
+        self._root_getter().at("ve/server/data/ws/runtime").update("peers", len(self._peers))
         self._cmd._clear_remote_origin(f"peer:{peer_id}")
 
     # --- bubbling -> delta broadcast ---
 
     def _on_root_activated(self, ev: DataEvent) -> None:
         if not self._peers:
+            return
+        if _is_local_ve_system_path(ev.path):
             return
         delta = _event_to_delta(ev)
         if delta is None:
@@ -455,7 +469,12 @@ class SyncHub:
             if immediate:
                 node = root if not path else root.find(path)
                 if node is not None:
-                    data_out["wire"] = _encode_wire_tree(node, depth, auto_ignore=True)
+                    data_out["wire"] = _encode_wire_tree(
+                        node,
+                        depth,
+                        auto_ignore=True,
+                        skip_top_ve=(not path),
+                    )
             return {"code": 0, "data": data_out}
 
         if op == "unsubscribe":

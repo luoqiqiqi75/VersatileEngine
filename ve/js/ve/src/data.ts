@@ -505,6 +505,14 @@ export class Data {
     return cur;
   }
 
+  atPath(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Data {
+    return this.at(path, 0, pathSep, keySep);
+  }
+
+  reserve(_childCount?: number, _uniqueNameCount?: number): this {
+    return this;
+  }
+
   // --- value get / set / update ---
 
   get<T = unknown>(pathOrIndex?: string | number, overlap: number = 0): T {

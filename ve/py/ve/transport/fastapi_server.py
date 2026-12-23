@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional, Set
 
 from ..asset import AssetMountTable, asset as global_asset
 from ..command import CommandRegistry, command as global_command
-from ..data import COPY_DEFAULT, COPY_STRICT, Data, data as global_data, split_path
+from ..data import COPY_DEFAULT, COPY_STRICT, Data, batch, data as global_data, split_path
 from ..sync import SyncHub, default_hub
 
 
@@ -30,17 +30,28 @@ def attach_to(
     root_getter=global_data.root,
     assets: AssetMountTable = global_asset,
     registry: CommandRegistry = global_command,
-    ws_path: str = "/ws",
+    ws_path: Optional[str] = None,
 ) -> Any:
     """Attach VE WS + HTTP (/ve, /at, /cmd, /asset, /health) endpoints to a FastAPI app."""
     from fastapi import Request, Response, WebSocket, WebSocketDisconnect
     from fastapi.responses import JSONResponse
 
+    root0 = root_getter()
+    ws_d = root0.at("ve/server/data/ws")
+    eff_ws_path = ws_path or ws_d.get("config/path") or "/ws"
+    with batch():
+        ws_d.update("enable", True)
+        ws_d.at("config").update("path", eff_ws_path)
+        ws_d.at("config").update("root", "/")
+        ws_d.at("runtime").update("listening", True)
+        if ws_d.find("runtime/peers") is None:
+            ws_d.at("runtime").update("peers", 0)
+
     @app.get("/health")
     async def ve_health() -> Dict[str, Any]:
         return {"status": "ok", "ve": "py"}
 
-    @app.websocket(ws_path)
+    @app.websocket(eff_ws_path)
     async def ve_ws(ws: WebSocket) -> None:
         await ws.accept()
         peer_id = f"ws-{uuid.uuid4().hex[:8]}"
@@ -135,18 +146,30 @@ def attach_to(
 def create_app(
     hub: SyncHub = default_hub,
     *,
-    cors: bool = True,
+    cors: Optional[bool] = None,
     lifespan: Any = None,
     root_getter=global_data.root,
     assets: AssetMountTable = global_asset,
     registry: CommandRegistry = global_command,
 ) -> Any:
-    """Create a standalone FastAPI app serving VE WS + HTTP endpoints."""
+    """Create a standalone FastAPI app serving VE WS + HTTP endpoints.
+    Reads pre-configured ``ve/server/data/http/config/*`` from the Data tree when not overridden.
+    """
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
 
+    root0 = root_getter()
+    http_d = root0.at("ve/server/data/http")
+    pre_cors = http_d.get("config/cors")
+    eff_cors = cors if cors is not None else (pre_cors if isinstance(pre_cors, bool) else True)
+    with batch():
+        http_d.update("enable", True)
+        http_d.at("config").update("cors", eff_cors)
+        http_d.at("config").update("root", http_d.get("config/root") or "/")
+        http_d.at("runtime").update("listening", True)
+
     app = FastAPI(title="VE Python Runtime", lifespan=lifespan)
-    if cors:
+    if eff_cors:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],
@@ -158,15 +181,36 @@ def create_app(
 
 
 async def serve(
-    host: str = "127.0.0.1",
-    port: int = 12100,
+    host: Optional[str] = None,
+    port: Optional[int] = None,
     hub: SyncHub = default_hub,
     log_level: str = "warning",
 ) -> None:
-    """Start standalone VE server (FastAPI + Uvicorn)."""
+    """Start standalone VE server (FastAPI + Uvicorn).
+    Honors pre-configured ``ve/server/data/http/config/{host,port}`` on the Data tree.
+    """
     import uvicorn
 
+    http_d = global_data.root().at("ve/server/data/http")
+    pre_host = http_d.get("config/host")
+    pre_port = http_d.get("config/port")
+    eff_host = host or (str(pre_host) if isinstance(pre_host, str) and pre_host else "127.0.0.1")
+    eff_port = (
+        port
+        if port is not None
+        else (int(pre_port) if isinstance(pre_port, int) and pre_port > 0 else 12000)
+    )
+    with batch():
+        http_d.at("config").update("host", eff_host)
+        http_d.at("config").update("port", eff_port)
+        http_d.at("runtime").update("host", eff_host)
+        http_d.at("runtime").update("port", eff_port)
+        http_d.at("runtime").update("listening", True)
+
     app = create_app(hub)
-    config = uvicorn.Config(app, host=host, port=port, log_level=log_level)
+    config = uvicorn.Config(app, host=eff_host, port=eff_port, log_level=log_level)
     server = uvicorn.Server(config)
-    await server.serve()
+    try:
+        await server.serve()
+    finally:
+        http_d.at("runtime").update("listening", False)

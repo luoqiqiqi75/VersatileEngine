@@ -1,7 +1,7 @@
 """Pure Python VersatileEngine — Data / Asset / Command layering & cross-process sync."""
 
 from .asset import Asset, AssetMountTable, a, asset
-from .command import CommandRegistry, Result, cmd, command
+from .command import CommandRegistry, Result, cmd, command, version
 from .data import (
     COPY_DEFAULT,
     COPY_INSERT,
@@ -73,6 +73,7 @@ __all__ = [
     "asset",
     "cmd",
     "command",
+    "version",
     "schema",
     "SchemaFormat",
     "SchemaRegistry",

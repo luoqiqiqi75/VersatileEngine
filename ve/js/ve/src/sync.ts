@@ -1,7 +1,11 @@
 /**
  * Swappable transport-agnostic VE Sync client for Browser & Node.js.
- * Uses standard WebSocket by default (zero third-party dependencies).
- * All internal protocol frames, wire codecs, and RPC multiplexing use ES2022 `#private` slots.
+ *
+ * Aligned with C++ `ve/client/...` Data-tree configuration & runtime observability:
+ *   - Client parameters live at `ve/client/data/ws/<linkKey>/config/{url,mount_path,subscribe_root,subscribe_paths,reconnect,reconnect_ms,timeout_ms}`.
+ *   - Pre-setting `d("ve/client/data/ws/root/config/timeout_ms")` before `connect()` configures defaults,
+ *     and mutating `config/{reconnect,reconnect_ms,timeout_ms}` at runtime takes effect immediately!
+ *   - Live telemetry & state live at `ve/client/data/ws/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,delta_ops_received}`.
  */
 
 import {
@@ -15,6 +19,8 @@ import {
   command as globalCommand,
 } from "./command.js";
 import {
+  COPY_DEFAULT,
+  COPY_REMOVE,
   COPY_STRICT,
   COPY_UPDATE,
   DATA_ADDED,
@@ -83,6 +89,10 @@ function normPath(path: string): string {
   return splitPath(path).join("/");
 }
 
+function isLocalVeSystemPath(path: string): boolean {
+  return path === "ve" || path.startsWith("ve/");
+}
+
 function encodeWireTree(node: Data, depth: number = -1, autoIgnore: boolean = false): WireTuple {
   const nm = node.name();
   const val = node.get();
@@ -118,6 +128,26 @@ function decodeWireTree(wire: WirePayload): Data {
     }
   }
   return node;
+}
+
+/** Sync incoming root snapshot without clobbering the local process's own `ve/` system subtree. */
+function syncSnapshotPreservingLocalVe(target: Data, incoming: Data, isGlobalRoot: boolean): void {
+  if (!isGlobalRoot) {
+    target.copy(incoming, COPY_STRICT | COPY_UPDATE);
+    return;
+  }
+  const incomingEntries = incoming.childEntries().filter((e) => e.key !== "ve");
+  const incomingKeys = new Set(incomingEntries.map((e) => e.key));
+  for (const { key, data: curChild } of target.childEntries()) {
+    if (key === "ve") continue;
+    if (!incomingKeys.has(key)) target.take(curChild);
+  }
+  for (const { key, data: srcChild } of incomingEntries) {
+    let dst = target.findKey(key);
+    if (!dst) dst = target.append(srcChild.name());
+    dst.copy(srcChild, COPY_DEFAULT | COPY_REMOVE | COPY_UPDATE);
+  }
+  target.update(incoming.get());
 }
 
 function eventToDelta(ev: DataEvent): DeltaOp | null {
@@ -202,10 +232,10 @@ export class VeLink {
     deltaOpsReceived: 0,
   };
 
-  #opts: Required<Pick<ConnectOptions, "subscribeRoot" | "reconnect" | "reconnectMs" | "timeoutMs">> &
-    Pick<ConnectOptions, "subscribePaths" | "socketFactory">;
+  #socketFactory?: (url: string) => SocketAdapter;
   #rootGetter: () => Data;
   #cmd: CommandRegistry;
+  #linkPath: string;
   #origin: string;
   #sock: SocketAdapter | null = null;
   #connected = false;
@@ -226,19 +256,91 @@ export class VeLink {
   #onCmdSync: (() => void) | null = null;
 
   constructor(url: string, mountPath: string = "", options: ConnectOptions = {}) {
-    this.url = url;
     this.mountPath = normPath(mountPath);
-    this.#opts = {
-      subscribeRoot: options.subscribeRoot ?? true,
-      subscribePaths: options.subscribePaths,
-      reconnect: options.reconnect ?? true,
-      reconnectMs: options.reconnectMs ?? 1000,
-      timeoutMs: options.timeoutMs ?? 15000,
-      socketFactory: options.socketFactory,
-    };
     this.#rootGetter = options.rootGetter ?? globalData.root;
     this.#cmd = options.registry ?? globalCommand;
-    this.#origin = `link:${this.mountPath || "root"}:${Math.random().toString(36).slice(2, 8)}`;
+    this.#socketFactory = options.socketFactory;
+    const linkKey = this.mountPath || "root";
+    this.#linkPath = `ve/client/data/ws/${linkKey}`;
+    this.#origin = `link:${linkKey}:${Math.random().toString(36).slice(2, 8)}`;
+
+    // Sync configuration with `ve/client/data/ws/<linkKey>/config` (pre-existing tree config acts as default!)
+    const cfg = this.#configNode();
+    const resolvedUrl = url || cfg.get<string>("url") || "";
+    this.url = resolvedUrl;
+
+    const preSubRoot = cfg.get("subscribe_root");
+    const subscribeRoot =
+      options.subscribeRoot ?? (typeof preSubRoot === "boolean" ? preSubRoot : true);
+
+    const preSubPaths = cfg.find("subscribe_paths")?.toNative();
+    const subscribePaths =
+      options.subscribePaths ??
+      (Array.isArray(preSubPaths) ? preSubPaths.map(String) : undefined);
+
+    const preReconnect = cfg.get("reconnect");
+    const reconnect = options.reconnect ?? (typeof preReconnect === "boolean" ? preReconnect : true);
+
+    const preReconnectMs = cfg.get("reconnect_ms");
+    const reconnectMs =
+      options.reconnectMs ?? (typeof preReconnectMs === "number" ? preReconnectMs : 1000);
+
+    const preTimeoutMs = cfg.get("timeout_ms");
+    const timeoutMs =
+      options.timeoutMs ?? (typeof preTimeoutMs === "number" ? preTimeoutMs : 15000);
+
+    batch(() => {
+      cfg.update("url", resolvedUrl);
+      cfg.update("mount_path", this.mountPath);
+      cfg.update("subscribe_root", subscribeRoot);
+      if (subscribePaths) cfg.at("subscribe_paths").fromNative(subscribePaths, COPY_STRICT);
+      cfg.update("reconnect", reconnect);
+      cfg.update("reconnect_ms", reconnectMs);
+      cfg.update("timeout_ms", timeoutMs);
+
+      const rt = this.#runtimeNode();
+      rt.update("connected", false);
+      rt.update("last_error", "");
+      rt.update("bytes_sent", 0);
+      rt.update("bytes_received", 0);
+      rt.update("messages_received", 0);
+      rt.update("delta_ops_received", 0);
+    });
+  }
+
+  #configNode(): Data {
+    return this.#rootGetter().at(`${this.#linkPath}/config`);
+  }
+
+  #runtimeNode(): Data {
+    return this.#rootGetter().at(`${this.#linkPath}/runtime`);
+  }
+
+  #timeoutMs(): number {
+    const v = this.#configNode().get("timeout_ms");
+    return typeof v === "number" && v > 0 ? v : 15000;
+  }
+
+  #reconnectEnabled(): boolean {
+    const v = this.#configNode().get("reconnect");
+    return typeof v === "boolean" ? v : true;
+  }
+
+  #reconnectMs(): number {
+    const v = this.#configNode().get("reconnect_ms");
+    return typeof v === "number" && v > 0 ? v : 1000;
+  }
+
+  #subscribeRootEnabled(): boolean {
+    const v = this.#configNode().get("subscribe_root");
+    return typeof v === "boolean" ? v : true;
+  }
+
+  #subscribePathsList(): string[] | undefined {
+    const node = this.#configNode().find("subscribe_paths");
+    if (!node) return undefined;
+    const val = node.toNative();
+    return Array.isArray(val) && val.length > 0 ? val.map(String) : undefined;
   }
 
   get connected(): boolean {
@@ -270,23 +372,30 @@ export class VeLink {
           res();
         };
       });
-      const factory = this.#opts.socketFactory ?? createWebSocketAdapter;
-      const sock = factory(this.url);
+      const liveUrl = this.#configNode().get<string>("url") || this.url;
+      const factory = this.#socketFactory ?? createWebSocketAdapter;
+      const sock = factory(liveUrl);
       this.#sock = sock;
 
       sock.onOpen(async () => {
         this.#connected = true;
+        batch(() => {
+          const rt = this.#runtimeNode();
+          rt.update("connected", true);
+          rt.update("last_error", "");
+        });
         for (const fn of [...this.#stateListeners]) fn(true);
         this.#attachLocalHooks();
 
         this.#send({ event: "cmd.sync", commands: _listCommandMeta(this.#cmd, true) });
 
         try {
-          if (this.#opts.subscribePaths && this.#opts.subscribePaths.length > 0) {
-            for (const p of this.#opts.subscribePaths) {
+          const subPaths = this.#subscribePathsList();
+          if (subPaths && subPaths.length > 0) {
+            for (const p of subPaths) {
               await this.subscribe(p);
             }
-          } else if (this.#opts.subscribeRoot) {
+          } else if (this.#subscribeRootEnabled()) {
             await this.subscribe("");
           } else if (!cmdSyncDone) {
             await Promise.race([
@@ -299,6 +408,8 @@ export class VeLink {
             resolve(this);
           }
         } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          this.#runtimeNode().update("last_error", errMsg);
           if (!settled) {
             settled = true;
             reject(err);
@@ -309,6 +420,9 @@ export class VeLink {
       sock.onMessage((text) => {
         this.stats.bytesReceived += text.length;
         this.stats.messagesReceived += 1;
+        const rt = this.#runtimeNode();
+        rt.set("bytes_received", this.stats.bytesReceived);
+        rt.set("messages_received", this.stats.messagesReceived);
         try {
           const msg = JSON.parse(text) as Record<string, unknown>;
           void this.#handleIncoming(msg);
@@ -318,21 +432,24 @@ export class VeLink {
       });
 
       sock.onError((err) => {
+        const errObj = err instanceof Error ? err : new Error(String(err));
+        this.#runtimeNode().update("last_error", errObj.message);
         if (!settled) {
           settled = true;
-          reject(err instanceof Error ? err : new Error(String(err)));
+          reject(errObj);
         }
       });
 
       sock.onClose(() => {
         this.#connected = false;
+        this.#runtimeNode().update("connected", false);
         for (const fn of [...this.#stateListeners]) fn(false);
         this.#rejectAllPending(new Error("Disconnected"));
         _clearRemoteOrigin(this.#cmd, this.#origin);
-        if (!this.#closed && this.#opts.reconnect) {
+        if (!this.#closed && this.#reconnectEnabled()) {
           this.#reconnectTimer = setTimeout(() => {
             if (!this.#closed) void this.connect().catch(() => {});
-          }, this.#opts.reconnectMs);
+          }, this.#reconnectMs());
         }
       });
     });
@@ -350,6 +467,7 @@ export class VeLink {
     this.#sock?.close();
     this.#sock = null;
     this.#connected = false;
+    this.#runtimeNode().update("connected", false);
   }
 
   async subscribe(remotePath: string = "", depth: number = -1, immediate: boolean = true): Promise<void> {
@@ -360,15 +478,18 @@ export class VeLink {
       params: { path: p, depth, immediate, delta: true },
     });
     const payload = resp.data as Record<string, unknown> | undefined;
+    const isGlobalRoot = !this.mountPath && !p;
     if (payload && payload.wire) {
       batch(() => {
         const target = p ? this.#mountNode().at(p) : this.#mountNode();
-        target.copy(decodeWireTree(payload.wire as WirePayload), COPY_STRICT | COPY_UPDATE);
+        syncSnapshotPreservingLocalVe(target, decodeWireTree(payload.wire as WirePayload), isGlobalRoot);
       }, this.#origin);
     } else if (payload && payload.tree !== undefined) {
       batch(() => {
         const target = p ? this.#mountNode().at(p) : this.#mountNode();
-        target.fromNative(payload.tree, COPY_STRICT | COPY_UPDATE);
+        const tmp = new Data(target.name());
+        tmp.fromNative(payload.tree);
+        syncSnapshotPreservingLocalVe(target, tmp, isGlobalRoot);
       }, this.#origin);
     }
   }
@@ -397,10 +518,13 @@ export class VeLink {
         return;
       }
       const id = this.#nextId++;
+      const timeoutMs = this.#timeoutMs();
       const timer = setTimeout(() => {
         this.#pending.delete(id);
-        reject(new Error(`Request timeout (${this.#opts.timeoutMs}ms)`));
-      }, this.#opts.timeoutMs);
+        const err = new Error(`Request timeout (${timeoutMs}ms)`);
+        this.#runtimeNode().update("last_error", err.message);
+        reject(err);
+      }, timeoutMs);
       this.#pending.set(id, { resolve, reject, timer });
       this.#send({ ...payload, id });
     });
@@ -410,6 +534,7 @@ export class VeLink {
     if (!this.#sock || !this.#connected) return;
     const text = JSON.stringify(payload);
     this.stats.bytesSent += text.length;
+    this.#runtimeNode().set("bytes_sent", this.stats.bytesSent);
     this.#sock.send(text);
   }
 
@@ -433,6 +558,7 @@ export class VeLink {
 
   #onLocalMutation(ev: DataEvent): void {
     if (!this.#connected || ev.origin === this.#origin) return;
+    if (isLocalVeSystemPath(ev.path)) return;
     const delta = eventToDelta(ev);
     if (!delta) return;
     if (this.mountPath) {
@@ -496,18 +622,23 @@ export class VeLink {
     const ev = msg.event;
     if (ev === "data.delta") {
       this.stats.deltaOpsReceived += 1;
+      this.#runtimeNode().set("delta_ops_received", this.stats.deltaOpsReceived);
       applyDelta(this.#mountNode(), msg as unknown as DeltaOp, this.#origin);
     } else if (ev === "data.batch") {
       const ops = (msg.ops as DeltaOp[]) ?? [];
       this.stats.deltaOpsReceived += ops.length;
+      this.#runtimeNode().set("delta_ops_received", this.stats.deltaOpsReceived);
       batch(() => {
         for (const opItem of ops) applyDelta(this.#mountNode(), opItem, this.#origin);
       }, this.#origin);
     } else if ((ev === "data.changed" || ev === "node.changed") && "data" in msg) {
       const p = normPath(String(msg.path ?? ""));
+      const isGlobalRoot = !this.mountPath && !p;
       batch(() => {
         const target = p ? this.#mountNode().at(p) : this.#mountNode();
-        target.fromNative(msg.data, COPY_STRICT | COPY_UPDATE);
+        const tmp = new Data(target.name());
+        tmp.fromNative(msg.data);
+        syncSnapshotPreservingLocalVe(target, tmp, isGlobalRoot);
       }, this.#origin);
     } else if (ev === "cmd.sync") {
       _clearRemoteOrigin(this.#cmd, this.#origin);

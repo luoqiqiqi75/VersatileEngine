@@ -183,6 +183,40 @@ export class Asset {
     return cur;
   }
 
+  isAncestorOf(other: Asset | null): boolean {
+    let cur = other ? other.#parent : null;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.#parent;
+    }
+    return false;
+  }
+
+  first(): Asset | null {
+    return this.#children.length > 0 ? this.#children[0] : null;
+  }
+
+  last(): Asset | null {
+    return this.#children.length > 0 ? this.#children[this.#children.length - 1] : null;
+  }
+
+  sibling(offset: number): Asset | null {
+    const p = this.#parent;
+    if (!p) return null;
+    const idx = p.#children.indexOf(this);
+    if (idx < 0) return null;
+    const target = idx + offset;
+    return target >= 0 && target < p.#children.length ? p.#children[target] : null;
+  }
+
+  prev(): Asset | null {
+    return this.sibling(-1);
+  }
+
+  next(): Asset | null {
+    return this.sibling(1);
+  }
+
   path(ancestor: Asset | null = null, pathSep: string = PATH_SEP): string {
     const parts: string[] = [];
     let cur: Asset | null = this;
@@ -442,7 +476,17 @@ export class Asset {
     return cur;
   }
 
+  atKey(keyOrIndex: number | string, overlap: number = 0, keySep: string = KEY_SEP): Asset | null {
+    if (typeof keyOrIndex === "number") return this.child(keyOrIndex);
+    if (overlap !== 0) return this.child(keyOrIndex, overlap);
+    return this.findKey(keyOrIndex, keySep);
+  }
+
   at(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
+    return this.find(path, pathSep, keySep);
+  }
+
+  atPath(path: string, pathSep: string = PATH_SEP, keySep: string = KEY_SEP): Asset | null {
     return this.find(path, pathSep, keySep);
   }
 

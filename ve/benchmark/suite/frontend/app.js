@@ -767,7 +767,8 @@ async function runCmdJs() {
   const plainUnregMs = performance.now() - t0;
 
   // VE CommandRegistry
-  const reg = new CommandRegistry();
+  const localRoot = new Data("");
+  const reg = new CommandRegistry(() => localRoot);
   t0 = performance.now();
   for (let i = 0; i < nCmd; i++) reg.reg(`op.${i}`, ({ a, b }) => a + b, { desc: `op ${i}` });
   const veRegMs = performance.now() - t0;

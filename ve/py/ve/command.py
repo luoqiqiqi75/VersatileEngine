@@ -1,12 +1,15 @@
-"""Pure Python VE Command layer — CRUD registry + schema + local/remote execution."""
+"""Pure Python VE Command & Version Factory layer — aligned with C++ ``ve/factory/*``:
+  - Registered commands project live onto ``d("ve/factory/cmd/<path>/instruction/...")``
+  - Registered versions project live onto ``d("ve/factory/version/<path>")``
+"""
 
 from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, List, Optional, Tuple, Union
 
-from .data import Data
+from .data import COPY_STRICT, Data, batch, data as global_data
 
 CMD_SEP = "."
 
@@ -38,12 +41,32 @@ class Result:
         return cls(cls.SUCCESS, message, data)
 
     @classmethod
-    def fail(cls, message: str = "", code: int = FAILED, data: Any = None) -> "Result":
-        return cls(code if code < 0 else cls.FAILED, message, data)
+    def fail(
+        cls,
+        message_or_code: Union[str, int] = "",
+        code: Union[int, str] = FAILED,
+        data: Any = None,
+    ) -> "Result":
+        if isinstance(message_or_code, int) and not isinstance(message_or_code, bool):
+            c = message_or_code if message_or_code < 0 else cls.FAILED
+            msg = code if isinstance(code, str) else ""
+            return cls(c, msg, data)
+        c = code if isinstance(code, int) and code < 0 else cls.FAILED
+        return cls(c, str(message_or_code), data)
 
     @classmethod
-    def accept(cls, message: str = "", code: int = ACCEPTED, data: Any = None) -> "Result":
-        return cls(code if code > 0 else cls.ACCEPTED, message, data)
+    def accept(
+        cls,
+        message_or_code: Union[str, int] = "",
+        code: Union[int, str] = ACCEPTED,
+        data: Any = None,
+    ) -> "Result":
+        if isinstance(message_or_code, int) and not isinstance(message_or_code, bool):
+            c = -message_or_code if message_or_code < 0 else (message_or_code or cls.ACCEPTED)
+            msg = code if isinstance(code, str) else ""
+            return cls(c, msg, data)
+        c = code if isinstance(code, int) and code > 0 else cls.ACCEPTED
+        return cls(c, str(message_or_code), data)
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {"code": self.code}
@@ -56,6 +79,21 @@ class Result:
 
 def _py_type_to_json_type(annotation: Any) -> Dict[str, Any]:
     if annotation is inspect._empty or annotation is Any:
+        return {}
+    if isinstance(annotation, str):
+        norm = annotation.strip()
+        if norm in ("bool",):
+            return {"type": "boolean"}
+        if norm in ("int",):
+            return {"type": "integer"}
+        if norm in ("float",):
+            return {"type": "number"}
+        if norm in ("str",):
+            return {"type": "string"}
+        if norm == "list" or norm.startswith(("list[", "List[")):
+            return {"type": "array"}
+        if norm == "dict" or norm.startswith(("dict[", "Dict[")):
+            return {"type": "object"}
         return {}
     if annotation is bool:
         return {"type": "boolean"}
@@ -95,6 +133,10 @@ def _analyze_fn(fn: Callable[..., Any]) -> Tuple[Optional[FrozenSet[str]], bool]
     return param_names, inspect.iscoroutinefunction(fn)
 
 
+def _key_to_path(key: str) -> str:
+    return key.replace(CMD_SEP, "/")
+
+
 @dataclass
 class _CommandEntry:
     name: str
@@ -102,31 +144,96 @@ class _CommandEntry:
     description: str
     input_schema: Dict[str, Any]
     output_schema: Dict[str, Any]
+    usage: str = ""
     origin: str = "local"
     raw: bool = False
     param_names: Optional[FrozenSet[str]] = field(default=None, repr=False)
     is_async: bool = field(default=False, repr=False)
 
     def to_meta(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "name": self.name,
             "description": self.description,
             "input_schema": self.input_schema,
             "output_schema": self.output_schema,
             "origin": self.origin,
         }
+        if self.usage:
+            out["usage"] = self.usage
+        return out
 
 
 _RemoteRunner = Callable[[str, Dict[str, Any]], Awaitable[Result]]
 
 
 class CommandRegistry:
-    """Command registry supporting CRUD, schema introspection, and bidirectional RPC."""
+    """Data-backed command registry projecting onto ``ve/factory/cmd`` (aligned with C++ ``ve::command``)."""
 
-    def __init__(self) -> None:
+    def __init__(self, root_getter: Callable[[], Data] = global_data.root) -> None:
+        self._root_getter = root_getter
         self._local: Dict[str, _CommandEntry] = {}
         self._remote: Dict[str, Dict[str, Tuple[_CommandEntry, _RemoteRunner]]] = {}
         self._listeners: List[Callable[[str, str, Optional[Dict[str, Any]]], None]] = []
+
+    def _factory_root(self, create: bool = True) -> Optional[Data]:
+        root = self._root_getter()
+        return root.at("ve/factory/cmd") if create else root.find("ve/factory/cmd")
+
+    def _sync_entry_to_data(self, entry: _CommandEntry) -> None:
+        f_root = self._factory_root(True)
+        assert f_root is not None
+        rel_path = _key_to_path(entry.name)
+        with batch():
+            node = f_root.at(rel_path)
+            node.update(entry.origin)
+            inst = node.at("instruction")
+            inst.update("description", entry.description)
+            if entry.usage:
+                inst.update("usage", entry.usage)
+            inst.at("input_schema").from_native(entry.input_schema, COPY_STRICT)
+            inst.at("output_schema").from_native(entry.output_schema, COPY_STRICT)
+
+    def _remove_entry_from_data(self, name: str) -> None:
+        f_root = self._factory_root(False)
+        if f_root is None:
+            return
+        rel_path = _key_to_path(name)
+        target = f_root.find(rel_path)
+        if target is None:
+            return
+        with batch():
+            parent = target.parent()
+            f_root.erase(rel_path)
+            while parent is not None and parent is not f_root and parent.empty() and parent.get() is None:
+                up = parent.parent()
+                if up is not None:
+                    up.take(parent)
+                parent = up
+
+    def _read_live_meta(self, entry: _CommandEntry) -> Dict[str, Any]:
+        base = entry.to_meta()
+        f_root = self._factory_root(False)
+        node = f_root.find(_key_to_path(entry.name)) if f_root is not None else None
+        inst = node.find("instruction") if node is not None else None
+        if inst is None:
+            return base
+        desc = inst.get("description")
+        usage = inst.get("usage")
+        in_node = inst.find("input_schema")
+        out_node = inst.find("output_schema")
+        in_schema = in_node.to_native() if in_node is not None else None
+        out_schema = out_node.to_native() if out_node is not None else None
+        if isinstance(desc, str):
+            base["description"] = desc
+        if isinstance(usage, str) and usage:
+            base["usage"] = usage
+        if isinstance(in_schema, dict):
+            base["input_schema"] = in_schema
+        if isinstance(out_schema, dict):
+            base["output_schema"] = out_schema
+        if node is not None and isinstance(node.get(), str):
+            base["origin"] = node.get()
+        return base
 
     def _notify(self, op: str, name: str, meta: Optional[Dict[str, Any]] = None) -> None:
         for fn in list(self._listeners):
@@ -150,6 +257,7 @@ class CommandRegistry:
         *,
         desc: str = "",
         description: str = "",
+        usage: str = "",
         input_schema: Optional[Dict[str, Any]] = None,
         output_schema: Optional[Dict[str, Any]] = None,
         raw: bool = False,
@@ -169,12 +277,14 @@ class CommandRegistry:
                 description=final_desc or (inspect.getdoc(func) or "").splitlines()[0] if inspect.getdoc(func) else final_desc,
                 input_schema=schema_in,
                 output_schema=output_schema or {"type": "object"},
+                usage=usage,
                 origin="local",
                 raw=raw,
                 param_names=param_names,
                 is_async=is_async,
             )
             self._local[key] = entry
+            self._sync_entry_to_data(entry)
             self._notify("update" if existed else "reg", key, entry.to_meta())
             return func
 
@@ -189,6 +299,7 @@ class CommandRegistry:
         *,
         desc: Optional[str] = None,
         description: Optional[str] = None,
+        usage: Optional[str] = None,
         input_schema: Optional[Dict[str, Any]] = None,
         output_schema: Optional[Dict[str, Any]] = None,
         raw: Optional[bool] = None,
@@ -201,23 +312,25 @@ class CommandRegistry:
                 key,
                 fn,
                 desc=description or desc or "",
+                usage=usage or "",
                 input_schema=input_schema,
                 output_schema=output_schema,
                 raw=bool(raw),
             )
             return True
+        cur_meta = self._read_live_meta(existing)
         new_fn = fn if fn is not None else existing.fn
         assert new_fn is not None
         new_raw = existing.raw if raw is None else raw
         new_desc = (
             description
             if description is not None
-            else (desc if desc is not None else existing.description)
+            else (desc if desc is not None else cur_meta.get("description", existing.description))
         )
         new_in = (
             input_schema
             if input_schema is not None
-            else (_infer_input_schema(new_fn) if (fn is not None and not new_raw) else existing.input_schema)
+            else (_infer_input_schema(new_fn) if (fn is not None and not new_raw) else cur_meta.get("input_schema", existing.input_schema))
         )
         param_names, is_async = (
             (None, inspect.iscoroutinefunction(new_fn)) if new_raw else _analyze_fn(new_fn)
@@ -227,13 +340,15 @@ class CommandRegistry:
             fn=new_fn,
             description=new_desc,
             input_schema=new_in,
-            output_schema=output_schema if output_schema is not None else existing.output_schema,
+            output_schema=output_schema if output_schema is not None else cur_meta.get("output_schema", existing.output_schema),
+            usage=usage if usage is not None else cur_meta.get("usage", existing.usage),
             origin="local",
             raw=new_raw,
             param_names=param_names,
             is_async=is_async,
         )
         self._local[key] = entry
+        self._sync_entry_to_data(entry)
         self._notify("update", key, entry.to_meta())
         return True
 
@@ -241,6 +356,11 @@ class CommandRegistry:
         if key not in self._local:
             return False
         del self._local[key]
+        picked = self._pick_remote(key)
+        if picked is not None:
+            self._sync_entry_to_data(picked[0])
+        else:
+            self._remove_entry_from_data(key)
         self._notify("unreg", key, None)
         return True
 
@@ -260,6 +380,7 @@ class CommandRegistry:
             description=meta.get("description", ""),
             input_schema=meta.get("input_schema", {"type": "object", "properties": {}}),
             output_schema=meta.get("output_schema", {"type": "object"}),
+            usage=meta.get("usage", ""),
             origin=origin,
         )
         by_origin = self._remote.get(name)
@@ -268,6 +389,8 @@ class CommandRegistry:
             by_origin = {}
             self._remote[name] = by_origin
         by_origin[origin] = (entry, runner)
+        if name not in self._local:
+            self._sync_entry_to_data(entry)
         self._notify("update" if existed else "reg", name, entry.to_meta())
 
     def _unreg_remote(self, name: str, origin: Optional[str] = None) -> None:
@@ -279,8 +402,14 @@ class CommandRegistry:
                 return
             del by_origin[origin]
             if by_origin:
+                if name not in self._local:
+                    nxt = self._pick_remote(name)
+                    if nxt is not None:
+                        self._sync_entry_to_data(nxt[0])
                 return
         del self._remote[name]
+        if name not in self._local:
+            self._remove_entry_from_data(name)
         self._notify("unreg", name, None)
 
     def _clear_remote_origin(self, origin: str) -> None:
@@ -317,15 +446,16 @@ class CommandRegistry:
 
     def describe(self, key: str) -> Optional[Dict[str, Any]]:
         if key in self._local:
-            return self._local[key].to_meta()
+            return self._read_live_meta(self._local[key])
         picked = self._pick_remote(key)
         if picked is not None:
-            return picked[0].to_meta()
+            return self._read_live_meta(picked[0])
         return None
 
     def clear(self) -> None:
         self._local.clear()
         self._remote.clear()
+        self._root_getter().erase("ve/factory/cmd")
 
     # --- execution ---
 
@@ -380,5 +510,24 @@ class CommandRegistry:
             return Result.fail(str(exc))
 
 
+class _VersionNamespace:
+    """Named version registry stored under ``ve/factory/version/<key>`` (aligned with C++ ``ve::version``)."""
+
+    @staticmethod
+    def reg(key: str, ver: int, root_getter: Callable[[], Data] = global_data.root) -> None:
+        root_getter().at(f"ve/factory/version/{_key_to_path(key)}").set(int(ver))
+
+    @staticmethod
+    def number(key: str, root_getter: Callable[[], Data] = global_data.root) -> int:
+        node = root_getter().find(f"ve/factory/version/{_key_to_path(key)}")
+        v = node.get() if node is not None else None
+        return int(v) if isinstance(v, int) and not isinstance(v, bool) else 0
+
+    @classmethod
+    def check(cls, key: str, min_api: int, root_getter: Callable[[], Data] = global_data.root) -> bool:
+        return cls.number(key, root_getter) >= min_api
+
+
+version = _VersionNamespace()
 command = CommandRegistry()
 cmd = command

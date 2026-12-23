@@ -1,9 +1,11 @@
 /**
- * Pure TypeScript VE Command layer — CRUD registry + schema + bidirectional RPC.
- * All internal maps and remote sync hooks are encapsulated via ES2022 `#private` slots.
+ * Pure TypeScript VE Command & Version Factory layer — aligned with C++ `ve/factory/*`:
+ *   - Registered commands project live onto `d("ve/factory/cmd/<path>/instruction/...")`
+ *   - Registered versions project live onto `d("ve/factory/version/<path>")`
+ *   - Internal maps and remote sync hooks use ES2022 `#private` slots.
  */
 
-import { Data, type Unsub } from "./data.js";
+import { COPY_STRICT, Data, batch, data as globalData, type Unsub } from "./data.js";
 
 export const CMD_SEP = ".";
 
@@ -35,19 +37,32 @@ export class Result<T = unknown> {
   }
 
   static fail<T = unknown>(
-    message: string = "",
-    code: number = Result.FAILED,
+    messageOrCode: string | number = "",
+    codeOrMessage: number | string = Result.FAILED,
     data: T = null as T
   ): Result<T> {
-    return new Result(code < 0 ? code : Result.FAILED, message, data);
+    if (typeof messageOrCode === "number") {
+      const c = messageOrCode < 0 ? messageOrCode : Result.FAILED;
+      const msg = typeof codeOrMessage === "string" ? codeOrMessage : "";
+      return new Result(c, msg, data);
+    }
+    const c = typeof codeOrMessage === "number" && codeOrMessage < 0 ? codeOrMessage : Result.FAILED;
+    return new Result(c, messageOrCode, data);
   }
 
   static accept<T = unknown>(
-    message: string = "",
-    code: number = Result.ACCEPTED,
+    messageOrCode: string | number = "",
+    codeOrMessage: number | string = Result.ACCEPTED,
     data: T = null as T
   ): Result<T> {
-    return new Result(code > 0 ? code : Result.ACCEPTED, message, data);
+    if (typeof messageOrCode === "number") {
+      const c = messageOrCode < 0 ? -messageOrCode : messageOrCode || Result.ACCEPTED;
+      const msg = typeof codeOrMessage === "string" ? codeOrMessage : "";
+      return new Result(c, msg, data);
+    }
+    const c =
+      typeof codeOrMessage === "number" && codeOrMessage > 0 ? codeOrMessage : Result.ACCEPTED;
+    return new Result(c, messageOrCode, data);
   }
 
   toJSON(): Record<string, unknown> {
@@ -61,6 +76,7 @@ export class Result<T = unknown> {
 export interface CommandMeta {
   name: string;
   description: string;
+  usage?: string;
   input_schema: Record<string, unknown>;
   output_schema: Record<string, unknown>;
   origin: string;
@@ -69,6 +85,7 @@ export interface CommandMeta {
 export interface CommandRegOptions {
   desc?: string;
   description?: string;
+  usage?: string;
   input_schema?: Record<string, unknown>;
   output_schema?: Record<string, unknown>;
   raw?: boolean;
@@ -100,7 +117,12 @@ export let _clearRemoteOrigin!: (reg: CommandRegistry, origin: string) => void;
 /** @internal */
 export let _listCommandMeta!: (reg: CommandRegistry, localOnly?: boolean) => CommandMeta[];
 
+function keyToPath(key: string): string {
+  return key.replaceAll(CMD_SEP, "/");
+}
+
 export class CommandRegistry {
+  #rootGetter: () => Data;
   #local = new Map<string, LocalEntry>();
   #remote = new Map<string, Map<string, { meta: CommandMeta; runner: _RemoteRunner }>>();
   #listeners: Array<(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta) => void> = [];
@@ -110,6 +132,73 @@ export class CommandRegistry {
     _unregRemoteCommand = (reg, name, origin) => reg.#unregRemote(name, origin);
     _clearRemoteOrigin = (reg, origin) => reg.#clearRemoteOrigin(origin);
     _listCommandMeta = (reg, localOnly = false) => reg.#listMeta(localOnly);
+  }
+
+  constructor(rootGetter: () => Data = globalData.root) {
+    this.#rootGetter = rootGetter;
+  }
+
+  #factoryRoot(create: boolean = true): Data | null {
+    const root = this.#rootGetter();
+    return create ? root.at("ve/factory/cmd") : root.find("ve/factory/cmd");
+  }
+
+  #syncToData(meta: CommandMeta): void {
+    const fRoot = this.#factoryRoot(true)!;
+    const relPath = keyToPath(meta.name);
+    batch(() => {
+      const node = fRoot.at(relPath);
+      node.update(meta.origin);
+      const inst = node.at("instruction");
+      inst.update("description", meta.description);
+      if (meta.usage !== undefined) {
+        inst.update("usage", meta.usage);
+      }
+      inst.at("input_schema").fromNative(meta.input_schema, COPY_STRICT);
+      inst.at("output_schema").fromNative(meta.output_schema, COPY_STRICT);
+    });
+  }
+
+  #removeFromData(name: string): void {
+    const fRoot = this.#factoryRoot(false);
+    if (!fRoot) return;
+    const relPath = keyToPath(name);
+    const target = fRoot.find(relPath);
+    if (!target) return;
+    batch(() => {
+      let parent = target.parent();
+      fRoot.erase(relPath);
+      while (parent && parent !== fRoot && parent.empty() && parent.get() === null) {
+        const up = parent.parent();
+        up?.take(parent);
+        parent = up;
+      }
+    });
+  }
+
+  #readLiveMeta(fallback: CommandMeta): CommandMeta {
+    const fRoot = this.#factoryRoot(false);
+    const node = fRoot?.find(keyToPath(fallback.name));
+    const inst = node?.find("instruction");
+    if (!inst) return fallback;
+    const desc = inst.get<string>("description");
+    const usage = inst.get<string>("usage");
+    const inSchema = inst.find("input_schema")?.toNative();
+    const outSchema = inst.find("output_schema")?.toNative();
+    return {
+      name: fallback.name,
+      description: typeof desc === "string" ? desc : fallback.description,
+      ...(typeof usage === "string" && usage ? { usage } : fallback.usage ? { usage: fallback.usage } : {}),
+      input_schema:
+        inSchema && typeof inSchema === "object" && !Array.isArray(inSchema)
+          ? (inSchema as Record<string, unknown>)
+          : fallback.input_schema,
+      output_schema:
+        outSchema && typeof outSchema === "object" && !Array.isArray(outSchema)
+          ? (outSchema as Record<string, unknown>)
+          : fallback.output_schema,
+      origin: typeof node?.get() === "string" ? (node.get() as string) : fallback.origin,
+    };
   }
 
   #notify(op: "reg" | "update" | "unreg", name: string, meta?: CommandMeta): void {
@@ -142,6 +231,7 @@ export class CommandRegistry {
     const meta: CommandMeta = {
       name: key,
       description: options.description ?? options.desc ?? "",
+      ...(options.usage ? { usage: options.usage } : {}),
       input_schema: options.input_schema ?? { type: "object", properties: {} },
       output_schema: options.output_schema ?? { type: "object" },
       origin: "local",
@@ -151,6 +241,7 @@ export class CommandRegistry {
       fn: fn as CommandHandler<any> | RawCommandHandler,
       raw: Boolean(options.raw),
     });
+    this.#syncToData(meta);
     this.#notify(existed ? "update" : "reg", key, meta);
     return this;
   }
@@ -167,11 +258,13 @@ export class CommandRegistry {
       this.reg(key, fn as CommandHandler<P>, options as Omit<CommandRegOptions, "raw">);
       return true;
     }
+    const curMeta = this.#readLiveMeta(existing.meta);
     const meta: CommandMeta = {
       name: key,
-      description: options.description ?? options.desc ?? existing.meta.description,
-      input_schema: options.input_schema ?? existing.meta.input_schema,
-      output_schema: options.output_schema ?? existing.meta.output_schema,
+      description: options.description ?? options.desc ?? curMeta.description,
+      ...((options.usage ?? curMeta.usage) ? { usage: options.usage ?? curMeta.usage } : {}),
+      input_schema: options.input_schema ?? curMeta.input_schema,
+      output_schema: options.output_schema ?? curMeta.output_schema,
       origin: "local",
     };
     this.#local.set(key, {
@@ -179,12 +272,16 @@ export class CommandRegistry {
       fn: (fn as CommandHandler<any> | RawCommandHandler) ?? existing.fn,
       raw: options.raw ?? existing.raw,
     });
+    this.#syncToData(meta);
     this.#notify("update", key, meta);
     return true;
   }
 
   unreg(key: string): boolean {
     if (!this.#local.delete(key)) return false;
+    const rem = this.#pickRemote(key);
+    if (rem) this.#syncToData(rem.meta);
+    else this.#removeFromData(key);
     this.#notify("unreg", key);
     return true;
   }
@@ -202,6 +299,7 @@ export class CommandRegistry {
     const fullMeta: CommandMeta = {
       name: meta.name,
       description: meta.description ?? "",
+      ...(meta.usage ? { usage: meta.usage } : {}),
       input_schema: meta.input_schema ?? { type: "object", properties: {} },
       output_schema: meta.output_schema ?? { type: "object" },
       origin,
@@ -213,6 +311,7 @@ export class CommandRegistry {
       this.#remote.set(meta.name, byOrigin);
     }
     byOrigin.set(origin, { meta: fullMeta, runner });
+    if (!this.#local.has(meta.name)) this.#syncToData(fullMeta);
     this.#notify(existed ? "update" : "reg", meta.name, fullMeta);
   }
 
@@ -221,9 +320,16 @@ export class CommandRegistry {
     if (!byOrigin) return;
     if (origin !== undefined) {
       if (!byOrigin.delete(origin)) return;
-      if (byOrigin.size > 0) return;
+      if (byOrigin.size > 0) {
+        if (!this.#local.has(name)) {
+          const next = this.#pickRemote(name);
+          if (next) this.#syncToData(next.meta);
+        }
+        return;
+      }
     }
     this.#remote.delete(name);
+    if (!this.#local.has(name)) this.#removeFromData(name);
     this.#notify("unreg", name);
   }
 
@@ -261,12 +367,16 @@ export class CommandRegistry {
   }
 
   describe(key: string): CommandMeta | null {
-    return this.#local.get(key)?.meta ?? this.#pickRemote(key)?.meta ?? null;
+    const base = this.#local.get(key)?.meta ?? this.#pickRemote(key)?.meta;
+    if (!base) return null;
+    return this.#readLiveMeta(base);
   }
 
   clear(): void {
     this.#local.clear();
     this.#remote.clear();
+    const root = this.#rootGetter();
+    root.erase("ve/factory/cmd");
   }
 
   // --- execution ---
@@ -304,6 +414,20 @@ export class CommandRegistry {
     }
   }
 }
+
+/** Named version registry stored under `ve/factory/version/<key>` (aligned with C++ `ve::version`). */
+export const version = {
+  reg(key: string, ver: number, rootGetter: () => Data = globalData.root): void {
+    rootGetter().at(`ve/factory/version/${keyToPath(key)}`).set(ver);
+  },
+  number(key: string, rootGetter: () => Data = globalData.root): number {
+    const v = rootGetter().find(`ve/factory/version/${keyToPath(key)}`)?.get();
+    return typeof v === "number" ? v : 0;
+  },
+  check(key: string, minApi: number, rootGetter: () => Data = globalData.root): boolean {
+    return this.number(key, rootGetter) >= minApi;
+  },
+};
 
 export const command = new CommandRegistry();
 export const cmd = command;

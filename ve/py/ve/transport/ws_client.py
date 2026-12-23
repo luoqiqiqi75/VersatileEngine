@@ -1,23 +1,48 @@
-"""Swappable WebSocket client transport for connecting Python VE to remote VE servers."""
+"""Swappable WebSocket client transport for connecting Python VE to remote VE servers.
+
+Aligned with C++ ``ve/client/...`` Data-tree configuration & runtime observability:
+  - Config lives at ``ve/client/data/ws/<linkKey>/config/{url,mount_path,subscribe_root,timeout_ms}``
+  - Runtime state lives at ``ve/client/data/ws/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,delta_ops_received}``
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Optional
 
 from ..command import CommandRegistry, Result, command as global_command
 from ..data import (
+    COPY_DEFAULT,
+    COPY_REMOVE,
     COPY_STRICT,
     COPY_UPDATE,
-    DATA_ACTIVATED,
     Data,
     DataEvent,
     batch,
     data as global_data,
     split_path,
 )
-from ..sync import _apply_delta, _decode_wire_tree, _event_to_delta
+from ..sync import _apply_delta, _decode_wire_tree, _event_to_delta, _is_local_ve_system_path
+
+
+def _sync_snapshot_preserving_local_ve(target: Data, incoming: Data, is_global_root: bool) -> None:
+    if not is_global_root:
+        target.copy(incoming, COPY_STRICT | COPY_UPDATE)
+        return
+    inc_entries = [(k, ch) for k, ch in incoming.child_entries() if k != "ve"]
+    inc_keys = {k for k, _ in inc_entries}
+    for k, cur_ch in list(target.child_entries()):
+        if k == "ve":
+            continue
+        if k not in inc_keys:
+            target.take(cur_ch)
+    for k, src_ch in inc_entries:
+        dst = target.find_key(k)
+        if dst is None:
+            dst = target.append(src_ch.name())
+        dst.copy(src_ch, COPY_DEFAULT | COPY_REMOVE | COPY_UPDATE)
+    target.update(incoming.get())
 
 
 class WsLink:
@@ -28,14 +53,16 @@ class WsLink:
         url: str,
         mount_path: str = "",
         *,
+        timeout_ms: Optional[int] = None,
         root_getter: Callable[[], Data] = global_data.root,
         registry: CommandRegistry = global_command,
     ) -> None:
-        self.url = url
         self.mount_path = "/".join(split_path(mount_path))
         self._root_getter = root_getter
         self._cmd = registry
-        self._origin = f"link:{self.mount_path or 'root'}:{id(self)}"
+        link_key = self.mount_path or "root"
+        self._link_path = f"ve/client/data/ws/{link_key}"
+        self._origin = f"link:{link_key}:{id(self)}"
         self._ws: Any = None
         self._recv_task: Optional[asyncio.Task[None]] = None
         self._next_id = 1
@@ -43,15 +70,70 @@ class WsLink:
         self._unsub_bubble: Optional[Callable[[], None]] = None
         self._unsub_cmd: Optional[Callable[[], None]] = None
         self._closed = False
+        self._bytes_sent = 0
+        self._bytes_received = 0
+        self._messages_received = 0
+        self._delta_ops_received = 0
+
+        cfg = self._config_node()
+        resolved_url = url or cfg.get("url") or ""
+        self.url = str(resolved_url)
+        pre_timeout = cfg.get("timeout_ms")
+        eff_timeout = (
+            timeout_ms
+            if timeout_ms is not None
+            else (int(pre_timeout) if isinstance(pre_timeout, (int, float)) and pre_timeout > 0 else 15000)
+        )
+        with batch():
+            cfg.update("url", self.url)
+            cfg.update("mount_path", self.mount_path)
+            cfg.update("timeout_ms", eff_timeout)
+            rt = self._runtime_node()
+            rt.update("connected", False)
+            rt.update("last_error", "")
+            rt.update("bytes_sent", 0)
+            rt.update("bytes_received", 0)
+            rt.update("messages_received", 0)
+            rt.update("delta_ops_received", 0)
+
+    def _config_node(self) -> Data:
+        return self._root_getter().at(f"{self._link_path}/config")
+
+    def _runtime_node(self) -> Data:
+        return self._root_getter().at(f"{self._link_path}/runtime")
+
+    def _timeout_seconds(self) -> float:
+        v = self._config_node().get("timeout_ms")
+        return float(v) / 1000.0 if isinstance(v, (int, float)) and v > 0 else 15.0
 
     def _mount_node(self) -> Data:
         root = self._root_getter()
         return root if not self.mount_path else root.at(self.mount_path)
 
-    async def connect(self, subscribe_root: bool = True) -> "WsLink":
+    async def connect(self, subscribe_root: Optional[bool] = None) -> "WsLink":
         import websockets
 
-        self._ws = await websockets.connect(self.url)
+        cfg = self._config_node()
+        live_url = str(cfg.get("url") or self.url)
+        pre_sub = cfg.get("subscribe_root")
+        eff_sub_root = (
+            subscribe_root
+            if subscribe_root is not None
+            else (pre_sub if isinstance(pre_sub, bool) else True)
+        )
+        cfg.update("subscribe_root", eff_sub_root)
+
+        try:
+            self._ws = await websockets.connect(live_url)
+        except Exception as exc:
+            self._runtime_node().update("last_error", str(exc))
+            raise
+
+        with batch():
+            rt = self._runtime_node()
+            rt.update("connected", True)
+            rt.update("last_error", "")
+
         self._recv_task = asyncio.create_task(self._recv_loop())
 
         mount_node = self._mount_node()
@@ -59,10 +141,9 @@ class WsLink:
         self._unsub_bubble = mount_node.on_activated(self._on_local_mutation)
         self._unsub_cmd = self._cmd.on_change(self._on_local_cmd_change)
 
-        # Announce our local commands to the server
         await self._send({"event": "cmd.sync", "commands": self._cmd._list_meta(local_only=True)})
 
-        if subscribe_root:
+        if eff_sub_root:
             await self.subscribe("")
         return self
 
@@ -85,13 +166,15 @@ class WsLink:
             except BaseException:
                 pass
             self._recv_task = None
+        self._runtime_node().update("connected", False)
 
     async def subscribe(self, remote_path: str = "", depth: int = -1, immediate: bool = True) -> None:
+        norm_remote = "/".join(split_path(remote_path))
         resp = await self._request(
             {
                 "op": "subscribe",
                 "params": {
-                    "path": remote_path,
+                    "path": norm_remote,
                     "depth": depth,
                     "immediate": immediate,
                     "delta": True,
@@ -99,10 +182,11 @@ class WsLink:
             }
         )
         data = resp.get("data") or {}
+        is_global_root = (not self.mount_path) and (not norm_remote)
         if "wire" in data:
             with batch(origin=self._origin):
-                target = self._mount_node() if not remote_path else self._mount_node().at(remote_path)
-                target.copy(_decode_wire_tree(data["wire"]), COPY_STRICT | COPY_UPDATE)
+                target = self._mount_node() if not norm_remote else self._mount_node().at(norm_remote)
+                _sync_snapshot_preserving_local_ve(target, _decode_wire_tree(data["wire"]), is_global_root)
 
     async def _call_remote_cmd(self, key: str, params: Dict[str, Any]) -> Result:
         resp = await self._request({"cmd": key, "params": params})
@@ -114,9 +198,12 @@ class WsLink:
 
     async def _send(self, payload: Dict[str, Any]) -> None:
         if self._ws is not None:
-            await self._ws.send(json.dumps(payload, ensure_ascii=False))
+            raw = json.dumps(payload, ensure_ascii=False)
+            self._bytes_sent += len(raw)
+            self._runtime_node().set("bytes_sent", self._bytes_sent)
+            await self._ws.send(raw)
 
-    async def _request(self, payload: Dict[str, Any], timeout: float = 15.0) -> Dict[str, Any]:
+    async def _request(self, payload: Dict[str, Any], timeout: Optional[float] = None) -> Dict[str, Any]:
         req_id = self._next_id
         self._next_id += 1
         msg = dict(payload)
@@ -124,10 +211,17 @@ class WsLink:
         fut: asyncio.Future[Dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._pending[req_id] = fut
         await self._send(msg)
-        return await asyncio.wait_for(fut, timeout=timeout)
+        eff_timeout = timeout if timeout is not None else self._timeout_seconds()
+        try:
+            return await asyncio.wait_for(fut, timeout=eff_timeout)
+        except Exception as exc:
+            self._runtime_node().update("last_error", str(exc))
+            raise
 
     def _on_local_mutation(self, ev: DataEvent) -> None:
         if ev.origin == self._origin or self._ws is None:
+            return
+        if _is_local_ve_system_path(ev.path):
             return
         delta = _event_to_delta(ev)
         if delta is None:
@@ -156,22 +250,28 @@ class WsLink:
         assert self._ws is not None
         try:
             async for raw in self._ws:
-                msg = json.loads(raw)
+                text = raw if isinstance(raw, str) else raw.decode("utf-8")
+                self._bytes_received += len(text)
+                self._messages_received += 1
+                rt = self._runtime_node()
+                rt.set("bytes_received", self._bytes_received)
+                rt.set("messages_received", self._messages_received)
+                msg = json.loads(text)
                 await self._handle_incoming(msg)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            self._runtime_node().update("last_error", str(exc))
+        finally:
+            self._runtime_node().update("connected", False)
 
     async def _handle_incoming(self, msg: Dict[str, Any]) -> None:
-        # 1. Response to our pending request
         if "code" in msg and "id" in msg and "cmd" not in msg and "op" not in msg:
             fut = self._pending.pop(msg["id"], None)
             if fut is not None and not fut.done():
                 fut.set_result(msg)
             return
 
-        # 2. Reverse RPC from server -> run our local command concurrently so nested RPC cannot deadlock
         if "cmd" in msg:
             async def _run_and_reply(m: Dict[str, Any]) -> None:
                 res = await self._cmd.run(m["cmd"], m.get("params") or {})
@@ -183,19 +283,26 @@ class WsLink:
             asyncio.create_task(_run_and_reply(msg))
             return
 
-        # 3. Push events
         ev = msg.get("event")
         if ev == "data.delta":
+            self._delta_ops_received += 1
+            self._runtime_node().set("delta_ops_received", self._delta_ops_received)
             _apply_delta(self._mount_node(), msg, origin=self._origin)
         elif ev == "data.batch":
+            ops = msg.get("ops", ())
+            self._delta_ops_received += len(ops)
+            self._runtime_node().set("delta_ops_received", self._delta_ops_received)
             with batch(origin=self._origin):
-                for op_item in msg.get("ops", ()):
+                for op_item in ops:
                     _apply_delta(self._mount_node(), op_item, origin=self._origin)
         elif ev in ("data.changed", "node.changed") and "data" in msg:
             p = "/".join(split_path(msg.get("path", "")))
+            is_global_root = (not self.mount_path) and (not p)
             with batch(origin=self._origin):
                 target = self._mount_node() if not p else self._mount_node().at(p)
-                target.from_native(msg["data"], COPY_STRICT | COPY_UPDATE)
+                tmp = Data(target.name())
+                tmp.from_native(msg["data"])
+                _sync_snapshot_preserving_local_ve(target, tmp, is_global_root)
         elif ev == "cmd.sync":
             self._cmd._clear_remote_origin(self._origin)
             for meta in msg.get("commands", ()):
@@ -211,11 +318,11 @@ class WsLink:
 _links: Dict[str, WsLink] = {}
 
 
-async def connect(url: str, subscribe_root: bool = True) -> WsLink:
+async def connect(url: str = "", subscribe_root: Optional[bool] = None) -> WsLink:
     return await mount("", url, subscribe_root=subscribe_root)
 
 
-async def mount(mount_path: str, url: str, subscribe_root: bool = True) -> WsLink:
+async def mount(mount_path: str, url: str = "", subscribe_root: Optional[bool] = None) -> WsLink:
     norm = "/".join(split_path(mount_path))
     if norm in _links:
         await _links[norm].close()

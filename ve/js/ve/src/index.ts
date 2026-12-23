@@ -35,6 +35,7 @@ export {
   Result,
   cmd,
   command,
+  version,
   type CommandHandler,
   type CommandMeta,
   type CommandRegOptions,
@@ -60,7 +61,7 @@ export {
 } from "./sync.js";
 
 import { Asset, a, asset } from "./asset.js";
-import { cmd, command, Result } from "./command.js";
+import { cmd, command, Result, version } from "./command.js";
 import { Data, batch, d, data } from "./data.js";
 import { schema } from "./schema.js";
 import { connect, mount, unmount } from "./sync.js";
@@ -74,6 +75,7 @@ const ve = {
   Asset,
   cmd,
   command,
+  version,
   schema,
   Result,
   batch,
