@@ -592,17 +592,12 @@ export class NodeClient {
 
   async subscribe(
     remotePath: string = "",
-    depthOrOpts: number | SubscribeOptions = {},
-    immediateArg?: boolean
+    options: SubscribeOptions = {}
   ): Promise<unknown> {
     const p = normPath(remotePath);
-    const opts: SubscribeOptions =
-      typeof depthOrOpts === "number"
-        ? { depth: depthOrOpts, immediate: immediateArg ?? true }
-        : depthOrOpts;
-    const depth = opts.depth ?? -1;
-    const immediate = opts.immediate ?? true;
-    const once = opts.once ?? false;
+    const depth = options.depth ?? -1;
+    const immediate = options.immediate ?? true;
+    const once = options.once ?? false;
     this.#subscriptions.set(p, { depth, once });
 
     const resp = await this.#request({

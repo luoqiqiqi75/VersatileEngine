@@ -10,7 +10,7 @@ Mirrors C++ ve::Asset BIN_HASH_THRESHOLD = 12 and unified VEBN v1 binary format:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, overload
 
 from .bin_format import BIN_HASH_THRESHOLD, decode_bin_records, encode_bin_tree
 from .data import Data, KEY_SEP, PATH_SEP, parse_key, split_path, to_key
@@ -253,22 +253,22 @@ class Asset:
     def empty(self) -> bool:
         return not self._children
 
-    def child(self, key_or_index: Union[int, str], overlap: int = 0) -> Optional["Asset"]:
+    def child(self, key: Union[int, str], overlap: int = 0) -> Optional["Asset"]:
         children = self._children
         if not children:
             return None
-        if isinstance(key_or_index, int):
-            idx = key_or_index
+        if isinstance(key, int) and not isinstance(key, bool):
+            idx = key
             if idx < 0:
                 idx += len(children)
             if 0 <= idx < len(children):
                 return children[idx]
             return None
-        if key_or_index == "":
+        if key == "":
             return self.child(overlap)
         named = self._named
         if named is not None:
-            slot = named.get(key_or_index)
+            slot = named.get(key)
             if slot is None:
                 return None
             if type(slot) is Asset:
@@ -281,13 +281,13 @@ class Asset:
         mnames = self._mount_names
         if overlap == 0:
             for i, ch in enumerate(children):
-                if (mnames[i] if mnames is not None else ch._name) == key_or_index:
+                if (mnames[i] if mnames is not None else ch._name) == key:
                     return ch
             return None
         if overlap > 0:
             seen = 0
             for i, ch in enumerate(children):
-                if (mnames[i] if mnames is not None else ch._name) == key_or_index:
+                if (mnames[i] if mnames is not None else ch._name) == key:
                     if seen == overlap:
                         return ch
                     seen += 1
@@ -295,39 +295,56 @@ class Asset:
         target = -1 - overlap
         for i in range(len(children) - 1, -1, -1):
             ch = children[i]
-            if (mnames[i] if mnames is not None else ch._name) == key_or_index:
+            if (mnames[i] if mnames is not None else ch._name) == key:
                 if target == 0:
                     return ch
                 target -= 1
         return None
 
+    @overload
+    def children(self, name: str) -> List["Asset"]: ...
+
+    @overload
+    def children(self, offset: int = 0, limit: int = -1) -> List["Asset"]: ...
+
     def children(
         self,
-        name_or_offset: Union[str, int] = 0,
+        *args: Any,
+        name: Optional[str] = None,
+        offset: int = 0,
         limit: int = -1,
     ) -> List["Asset"]:
         children = self._children
         if not children:
             return []
-        if isinstance(name_or_offset, str):
-            if name_or_offset == "" or self._named is None:
+        if args:
+            if len(args) == 1 and isinstance(args[0], str):
+                name = args[0]
+            elif len(args) == 1:
+                offset = args[0]
+            elif len(args) == 2:
+                offset, limit = args
+            else:
+                raise TypeError(f"children() takes 0 to 2 positional arguments ({len(args)} given)")
+        if name is not None:
+            if name == "" or self._named is None:
                 mnames = self._mount_names
                 if mnames is not None:
-                    return [children[i] for i in range(len(children)) if mnames[i] == name_or_offset]
-                return [c for c in children if c._name == name_or_offset]
-            slot = self._named.get(name_or_offset)
+                    return [children[i] for i in range(len(children)) if mnames[i] == name]
+                return [c for c in children if c._name == name]
+            slot = self._named.get(name)
             if slot is None:
                 return []
             return [slot] if type(slot) is Asset else list(slot)
         if limit == 0:
             return []
         n = len(children)
-        offset = name_or_offset + n if name_or_offset < 0 else name_or_offset
-        if offset < 0 or offset >= n:
+        start = offset + n if offset < 0 else offset
+        if start < 0 or start >= n:
             return []
         if limit < 0:
-            return list(children[offset:])
-        return list(children[offset : offset + limit])
+            return list(children[start:])
+        return list(children[start : start + limit])
 
     def child_entries(self, offset: int = 0, limit: int = -1) -> List[Tuple[str, "Asset"]]:
         children = self._children
@@ -440,21 +457,21 @@ class Asset:
 
     def at(
         self,
-        path_or_index: Union[str, int],
+        path: Union[str, int],
         overlap: int = 0,
         path_sep: str = PATH_SEP,
         key_sep: str = KEY_SEP,
     ) -> Optional["Asset"]:
-        if isinstance(path_or_index, int):
-            return self.child(path_or_index)
+        if isinstance(path, int) and not isinstance(path, bool):
+            return self.child(path)
         if overlap != 0:
-            return self.child(path_or_index, overlap)
-        return self.find(path_or_index, path_sep, key_sep)
+            return self.child(path, overlap)
+        return self.find(path, path_sep, key_sep)
 
     def has(self, target: Union[str, int, "Asset"], overlap: int = 0) -> bool:
         if isinstance(target, Asset):
             return self.index_of(target) >= 0
-        if isinstance(target, int):
+        if isinstance(target, int) and not isinstance(target, bool):
             return self.child(target) is not None
         if overlap != 0:
             return self.child(target, overlap) is not None
@@ -462,18 +479,18 @@ class Asset:
 
     def get(
         self,
-        path_or_index: Optional[Union[str, int]] = None,
+        path: Optional[Union[str, int]] = None,
         overlap: int = 0,
         default: Any = None,
     ) -> Any:
-        if path_or_index is None:
+        if path is None:
             return default if self._value is None else self._value
-        if isinstance(path_or_index, int):
-            ch = self.child(path_or_index)
+        if isinstance(path, int) and not isinstance(path, bool):
+            ch = self.child(path)
         elif overlap != 0:
-            ch = self.child(path_or_index, overlap)
+            ch = self.child(path, overlap)
         else:
-            ch = self.find(path_or_index)
+            ch = self.find(path)
         if ch is None or ch._value is None:
             return default
         return ch._value

@@ -265,8 +265,10 @@ def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
     assert d("ve/factory/cmd/demo", False) is None
 
     # 2. Concise API surface (no mechanical at_key/at_path/find_key/reserve bloat) + root/parent(level)/cd
-    assert Result.fail(-3, "not found").code == -3
-    assert Result.fail(-3, "not found").message == "not found"
+    assert Result.fail("not found", -3).code == -3
+    assert Result.fail("not found", -3).message == "not found"
+    assert Result.fail("bad", -5, {"k": 1}).data == {"k": 1}
+    assert Result.accept("queued", 2).code == 2
     nav_shard = Asset.from_native({"a": 10, "b": {"sub": 25}, "c": 30}, "nav")
     assert nav_shard.first().name() == "a"
     assert nav_shard.last().name() == "c"

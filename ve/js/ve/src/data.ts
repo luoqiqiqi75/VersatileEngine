@@ -302,16 +302,16 @@ export class Data {
     return !this.#children || this.#children.length === 0;
   }
 
-  child(keyOrIndex: number | string, overlap: number = 0): Data | null {
+  child(key: number | string, overlap: number = 0): Data | null {
     const children = this.#children;
     if (!children || children.length === 0) return null;
-    if (typeof keyOrIndex === "number") {
-      const idx = keyOrIndex < 0 ? keyOrIndex + children.length : keyOrIndex;
+    if (typeof key === "number") {
+      const idx = key < 0 ? key + children.length : key;
       return idx >= 0 && idx < children.length ? children[idx] : null;
     }
-    if (keyOrIndex === "") return this.child(overlap);
+    if (key === "") return this.child(overlap);
     const map = this.#ensureIndex();
-    const slot = map?.get(keyOrIndex);
+    const slot = map?.get(key);
     if (slot === undefined) return null;
     if (typeof slot === "number") {
       return overlap === 0 || overlap === -1 ? children[slot] : null;
@@ -320,19 +320,24 @@ export class Data {
     return ov >= 0 && ov < slot.length ? children[slot[ov]] : null;
   }
 
-  children(nameOrOffset: string | number = 0, limit: number = -1): Data[] {
+  children(name: string): Data[];
+  children(offset?: number, limit?: number): Data[];
+  children(...args: [string] | [number?, number?]): Data[] {
     const children = this.#children;
     if (!children || children.length === 0) return [];
-    if (typeof nameOrOffset === "string") {
-      if (nameOrOffset === "") return children.filter((c) => c.#name === "");
+    if (typeof args[0] === "string") {
+      const name = args[0];
+      if (name === "") return children.filter((c) => c.#name === "");
       const map = this.#ensureIndex();
-      const slot = map?.get(nameOrOffset);
+      const slot = map?.get(name);
       if (slot === undefined) return [];
       return typeof slot === "number" ? [children[slot]] : slot.map((i) => children[i]);
     }
+    const rawOffset = args[0] ?? 0;
+    const limit = args[1] ?? -1;
     if (limit === 0) return [];
     const n = children.length;
-    const offset = nameOrOffset < 0 ? n + nameOrOffset : nameOrOffset;
+    const offset = rawOffset < 0 ? n + rawOffset : rawOffset;
     if (offset < 0 || offset >= n) return [];
     return limit < 0 ? children.slice(offset) : children.slice(offset, offset + limit);
   }
@@ -448,27 +453,27 @@ export class Data {
     return !name ? this.child(idx) : this.child(name, idx);
   }
 
-  #atKey(keyOrIndex: number | string, overlap: number = 0, keySep: string = KEY_SEP): Data {
-    if (typeof keyOrIndex === "number") {
-      const existing = this.child(keyOrIndex);
+  #atKey(key: number | string, overlap: number = 0, keySep: string = KEY_SEP): Data {
+    if (typeof key === "number") {
+      const existing = this.child(key);
       if (existing) return existing;
-      if (keyOrIndex < 0) return null as unknown as Data;
+      if (key < 0) return null as unknown as Data;
       const curCnt = this.#children ? this.#children.length : 0;
-      this.append("", keyOrIndex - curCnt);
-      return this.#children![keyOrIndex];
+      this.append("", key - curCnt);
+      return this.#children![key];
     }
-    if (overlap === 0 && keyOrIndex.indexOf(keySep) === -1) {
+    if (overlap === 0 && key.indexOf(keySep) === -1) {
       const children = this.#children;
       if (children && children.length > 0) {
         const map = this.#indexDirty ? this.#ensureIndex() : this.#nameIndex;
-        const slot = map?.get(keyOrIndex);
+        const slot = map?.get(key);
         if (slot !== undefined) {
           return typeof slot === "number" ? children[slot] : children[slot[0]];
         }
       }
-      return this.append(keyOrIndex);
+      return this.append(key);
     }
-    const [name, idx] = overlap !== 0 ? [keyOrIndex, overlap] : parseKey(keyOrIndex, keySep);
+    const [name, idx] = overlap !== 0 ? [key, overlap] : parseKey(key, keySep);
     if (!name) {
       return this.#atKey(idx, 0, keySep);
     }
@@ -510,22 +515,22 @@ export class Data {
   }
 
   at(
-    pathOrIndex: string | number,
+    path: string | number,
     overlap: number = 0,
     pathSep: string = PATH_SEP,
     keySep: string = KEY_SEP
   ): Data {
-    if (typeof pathOrIndex === "number") return this.#atKey(pathOrIndex);
-    if (overlap !== 0) return this.#atKey(pathOrIndex, overlap, keySep);
-    const len = pathOrIndex.length;
+    if (typeof path === "number") return this.#atKey(path);
+    if (overlap !== 0) return this.#atKey(path, overlap, keySep);
+    const len = path.length;
     if (len === 0) return this;
     let cur: Data = this;
     let start = 0;
     while (start < len) {
-      let end = pathOrIndex.indexOf(pathSep, start);
+      let end = path.indexOf(pathSep, start);
       if (end === -1) end = len;
       if (end > start) {
-        const seg = start === 0 && end === len ? pathOrIndex : pathOrIndex.slice(start, end);
+        const seg = start === 0 && end === len ? path : path.slice(start, end);
         cur = cur.#atKey(seg, 0, keySep);
       }
       start = end + 1;
@@ -535,12 +540,12 @@ export class Data {
 
   // --- value get / set / update ---
 
-  get<T = unknown>(pathOrIndex?: string | number, overlap: number = 0): T {
-    if (pathOrIndex === undefined) return this.#value as T;
+  get<T = unknown>(path?: string | number, overlap: number = 0): T {
+    if (path === undefined) return this.#value as T;
     let ch: Data | null;
-    if (typeof pathOrIndex === "number") ch = this.child(pathOrIndex);
-    else if (overlap !== 0) ch = this.child(pathOrIndex, overlap);
-    else ch = this.find(pathOrIndex);
+    if (typeof path === "number") ch = this.child(path);
+    else if (overlap !== 0) ch = this.child(path, overlap);
+    else ch = this.find(path);
     return (ch ? ch.#value : null) as T;
   }
 
@@ -577,11 +582,13 @@ export class Data {
 
   // --- child mutations (single + batch insert, C++-aligned overlap) ---
 
-  insert(childOrChildren: Data | readonly Data[], index: number = -1): boolean {
-    if (Array.isArray(childOrChildren)) {
-      return this.#insertBatch(childOrChildren, index);
+  insert(child: Data, index?: number): boolean;
+  insert(children: readonly Data[], index?: number): boolean;
+  insert(target: Data | readonly Data[], index: number = -1): boolean {
+    if (Array.isArray(target)) {
+      return this.#insertBatch(target, index);
     }
-    const child = childOrChildren as Data;
+    const child = target as Data;
     if (!child || child === this || (child.#children && child.isAncestorOf(this))) return false;
     if (child.#parent) child.#parent.take(child);
 
@@ -708,9 +715,9 @@ export class Data {
 
   append(name?: string, overlap?: number): Data;
   append(overlap: number): Data;
-  append(nameOrOverlap: string | number = "", overlap: number = 0): Data {
-    const name = typeof nameOrOverlap === "number" ? "" : nameOrOverlap;
-    const ov = typeof nameOrOverlap === "number" ? nameOrOverlap : overlap;
+  append(...args: [string?, number?] | [number]): Data {
+    const name = typeof args[0] === "number" ? "" : (args[0] ?? "");
+    const ov = typeof args[0] === "number" ? args[0] : (args[1] ?? 0);
     if (ov < 0) return null as unknown as Data;
     if (ov === 0) {
       const node = new Data(name);
@@ -1150,23 +1157,26 @@ export class Data {
   once(signal?: number): Promise<DataEvent>;
   once(fn: Listener): Unsub;
   once(signal: number, fn: Listener): Unsub;
-  once(signalOrFn: number | Listener = DATA_CHANGED, fn?: Listener): Promise<DataEvent> | Unsub {
-    if (typeof signalOrFn === "function") {
+  once(...args: [number?] | [Listener] | [number, Listener]): Promise<DataEvent> | Unsub {
+    if (typeof args[0] === "function") {
+      const cb = args[0];
       const unsub = this.on(DATA_CHANGED, (ev) => {
         unsub();
-        signalOrFn(ev);
+        cb(ev);
       });
       return unsub;
     }
+    const signal = args[0] ?? DATA_CHANGED;
+    const fn = args[1];
     if (typeof fn === "function") {
-      const unsub = this.on(signalOrFn, (ev) => {
+      const unsub = this.on(signal, (ev) => {
         unsub();
         fn(ev);
       });
       return unsub;
     }
     return new Promise<DataEvent>((resolve) => {
-      const unsub = this.on(signalOrFn, (ev) => {
+      const unsub = this.on(signal, (ev) => {
         unsub();
         resolve(ev);
       });

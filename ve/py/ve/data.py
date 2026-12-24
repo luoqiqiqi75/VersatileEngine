@@ -61,7 +61,6 @@ COPY_DEFAULT = CopyFlag.DEFAULT
 COPY_STRICT = CopyFlag.STRICT
 
 _EMPTY_CHILDREN: Tuple["Data", ...] = ()
-_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -327,23 +326,23 @@ class Data:
     def empty(self) -> bool:
         return not self._children
 
-    def child(self, key_or_index: Union[int, str], overlap: int = 0) -> Optional["Data"]:
+    def child(self, key: Union[int, str], overlap: int = 0) -> Optional["Data"]:
         children = self._children
         if not children:
             return None
-        if isinstance(key_or_index, int):
-            idx = key_or_index
+        if isinstance(key, int) and not isinstance(key, bool):
+            idx = key
             if idx < 0:
                 idx += len(children)
             if 0 <= idx < len(children):
                 return children[idx]
             return None
-        if key_or_index == "":
+        if key == "":
             return self.child(overlap)
         nidx = self._ensure_index()
         if nidx is None:
             return None
-        slot = nidx.get(key_or_index)
+        slot = nidx.get(key)
         if slot is None:
             return None
         if type(slot) is int:
@@ -354,33 +353,50 @@ class Data:
             return children[slot[overlap]]
         return None
 
+    @overload
+    def children(self, name: str) -> List["Data"]: ...
+
+    @overload
+    def children(self, offset: int = 0, limit: int = -1) -> List["Data"]: ...
+
     def children(
         self,
-        name_or_offset: Union[str, int] = 0,
+        *args: Any,
+        name: Optional[str] = None,
+        offset: int = 0,
         limit: int = -1,
     ) -> List["Data"]:
         children = self._children
         if not children:
             return []
-        if isinstance(name_or_offset, str):
-            if name_or_offset == "":
+        if args:
+            if len(args) == 1 and isinstance(args[0], str):
+                name = args[0]
+            elif len(args) == 1:
+                offset = args[0]
+            elif len(args) == 2:
+                offset, limit = args
+            else:
+                raise TypeError(f"children() takes 0 to 2 positional arguments ({len(args)} given)")
+        if name is not None:
+            if name == "":
                 return [c for c in children if c._name == ""]
             nidx = self._ensure_index()
             if nidx is None:
                 return []
-            slot = nidx.get(name_or_offset)
+            slot = nidx.get(name)
             if slot is None:
                 return []
             return [children[slot]] if type(slot) is int else [children[i] for i in slot]
         if limit == 0:
             return []
         n = len(children)
-        offset = name_or_offset + n if name_or_offset < 0 else name_or_offset
-        if offset < 0 or offset >= n:
+        start = offset + n if offset < 0 else offset
+        if start < 0 or start >= n:
             return []
         if limit < 0:
-            return list(children[offset:])
-        return list(children[offset : offset + limit])
+            return list(children[start:])
+        return list(children[start : start + limit])
 
     def child_entries(self, offset: int = 0, limit: int = -1) -> List[Tuple[str, "Data"]]:
         children = self._children
@@ -491,32 +507,32 @@ class Data:
         name, idx = parse_key(key, key_sep)
         return self.child(idx) if not name else self.child(name, idx)
 
-    def _at_key(self, key_or_index: Union[int, str], overlap: int = 0, key_sep: str = KEY_SEP) -> "Data":
-        if isinstance(key_or_index, int):
-            existing = self.child(key_or_index)
+    def _at_key(self, key: Union[int, str], overlap: int = 0, key_sep: str = KEY_SEP) -> "Data":
+        if isinstance(key, int) and not isinstance(key, bool):
+            existing = self.child(key)
             if existing is not None:
                 return existing
-            if key_or_index < 0:
-                raise IndexError(f"negative index out of range: {key_or_index}")
+            if key < 0:
+                raise IndexError(f"negative index out of range: {key}")
             cur_cnt = len(self._children) if self._children else 0
-            self.append("", key_or_index - cur_cnt)
+            self.append("", key - cur_cnt)
             assert self._children is not None
-            return self._children[key_or_index]
-        if overlap == 0 and key_sep not in key_or_index:
+            return self._children[key]
+        if overlap == 0 and key_sep not in key:
             children = self._children
             if children:
                 nidx = self._name_index if not self._index_dirty else self._ensure_index()
                 if nidx is not None:
-                    slot = nidx.get(key_or_index)
+                    slot = nidx.get(key)
                     if slot is not None:
                         return children[slot] if type(slot) is int else children[slot[0]]
-            created = self.append(key_or_index)
+            created = self.append(key)
             assert created is not None
             return created
         if overlap != 0:
-            name, idx = key_or_index, overlap
+            name, idx = key, overlap
         else:
-            name, idx = parse_key(key_or_index, key_sep)
+            name, idx = parse_key(key, key_sep)
         if not name:
             return self._at_key(idx, 0, key_sep)
         existing = self.child(name, idx)
@@ -557,19 +573,19 @@ class Data:
 
     def at(
         self,
-        path_or_index: Union[str, int],
+        path: Union[str, int],
         overlap: int = 0,
         path_sep: str = PATH_SEP,
         key_sep: str = KEY_SEP,
     ) -> "Data":
-        if isinstance(path_or_index, int):
-            return self._at_key(path_or_index)
+        if isinstance(path, int) and not isinstance(path, bool):
+            return self._at_key(path)
         if overlap != 0:
-            return self._at_key(path_or_index, overlap, key_sep)
-        if not path_or_index:
+            return self._at_key(path, overlap, key_sep)
+        if not path:
             return self
         cur: Data = self
-        for seg in path_or_index.split(path_sep):
+        for seg in path.split(path_sep):
             if seg:
                 cur = cur._at_key(seg, 0, key_sep)
         return cur
@@ -578,51 +594,77 @@ class Data:
 
     def get(
         self,
-        path_or_index: Optional[Union[str, int]] = None,
+        path: Optional[Union[str, int]] = None,
         overlap: int = 0,
         default: Any = None,
     ) -> Any:
-        if path_or_index is None:
+        if path is None:
             return default if self._value is None else self._value
-        if isinstance(path_or_index, int):
-            ch = self.child(path_or_index)
+        if isinstance(path, int) and not isinstance(path, bool):
+            ch = self.child(path)
         elif overlap != 0:
-            ch = self.child(path_or_index, overlap)
+            ch = self.child(path, overlap)
         else:
-            ch = self.find(path_or_index)
+            ch = self.find(path)
         if ch is None or ch._value is None:
             return default
         return ch._value
 
-    def set(self, path_or_value: Any, value: Any = _UNSET) -> "Data":
-        if value is _UNSET:
+    @overload
+    def set(self, value: Any) -> "Data": ...
+
+    @overload
+    def set(self, path: Union[str, int], value: Any) -> "Data": ...
+
+    def set(self, *args: Any) -> "Data":
+        if len(args) == 1:
+            value = args[0]
             old = self._value
-            self._value = path_or_value
+            self._value = value
             if self._should_emit(DATA_CHANGED):
                 self._emit_change(DATA_CHANGED, "set", value=self._value, old_value=old)
             return self
-        target = self.at(path_or_value)
-        target.set(value)
-        return self
+        if len(args) == 2:
+            path, value = args
+            target = self.at(path)
+            target.set(value)
+            return self
+        raise TypeError(f"set() takes 1 or 2 positional arguments ({len(args)} given)")
 
-    def update(self, path_or_value: Any, value: Any = _UNSET) -> bool:
-        if value is _UNSET:
-            if _values_equal(self._value, path_or_value):
+    @overload
+    def update(self, value: Any) -> bool: ...
+
+    @overload
+    def update(self, path: Union[str, int], value: Any) -> bool: ...
+
+    def update(self, *args: Any) -> bool:
+        if len(args) == 1:
+            value = args[0]
+            if _values_equal(self._value, value):
                 return False
             old = self._value
-            self._value = path_or_value
+            self._value = value
             if self._should_emit(DATA_CHANGED):
                 self._emit_change(DATA_CHANGED, "set", value=self._value, old_value=old)
             return True
-        target = self.at(path_or_value)
-        return target.update(value)
+        if len(args) == 2:
+            path, value = args
+            target = self.at(path)
+            return target.update(value)
+        raise TypeError(f"update() takes 1 or 2 positional arguments ({len(args)} given)")
 
     # --- child mutations (single + batch insert, C++-aligned overlap) ---
 
-    def insert(self, child_or_children: Union["Data", Sequence["Data"]], index: int = -1) -> bool:
-        if not isinstance(child_or_children, Data):
-            return self._insert_batch(child_or_children, index)
-        child = child_or_children
+    @overload
+    def insert(self, child: "Data", index: int = -1) -> bool: ...
+
+    @overload
+    def insert(self, children: Sequence["Data"], index: int = -1) -> bool: ...
+
+    def insert(self, target: Union["Data", Sequence["Data"]], index: int = -1) -> bool:
+        if not isinstance(target, Data):
+            return self._insert_batch(target, index)
+        child = target
         if child is None or child is self or (child._children and child.is_ancestor_of(self)):
             return False
         if child._parent is not None:
@@ -742,20 +784,31 @@ class Data:
             )
         return True
 
-    def append(self, name: Union[str, int] = "", overlap: int = 0) -> Optional["Data"]:
-        if isinstance(name, int):
-            real_name = ""
-            ov = name
-        else:
-            real_name = name
-            ov = overlap
-        if ov < 0:
+    @overload
+    def append(self, name: str = "", overlap: int = 0) -> Optional["Data"]: ...
+
+    @overload
+    def append(self, overlap: int) -> Optional["Data"]: ...
+
+    def append(self, *args: Any, name: Optional[str] = None, overlap: int = 0) -> Optional["Data"]:
+        if args:
+            if len(args) == 1:
+                if isinstance(args[0], int) and not isinstance(args[0], bool):
+                    overlap = args[0]
+                else:
+                    name = args[0]
+            elif len(args) == 2:
+                name, overlap = args
+            else:
+                raise TypeError(f"append() takes 0 to 2 positional arguments ({len(args)} given)")
+        real_name = "" if name is None else name
+        if overlap < 0:
             return None
-        if ov == 0:
+        if overlap == 0:
             node = Data(real_name)
             self.insert(node, -1)
             return node
-        batch_nodes = [Data(real_name) for _ in range(1 + ov)]
+        batch_nodes = [Data(real_name) for _ in range(1 + overlap)]
         self.insert(batch_nodes, -1)
         return batch_nodes[0]
 
@@ -1156,9 +1209,19 @@ class Data:
 
     connect = on
 
+    @overload
+    def once(self, signal: int = DATA_CHANGED) -> "asyncio.Future[DataEvent]": ...
+
+    @overload
+    def once(self, fn: Callable[..., Any]) -> Callable[[], None]: ...
+
+    @overload
+    def once(self, signal: int, fn: Callable[..., Any]) -> Callable[[], None]: ...
+
     def once(
         self,
-        signal_or_fn: Union[int, Callable[..., Any]] = DATA_CHANGED,
+        *args: Any,
+        signal: Optional[int] = None,
         fn: Optional[Callable[..., Any]] = None,
     ) -> Union[Callable[[], None], "asyncio.Future[DataEvent]"]:
         """Wait for or subscribe once to a signal (defaults to DATA_CHANGED).
@@ -1166,14 +1229,19 @@ class Data:
         - ``ev = await node.once()`` / ``await node.once(DATA_ADDED)`` -> Future[DataEvent]
         - ``unsub = node.once(fn)`` / ``node.once(DATA_ADDED, fn)`` -> unsubscribe callback
         """
-        if callable(signal_or_fn):
-            cb = signal_or_fn
-            sig = DATA_CHANGED
-        elif fn is not None:
-            cb = fn
-            sig = signal_or_fn
-        else:
-            sig = signal_or_fn
+        if args:
+            if len(args) == 1:
+                if callable(args[0]):
+                    fn = args[0]
+                else:
+                    signal = args[0]
+            elif len(args) == 2:
+                signal, fn = args
+            else:
+                raise TypeError(f"once() takes 0 to 2 positional arguments ({len(args)} given)")
+
+        sig = DATA_CHANGED if signal is None else signal
+        if fn is None:
             loop = asyncio.get_running_loop()
             fut: asyncio.Future[DataEvent] = loop.create_future()
 
@@ -1181,16 +1249,17 @@ class Data:
                 if not fut.done():
                     fut.set_result(ev)
 
-            unsub_fut = self.once(sig, _resolve)  # type: ignore[assignment]
-            fut.add_done_callback(lambda _: unsub_fut())  # type: ignore[misc]
+            unsub_fut = self.once(sig, _resolve)
+            fut.add_done_callback(lambda _: unsub_fut())
             return fut
 
+        cb = fn
         unsub_ref: List[Callable[[], None]] = []
 
-        def wrapper(*args: Any) -> None:
+        def wrapper(*cb_args: Any) -> None:
             if unsub_ref:
                 unsub_ref[0]()
-            cb(*args)
+            cb(*cb_args)
 
         unsub = self.on(sig, wrapper)
         unsub_ref.append(unsub)

@@ -43,30 +43,22 @@ class Result:
     @classmethod
     def fail(
         cls,
-        message_or_code: Union[str, int] = "",
-        code: Union[int, str] = FAILED,
+        message: str = "",
+        code: int = FAILED,
         data: Any = None,
     ) -> "Result":
-        if isinstance(message_or_code, int) and not isinstance(message_or_code, bool):
-            c = message_or_code if message_or_code < 0 else cls.FAILED
-            msg = code if isinstance(code, str) else ""
-            return cls(c, msg, data)
-        c = code if isinstance(code, int) and code < 0 else cls.FAILED
-        return cls(c, str(message_or_code), data)
+        c = code if isinstance(code, int) and not isinstance(code, bool) and code < 0 else cls.FAILED
+        return cls(c, message, data)
 
     @classmethod
     def accept(
         cls,
-        message_or_code: Union[str, int] = "",
-        code: Union[int, str] = ACCEPTED,
+        message: str = "",
+        code: int = ACCEPTED,
         data: Any = None,
     ) -> "Result":
-        if isinstance(message_or_code, int) and not isinstance(message_or_code, bool):
-            c = -message_or_code if message_or_code < 0 else (message_or_code or cls.ACCEPTED)
-            msg = code if isinstance(code, str) else ""
-            return cls(c, msg, data)
-        c = code if isinstance(code, int) and code > 0 else cls.ACCEPTED
-        return cls(c, str(message_or_code), data)
+        c = code if isinstance(code, int) and not isinstance(code, bool) and code > 0 else cls.ACCEPTED
+        return cls(c, message, data)
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {"code": self.code}
@@ -479,7 +471,7 @@ class CommandRegistry:
             return await runner(key, merged)
         if key == "search":
             return self._run_builtin_search(merged)
-        return Result.fail(-3, f"command not found: {key}")
+        return Result.fail(f"command not found: {key}", -3)
 
     async def batch(
         self,
@@ -502,7 +494,7 @@ class CommandRegistry:
         base_root = self._root_getter()
         start_node = base_root if not root_path else base_root.find(root_path)
         if start_node is None:
-            return Result.fail(-3, f"not found: {root_path}")
+            return Result.fail(f"not found: {root_path}", -3)
         try:
             matches = start_node.search(
                 pattern,
@@ -513,7 +505,7 @@ class CommandRegistry:
             )
             return Result.ok({"matches": matches, "count": len(matches)})
         except ValueError as exc:
-            return Result.fail(-2, str(exc))
+            return Result.fail(str(exc), -2)
 
     async def _run_local(self, entry: _CommandEntry, params: Dict[str, Any]) -> Result:
         fn = entry.fn

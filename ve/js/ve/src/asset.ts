@@ -296,12 +296,12 @@ export class Asset {
     return this.#children.length === 0;
   }
 
-  child(keyOrIndex: number | string, overlap: number = 0): Asset | null {
-    if (typeof keyOrIndex === "string") {
-      if (keyOrIndex.length === 0) return this.child(overlap);
+  child(key: number | string, overlap: number = 0): Asset | null {
+    if (typeof key === "string") {
+      if (key.length === 0) return this.child(overlap);
       const named = this.#named;
       if (named !== null) {
-        const slot = named.get(keyOrIndex);
+        const slot = named.get(key);
         if (slot === undefined) return null;
         if (!this.#hasOverlap || !Array.isArray(slot)) {
           return overlap === 0 || overlap === -1 ? (slot as Asset) : null;
@@ -315,14 +315,14 @@ export class Asset {
       const mnames = this.#mountNames;
       if (overlap === 0) {
         for (let i = 0; i < len; i++) {
-          if ((mnames ? mnames[i] : children[i].#name) === keyOrIndex) return children[i];
+          if ((mnames ? mnames[i] : children[i].#name) === key) return children[i];
         }
         return null;
       }
       if (overlap > 0) {
         let seen = 0;
         for (let i = 0; i < len; i++) {
-          if ((mnames ? mnames[i] : children[i].#name) === keyOrIndex) {
+          if ((mnames ? mnames[i] : children[i].#name) === key) {
             if (seen === overlap) return children[i];
             seen++;
           }
@@ -331,7 +331,7 @@ export class Asset {
       }
       let target = -1 - overlap;
       for (let i = len - 1; i >= 0; i--) {
-        if ((mnames ? mnames[i] : children[i].#name) === keyOrIndex) {
+        if ((mnames ? mnames[i] : children[i].#name) === key) {
           if (target === 0) return children[i];
           target--;
         }
@@ -341,32 +341,37 @@ export class Asset {
     const children = this.#children;
     const len = children.length;
     if (len === 0) return null;
-    const idx = keyOrIndex < 0 ? keyOrIndex + len : keyOrIndex;
+    const idx = key < 0 ? key + len : key;
     return idx >= 0 && idx < len ? children[idx] : null;
   }
 
-  children(nameOrOffset: string | number = 0, limit: number = -1): Asset[] {
+  children(name: string): Asset[];
+  children(offset?: number, limit?: number): Asset[];
+  children(...args: [string] | [number?, number?]): Asset[] {
     const children = this.#children;
     if (children.length === 0) return [];
-    if (typeof nameOrOffset === "string") {
-      if (nameOrOffset === "" || this.#named === null) {
+    if (typeof args[0] === "string") {
+      const name = args[0];
+      if (name === "" || this.#named === null) {
         const mnames = this.#mountNames;
         if (mnames) {
           const out: Asset[] = [];
           for (let i = 0; i < children.length; i++) {
-            if (mnames[i] === nameOrOffset) out.push(children[i]);
+            if (mnames[i] === name) out.push(children[i]);
           }
           return out;
         }
-        return children.filter((c) => c.#name === nameOrOffset);
+        return children.filter((c) => c.#name === name);
       }
-      const slot = this.#named.get(nameOrOffset);
+      const slot = this.#named.get(name);
       if (slot === undefined) return [];
       return Array.isArray(slot) ? [...slot] : [slot];
     }
+    const rawOffset = args[0] ?? 0;
+    const limit = args[1] ?? -1;
     if (limit === 0) return [];
     const n = children.length;
-    const offset = nameOrOffset < 0 ? n + nameOrOffset : nameOrOffset;
+    const offset = rawOffset < 0 ? n + rawOffset : rawOffset;
     if (offset < 0 || offset >= n) return [];
     return limit < 0 ? children.slice(offset) : children.slice(offset, offset + limit);
   }
@@ -494,14 +499,14 @@ export class Asset {
   }
 
   at(
-    pathOrIndex: string | number,
+    path: string | number,
     overlap: number = 0,
     pathSep: string = PATH_SEP,
     keySep: string = KEY_SEP
   ): Asset | null {
-    if (typeof pathOrIndex === "number") return this.child(pathOrIndex);
-    if (overlap !== 0) return this.child(pathOrIndex, overlap);
-    return this.find(pathOrIndex, pathSep, keySep);
+    if (typeof path === "number") return this.child(path);
+    if (overlap !== 0) return this.child(path, overlap);
+    return this.find(path, pathSep, keySep);
   }
 
   has(target: string | number | Asset, overlap: number = 0): boolean {
@@ -511,12 +516,12 @@ export class Asset {
     return this.#findKey(target) !== null;
   }
 
-  get<T = unknown>(pathOrIndex?: string | number, overlap: number = 0): T {
-    if (pathOrIndex === undefined) return this.#value as T;
+  get<T = unknown>(path?: string | number, overlap: number = 0): T {
+    if (path === undefined) return this.#value as T;
     let ch: Asset | null;
-    if (typeof pathOrIndex === "number") ch = this.child(pathOrIndex);
-    else if (overlap !== 0) ch = this.child(pathOrIndex, overlap);
-    else ch = this.find(pathOrIndex);
+    if (typeof path === "number") ch = this.child(path);
+    else if (overlap !== 0) ch = this.child(path, overlap);
+    else ch = this.find(path);
     return (ch ? ch.#value : null) as T;
   }
 

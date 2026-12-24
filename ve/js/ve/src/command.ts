@@ -37,32 +37,19 @@ export class Result<T = unknown> {
   }
 
   static fail<T = unknown>(
-    messageOrCode: string | number = "",
-    codeOrMessage: number | string = Result.FAILED,
+    message: string = "",
+    code: number = Result.FAILED,
     data: T = null as T
   ): Result<T> {
-    if (typeof messageOrCode === "number") {
-      const c = messageOrCode < 0 ? messageOrCode : Result.FAILED;
-      const msg = typeof codeOrMessage === "string" ? codeOrMessage : "";
-      return new Result(c, msg, data);
-    }
-    const c = typeof codeOrMessage === "number" && codeOrMessage < 0 ? codeOrMessage : Result.FAILED;
-    return new Result(c, messageOrCode, data);
+    return new Result(code < 0 ? code : Result.FAILED, message, data);
   }
 
   static accept<T = unknown>(
-    messageOrCode: string | number = "",
-    codeOrMessage: number | string = Result.ACCEPTED,
+    message: string = "",
+    code: number = Result.ACCEPTED,
     data: T = null as T
   ): Result<T> {
-    if (typeof messageOrCode === "number") {
-      const c = messageOrCode < 0 ? -messageOrCode : messageOrCode || Result.ACCEPTED;
-      const msg = typeof codeOrMessage === "string" ? codeOrMessage : "";
-      return new Result(c, msg, data);
-    }
-    const c =
-      typeof codeOrMessage === "number" && codeOrMessage > 0 ? codeOrMessage : Result.ACCEPTED;
-    return new Result(c, messageOrCode, data);
+    return new Result(code > 0 ? code : Result.ACCEPTED, message, data);
   }
 
   toJSON(): Record<string, unknown> {
@@ -395,7 +382,7 @@ export class CommandRegistry {
       return (await runner(key, params)) as Result<T>;
     }
     if (key === "search") return this.#runBuiltinSearch(params) as Result<T>;
-    return Result.fail<T>(-3, `command not found: ${key}`);
+    return Result.fail<T>(`command not found: ${key}`, -3);
   }
 
   async batch(items: readonly BatchCommandItem[]): Promise<Result[]> {
@@ -418,13 +405,13 @@ export class CommandRegistry {
 
     const baseRoot = this.#rootGetter();
     const startNode = rootPath ? baseRoot.find(rootPath) : baseRoot;
-    if (!startNode) return Result.fail(-3, `not found: ${rootPath}`);
+    if (!startNode) return Result.fail(`not found: ${rootPath}`, -3);
     try {
       const matches = startNode.search(pattern, { mode, target, caseSensitive, top });
       return Result.ok({ matches, count: matches.length });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return Result.fail(-2, msg);
+      return Result.fail(msg, -2);
     }
   }
 

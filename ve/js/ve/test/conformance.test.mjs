@@ -346,9 +346,10 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   assert.equal(d("ve/factory/cmd/demo", false), null);
 
   // 2. Concise API surface (no mechanical atKey/atPath/findKey/reserve bloat) + root/parent(level)/cd
-  assert.equal(Result.fail(-3, "not found").code, -3);
-  assert.equal(Result.fail(-3, "not found").message, "not found");
-  assert.equal(Result.fail("bad", -5).code, -5);
+  assert.equal(Result.fail("not found", -3).code, -3);
+  assert.equal(Result.fail("not found", -3).message, "not found");
+  assert.equal(Result.fail("bad", -5, { k: 1 }).data.k, 1);
+  assert.equal(Result.accept("queued", 2).code, 2);
 
   const navShard = Asset.fromNative({ a: 10, b: { sub: 25 }, c: 30 }, "nav");
   assert.equal(navShard.first()?.name(), "a");
