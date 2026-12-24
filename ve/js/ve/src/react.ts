@@ -15,6 +15,7 @@ import {
   DATA_ADDED,
   DATA_CHANGED,
   DATA_REMOVED,
+  DATA_REORDERED,
   Data,
   _addBatchFlushHook,
   _currentBatchDepth,
@@ -67,7 +68,7 @@ export function useData<T = unknown>(target: string | Data | null, defaultValue?
 }
 
 /**
- * Subscribe ONLY to direct child additions/removals (DATA_ADDED / DATA_REMOVED).
+ * Subscribe ONLY to direct child structural mutations (DATA_ADDED / DATA_REMOVED / DATA_REORDERED).
  * Leaf value updates inside children do NOT re-render this list component.
  */
 export function useChildren(
@@ -94,9 +95,11 @@ export function useChildren(
       });
       const u1 = node.on(DATA_ADDED, notify);
       const u2 = node.on(DATA_REMOVED, notify);
+      const u3 = node.on(DATA_REORDERED, notify);
       return () => {
         u1();
         u2();
+        u3();
       };
     },
     [node]

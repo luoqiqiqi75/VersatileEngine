@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 from urllib.parse import urlparse
 import urllib.request
 
@@ -329,6 +329,34 @@ class NodeClient:
             with batch(origin=self._origin):
                 self._mount_node().erase(norm)
         return await self._request({"op": "erase", "params": {"path": norm}})
+
+    async def reorder(
+        self,
+        remote_path: str,
+        *,
+        order: Optional[Sequence[Union[int, str]]] = None,
+        from_index: Optional[int] = None,
+        to_index: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        norm = "/".join(split_path(remote_path))
+        params: Dict[str, Any] = {"path": norm}
+        if order is not None:
+            order_list = list(order)
+            params["order"] = order_list
+            with batch(origin=self._origin):
+                target = self._mount_node() if not norm else self._mount_node().find(norm)
+                if target is not None:
+                    target.reorder(order_list)
+        elif from_index is not None and to_index is not None:
+            params["from"] = from_index
+            params["to"] = to_index
+            with batch(origin=self._origin):
+                target = self._mount_node() if not norm else self._mount_node().find(norm)
+                if target is not None:
+                    target.reorder(from_index, to_index)
+        else:
+            raise ValueError("specify either order=[...] or both from_index and to_index")
+        return await self._request({"op": "reorder", "params": params})
 
     async def trigger(self, remote_path: str = "") -> Dict[str, Any]:
         norm = "/".join(split_path(remote_path))

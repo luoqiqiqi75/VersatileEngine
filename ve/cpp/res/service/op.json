@@ -167,6 +167,30 @@
     }
   },
 
+  "reorder": {
+    "instruction": {
+      "description": "Reorder direct children of a node in-place (single DATA_REORDERED signal).",
+      "usage": "reorder [path] --from <idx> --to <idx> | reorder [path] --order <keys|indices>",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path":  { "type": "string",  "description": "parent node path; empty = root" },
+          "from":  { "type": "integer", "description": "source child index (negative counts from the end)" },
+          "to":    { "type": "integer", "description": "target final child index (negative counts from the end)" },
+          "order": { "type": "array",   "description": "ordered list of child keys (name, name#N, #N) and/or indices (full or prefix)" }
+        },
+        "required": []
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "path":    { "type": "string",  "description": "the reordered parent path" },
+          "changed": { "type": "boolean", "description": "true if child order changed" }
+        }
+      }
+    }
+  },
+
   "trigger": {
     "instruction": {
       "description": "Fire DATA_CHANGED on a node without changing its value.",

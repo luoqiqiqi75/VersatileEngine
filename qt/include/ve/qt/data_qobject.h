@@ -28,6 +28,7 @@ signals:
     void dataValueChanged(const QVariant& newValue, const QVariant& oldValue);
     void dataChildAdded(const QString& key, int overlap);
     void dataChildRemoved(const QString& key, int overlap);
+    void dataChildReordered();
 
 private:
     std::unique_ptr<DataSignalBridge> bridge_;

@@ -844,3 +844,124 @@ VE_TEST(data_node_mixin_and_ref) {
     VE_ASSERT_EQ(ve::d("node_ref_test/val", false)->getInt(), 123);
     ve::d("node_ref_test")->parent()->remove("node_ref_test");
 }
+
+// ============================================================================
+// Reorder
+// ============================================================================
+
+VE_TEST(data_reorder_from_to_and_negative_indices) {
+    Data root("root");
+    Data* a = root.append("a"); a->set(1);
+    Data* b = root.append("b"); b->set(2);
+    Data* c = root.append("c"); c->set(3);
+    Data* d = root.append("d"); d->set(4);
+
+    // Move forward: 0 -> 2 => [b, c, a, d]
+    VE_ASSERT(root.reorder(0, 2));
+    VE_ASSERT_EQ(root.child(0), b);
+    VE_ASSERT_EQ(root.child(1), c);
+    VE_ASSERT_EQ(root.child(2), a);
+    VE_ASSERT_EQ(root.child(3), d);
+    VE_ASSERT_EQ(a->parent(), &root);
+    VE_ASSERT_EQ(root.indexOf(a), 2);
+    VE_ASSERT_EQ(root.child("a"), a);
+
+    // Move backward with negative index: -1 -> 0 => [d, b, c, a]
+    VE_ASSERT(root.reorder(-1, 0));
+    VE_ASSERT(root.ls() == Strings({"d", "b", "c", "a"}));
+
+    // No-op & out of range return false
+    VE_ASSERT(!root.reorder(1, 1));
+    VE_ASSERT(!root.reorder(-1, 3));
+    VE_ASSERT(!root.reorder(0, 4));
+    VE_ASSERT(!root.reorder(-5, 0));
+}
+
+VE_TEST(data_reorder_by_indices_keys_and_ptrs) {
+    Data root("root");
+    Data* a0 = root.append("a"); a0->set(10);
+    Data* a1 = root.append("a"); a1->set(20);
+    Data* b  = root.append("b"); b->set(30);
+    Data* c  = root.append("c"); c->set(40);
+
+    // Reorder by keys with duplicate overlap ("a#1", "a#0", "b", "c")
+    VE_ASSERT(root.reorder(Strings{"a#1", "a#0", "b", "c"}));
+    VE_ASSERT_EQ(root.child(0), a1);
+    VE_ASSERT_EQ(root.child(1), a0);
+    VE_ASSERT_EQ(root.child("a", 0), a1);
+    VE_ASSERT_EQ(root.child("a", 1), a0);
+    VE_ASSERT_EQ(root.keyOf(a1), std::string("a#0"));
+    VE_ASSERT_EQ(root.keyOf(a0), std::string("a#1"));
+
+    // Partial prefix by indices (negative allowed; remaining stay in relative order)
+    VE_ASSERT(root.reorder(Ints{-1, 2}));  // [c, b, a1, a0]
+    VE_ASSERT_EQ(root.child(0), c);
+    VE_ASSERT_EQ(root.child(1), b);
+    VE_ASSERT_EQ(root.child(2), a1);
+    VE_ASSERT_EQ(root.child(3), a0);
+
+    // Reorder by Data* pointers (duplicates & foreign nodes ignored)
+    Data foreign("foreign");
+    VE_ASSERT(root.reorder(Data::Datas{a0, &foreign, a0, b}));  // [a0, b, c, a1]
+    VE_ASSERT_EQ(root.child(0), a0);
+    VE_ASSERT_EQ(root.child(1), b);
+    VE_ASSERT_EQ(root.child(2), c);
+    VE_ASSERT_EQ(root.child(3), a1);
+
+    // Identical order is a no-op
+    VE_ASSERT(!root.reorder(Ints{0, 1, 2, 3}));
+    VE_ASSERT(!root.reorder(Strings{"missing"}));
+}
+
+VE_TEST(data_reorder_then_copy_stays_pure_key_based) {
+    // 1. Named unique keys: abc vs cba keeps dst order
+    Data src1("src1");
+    src1.append("c")->set(3);
+    src1.append("b")->set(2);
+    src1.append("a")->set(1);
+
+    Data dst1("dst1");
+    dst1.append("a")->set(10);
+    dst1.append("b")->set(20);
+    dst1.append("c")->set(30);
+    dst1.copy(&src1, Data::COPY_STRICT);
+    VE_ASSERT(dst1.ls() == Strings({"a", "b", "c"}));
+    VE_ASSERT_EQ(dst1.get("a").toInt(), 1);
+    VE_ASSERT_EQ(dst1.get("b").toInt(), 2);
+    VE_ASSERT_EQ(dst1.get("c").toInt(), 3);
+
+    // 2. Anonymous children reordered: #0 #2 #1 copies cleanly by key
+    Data src2("src2");
+    src2.append("")->set("x");
+    src2.append("")->set("y");
+    src2.append("")->set("z");
+    VE_ASSERT(src2.reorder(Strings{"#0", "#2", "#1"}));
+
+    Data dst2("dst2");
+    dst2.append("")->set("0");
+    dst2.append("")->set("1");
+    dst2.append("")->set("2");
+    dst2.copy(&src2, Data::COPY_STRICT);
+    VE_ASSERT_EQ(dst2.get("#0").toString(), std::string("x"));
+    VE_ASSERT_EQ(dst2.get("#1").toString(), std::string("z"));
+    VE_ASSERT_EQ(dst2.get("#2").toString(), std::string("y"));
+
+    // 3. Same-name overlap reordered: a#1 a#0 b c copies cleanly by key
+    Data src3("src3");
+    src3.append("a")->set(100);
+    src3.append("a")->set(200);
+    src3.append("b")->set(300);
+    src3.append("c")->set(400);
+    VE_ASSERT(src3.reorder(Strings{"a#1", "a#0", "b", "c"}));
+
+    Data dst3("dst3");
+    dst3.append("a")->set(1);
+    dst3.append("a")->set(2);
+    dst3.append("b")->set(3);
+    dst3.append("c")->set(4);
+    dst3.copy(&src3, Data::COPY_STRICT);
+    VE_ASSERT_EQ(dst3.get("a#0").toInt(), 200);
+    VE_ASSERT_EQ(dst3.get("a#1").toInt(), 100);
+    VE_ASSERT_EQ(dst3.get("b").toInt(), 300);
+    VE_ASSERT_EQ(dst3.get("c").toInt(), 400);
+}

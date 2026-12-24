@@ -50,6 +50,7 @@ public:
         DATA_CHANGED    = 0xFFFF'0010,  // (Var new_val, Var old_val) — value changed via set()/update()
         DATA_ADDED      = 0xFFFF'0011,  // (string key, int overlap) — key of first added, overlap count (0 = single)
         DATA_REMOVED    = 0xFFFF'0012,  // (string key, int overlap) — key of removed, overlap count; clear: ("#0", count-1)
+        DATA_REORDERED  = 0xFFFF'0013,  // () — direct children order changed
         DATA_ACTIVATED  = 0xFFFF'001F,  // (SignalT signal, Data* source) — bubbles up the ancestor chain
     };
 
@@ -100,6 +101,14 @@ public:
     bool  remove(int index) { return remove(child(index)); }
     bool  remove(const std::string& name, int overlap) { return remove(child(name, overlap)); }
     bool  remove(const std::string& name);
+
+    // Reorder direct children in-place (emits a single DATA_REORDERED signal).
+    // from/to: negative indices count from the end; to is the final index.
+    // indices/keys/children: full or partial prefix; remaining children keep relative order.
+    bool  reorder(int from, int to);
+    bool  reorder(const Ints& indices);
+    bool  reorder(const Strings& keys, char key_sep = VE_NODE_KEY_SEP);
+    bool  reorder(const Datas& children);
 
     void  clear(bool auto_delete = true);
 
@@ -321,7 +330,8 @@ public:
     template<typename DictT> Data* fromDict(const std::string& path, const DictT& d) { return at(path)->fromDict(d); }
 
     // signal usage
-    template<typename... Args> void onChanged(Args&&... args) { connect<DATA_CHANGED>(std::forward<Args>(args)...); }
+    template<typename... Args> void onChanged(Args&&... args)   { connect<DATA_CHANGED>(std::forward<Args>(args)...); }
+    template<typename... Args> void onReordered(Args&&... args) { connect<DATA_REORDERED>(std::forward<Args>(args)...); }
 
     template<typename... Args> void then(Args&&... args) { once<DATA_CHANGED>(std::forward<Args>(args)...); }
 

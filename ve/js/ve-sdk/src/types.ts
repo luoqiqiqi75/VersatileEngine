@@ -66,6 +66,14 @@ export interface PathResponse {
   path: string;
 }
 
+export type ReorderSpec =
+  | { from: number; to: number }
+  | { order: readonly (number | string)[] };
+
+export interface ReorderResponse extends PathResponse {
+  changed: boolean;
+}
+
 export type TreeNode = VarValue;
 
 export interface CommandInfo {

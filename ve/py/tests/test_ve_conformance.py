@@ -78,10 +78,28 @@ def test_conformance_case(case: dict) -> None:
             tag = step["tag"]
             events[tag] = []
             d(step["path"]).on_changed(lambda ev, t=tag: events[t].append(ev))
+        elif op == "listen_added":
+            tag = step["tag"]
+            events[tag] = []
+            d(step["path"]).on_added(lambda ev, t=tag: events[t].append(ev))
+        elif op == "listen_removed":
+            tag = step["tag"]
+            events[tag] = []
+            d(step["path"]).on_removed(lambda ev, t=tag: events[t].append(ev))
+        elif op == "listen_reordered":
+            tag = step["tag"]
+            events[tag] = []
+            d(step["path"]).on_reordered(lambda ev, t=tag: events[t].append(ev))
         elif op == "listen_activated":
             tag = step["tag"]
             events[tag] = []
             d(step["path"]).on_activated(lambda ev, t=tag: events[t].append(ev))
+        elif op == "reorder_move":
+            changed = d(step["path"], False).reorder(step["from"], step["to"])
+            assert changed is step["expect_changed"]
+        elif op == "reorder_list":
+            changed = d(step["path"], False).reorder(step["order"])
+            assert changed is step["expect_changed"]
         elif op == "watch":
             d(step["path"]).watch(step["on"])
         elif op == "watch_all":

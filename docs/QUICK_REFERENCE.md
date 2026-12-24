@@ -87,6 +87,7 @@ slot->set(std::string{"localhost"});
 
 // Child / structural & navigation
 Data* child   = parent->append("name");    // append a named child (append("name", 2) appends 1+2=3)
+bool moved    = parent->reorder(0, 2);     // reorder direct children in-place (single DATA_REORDERED)
 bool changed  = node->update(Var(43));     // write-if-different, suppresses no-op signals
 Data* up1     = node->parent();            // 1-based: parent(1) = parent, parent(0) = self
 Data* sibCfg  = node->cd("../config");     // cd supports leading '/', '.', '..'; at/find are subpath-only

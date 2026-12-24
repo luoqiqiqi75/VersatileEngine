@@ -146,6 +146,7 @@ async with AsyncVeClient("http://127.0.0.1:12000") as aclient:
 | `list(path)`                                  | `op: "children"`                          | List direct child entries (`[{key}, ...]`)          |
 | `tree(path)`                                  | `GET /d/<path>` (HTTP) / `op: "export"`   | Read subtree as dict                                |
 | `rm(path)`                                    | `op: "erase"`                             | Remove node at `path`                               |
+| `reorder(path, *, order=..., from_index=..., to_index=...)` | `op: "reorder"`             | Reorder direct children in-place                    |
 | `trigger(path)`                               | `op: "trigger"`                           | Emit `DATA_CHANGED` on `path`                       |
 | `command(name, args)`                         | `cmd: name, params: args`                 | Run a registered command                            |
 | `cmds()` / `describe(name)`                   | `op: "commands"` / `op: "describe"`       | List commands or fetch instruction schema           |

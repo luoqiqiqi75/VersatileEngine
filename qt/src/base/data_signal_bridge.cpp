@@ -76,6 +76,21 @@ struct DataSignalBridge::Impl : Object
                 });
             });
         }
+
+        if (owner->onReordered) {
+            d->connect<Data::DATA_REORDERED>(this, [this]() {
+                if (!target || !owner->onReordered) {
+                    return;
+                }
+                auto cb = owner->onReordered;
+                QPointer<QObject> tp = target;
+                QTimer::singleShot(0, tp.data(), [tp, cb]() {
+                    if (tp) {
+                        cb();
+                    }
+                });
+            });
+        }
     }
 
     ~Impl()
@@ -89,10 +104,12 @@ struct DataSignalBridge::Impl : Object
 DataSignalBridge::DataSignalBridge(QObject* target,
                                    ChangedFn onChanged_,
                                    ChildFn onAdded_,
-                                   ChildFn onRemoved_)
+                                   ChildFn onRemoved_,
+                                   ReorderedFn onReordered_)
     : onChanged(std::move(onChanged_))
     , onAdded(std::move(onAdded_))
     , onRemoved(std::move(onRemoved_))
+    , onReordered(std::move(onReordered_))
     , impl_(std::make_unique<Impl>(this, target))
 {
 }

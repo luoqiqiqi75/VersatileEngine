@@ -676,3 +676,75 @@ VE_TEST(data_session_disconnect_isolated_from_subscriber) {
     VE_ASSERT_EQ(event.get("event").toString(), std::string("data.changed"));
     VE_ASSERT_EQ(event.find("data")->getInt(), 7);
 }
+
+VE_TEST(data_protocol_reorder_op) {
+    Data root("root");
+    Data* lst = root.at("list");
+    lst->append("a")->set(1);
+    lst->append("a")->set(2);
+    lst->append("b")->set(3);
+    lst->append("c")->set(4);
+
+    int added = 0, removed = 0, reordered = 0;
+    lst->connect<Data::DATA_ADDED>(lst, [&](const std::string&, int) { ++added; });
+    lst->connect<Data::DATA_REMOVED>(lst, [&](const std::string&, int) { ++removed; });
+    lst->onReordered(lst, [&]() { ++reordered; });
+
+    service::Session session(&root, &root);
+
+    // 1. Reorder by keys array (including duplicate keys a#1, a#0)
+    {
+        Pipeline pipe;
+        schema::JsonS::toData(pipe.contextData(),
+            R"({"op":"reorder","params":{"path":"list","order":["a#1","a#0","b","c"]}})");
+        runEnvelope(&session, pipe);
+        VE_ASSERT_EQ(pipe.contextData()->get("code").toInt(-1), 0);
+        VE_ASSERT_EQ(pipe.contextData()->get("data/path").toString(), std::string("list"));
+        VE_ASSERT(pipe.contextData()->get("data/changed").toBool(false));
+        VE_ASSERT_EQ(lst->get("a#0").toInt(), 2);
+        VE_ASSERT_EQ(lst->get("a#1").toInt(), 1);
+        VE_ASSERT_EQ(added, 0);
+        VE_ASSERT_EQ(removed, 0);
+        VE_ASSERT_EQ(reordered, 1);
+    }
+
+    // 2. Reorder by from/to with negative index
+    {
+        Pipeline pipe;
+        schema::JsonS::toData(pipe.contextData(),
+            R"({"op":"reorder","params":{"path":"list","from":0,"to":-1}})");
+        runEnvelope(&session, pipe);
+        VE_ASSERT_EQ(pipe.contextData()->get("code").toInt(-1), 0);
+        VE_ASSERT(pipe.contextData()->get("data/changed").toBool(false));
+        VE_ASSERT(lst->ls() == Strings({"a#0", "b", "c", "a#1"}));
+        VE_ASSERT_EQ(lst->get("a#1").toInt(), 2);
+        VE_ASSERT_EQ(reordered, 2);
+    }
+
+    // 3. No-op returns code 0, changed: false, no signal
+    {
+        Pipeline pipe;
+        schema::JsonS::toData(pipe.contextData(),
+            R"({"op":"reorder","params":{"path":"list","from":1,"to":1}})");
+        runEnvelope(&session, pipe);
+        VE_ASSERT_EQ(pipe.contextData()->get("code").toInt(-1), 0);
+        VE_ASSERT(!pipe.contextData()->get("data/changed").toBool(true));
+        VE_ASSERT_EQ(reordered, 2);
+    }
+
+    // 4. Error cases: out of bounds, missing params, not found
+    {
+        Pipeline pipe;
+        schema::JsonS::toData(pipe.contextData(),
+            R"({"op":"reorder","params":{"path":"list","from":0,"to":99}})");
+        runEnvelope(&session, pipe);
+        VE_ASSERT_EQ(pipe.contextData()->get("code").toInt(0), service::ERR_INVALID);
+    }
+    {
+        Pipeline pipe;
+        schema::JsonS::toData(pipe.contextData(),
+            R"({"op":"reorder","params":{"path":"nope","from":0,"to":1}})");
+        runEnvelope(&session, pipe);
+        VE_ASSERT_EQ(pipe.contextData()->get("code").toInt(0), service::ERR_NOT_FOUND);
+    }
+}

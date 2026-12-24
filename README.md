@@ -62,7 +62,7 @@ All durable runtime state lives in a hierarchical tree. A node has:
 - a name
 - a value (`ve::Var`)
 - ordered children
-- change, add, remove, and bubble signals
+- change, add, remove, reorder, and bubble signals
 
 Modules do not need direct references to each other when they can agree on paths such as `ve/robot/state/power` or `browser/session/current`.
 
@@ -390,6 +390,7 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 | `child(index)` | Get child by insertion order index | `node->child(0)` |
 | `parent(level)` | Navigate up `level` ancestors (`1` = parent, `0` = self) | `node->parent(2)` |
 | `sibling(offset)` | Navigate to neighbor node | `node->sibling(1)` |
+| `reorder(...)` | Reorder direct children in-place (single `DATA_REORDERED` signal) | `node->reorder(0, 2)` / `node->reorder({"b", "a"})` |
 | `copy(other, flags)` | Sync value and subtree from another node | `node->copy(src, Data::COPY_STRICT)` |
 | `path()` | Full slash-separated key path from root | `node->path()` |
 
@@ -401,6 +402,7 @@ Benchmarks run on Intel i7-12700K, Windows 11, MSVC 2022 Release build. See `ve/
 | `DATA_ACTIVATED` | Any descendant changed (requires `watch(true)`) |
 | `DATA_ADDED` | Direct child node added |
 | `DATA_REMOVED` | Direct child node removed |
+| `DATA_REORDERED` | Direct children order changed |
 
 ### Var Types
 

@@ -163,6 +163,74 @@
         { "op": "schema_json_roundtrip", "from": "cfg", "to": "cfg_copy" },
         { "op": "expect_to_native", "path": "cfg_copy", "expected": { "host": "localhost", "port": 12100 } }
       ]
+    },
+    {
+      "id": "reorder_single_signal_and_copy_keys",
+      "description": "reorder mutates child order in-place with a single DATA_REORDERED signal (zero DATA_ADDED/DATA_REMOVED), preserves object identity, and copy() stays pure key-based.",
+      "steps": [
+        { "op": "append", "path": "seq", "name": "a", "value": 1 },
+        { "op": "append", "path": "seq", "name": "b", "value": 2 },
+        { "op": "append", "path": "seq", "name": "c", "value": 3 },
+        { "op": "mark_ref", "path": "seq/a", "ref": "ref_a" },
+        { "op": "listen_added", "path": "seq", "tag": "seq_add" },
+        { "op": "listen_removed", "path": "seq", "tag": "seq_rem" },
+        { "op": "listen_reordered", "path": "seq", "tag": "seq_reord" },
+        { "op": "watch", "path": "seq", "on": true },
+        { "op": "listen_activated", "path": "seq", "tag": "seq_act" },
+
+        { "op": "reorder_move", "path": "seq", "from": 0, "to": 2, "expect_changed": true },
+        { "op": "expect_keys", "path": "seq", "expected": ["b", "c", "a"] },
+        { "op": "expect_same_ref", "path": "seq/a", "ref": "ref_a" },
+        { "op": "expect_event_count", "tag": "seq_add", "expected": 0 },
+        { "op": "expect_event_count", "tag": "seq_rem", "expected": 0 },
+        { "op": "expect_event_count", "tag": "seq_reord", "expected": 1 },
+        { "op": "expect_event_count", "tag": "seq_act", "expected": 1 },
+
+        { "op": "reorder_move", "path": "seq", "from": 1, "to": 1, "expect_changed": false },
+        { "op": "expect_event_count", "tag": "seq_reord", "expected": 1 },
+
+        { "op": "reorder_list", "path": "seq", "order": ["c", "b"], "expect_changed": true },
+        { "op": "expect_keys", "path": "seq", "expected": ["c", "b", "a"] },
+        { "op": "expect_event_count", "tag": "seq_reord", "expected": 2 },
+
+        { "op": "append", "path": "dst_abc", "name": "a", "value": 10 },
+        { "op": "append", "path": "dst_abc", "name": "b", "value": 20 },
+        { "op": "append", "path": "dst_abc", "name": "c", "value": 30 },
+        { "op": "copy", "from": "seq", "to": "dst_abc", "flags": "COPY_STRICT" },
+        { "op": "expect_keys", "path": "dst_abc", "expected": ["a", "b", "c"] },
+        { "op": "expect_get", "path": "dst_abc/a", "expected": 1 },
+        { "op": "expect_get", "path": "dst_abc/b", "expected": 2 },
+        { "op": "expect_get", "path": "dst_abc/c", "expected": 3 },
+
+        { "op": "append", "path": "anon_src", "name": "", "value": "x" },
+        { "op": "append", "path": "anon_src", "name": "", "value": "y" },
+        { "op": "append", "path": "anon_src", "name": "", "value": "z" },
+        { "op": "reorder_list", "path": "anon_src", "order": ["#0", "#2", "#1"], "expect_changed": true },
+        { "op": "append", "path": "anon_dst", "name": "", "value": "old0" },
+        { "op": "append", "path": "anon_dst", "name": "", "value": "old1" },
+        { "op": "append", "path": "anon_dst", "name": "", "value": "old2" },
+        { "op": "copy", "from": "anon_src", "to": "anon_dst", "flags": "COPY_STRICT" },
+        { "op": "expect_get", "path": "anon_dst/#0", "expected": "x" },
+        { "op": "expect_get", "path": "anon_dst/#1", "expected": "z" },
+        { "op": "expect_get", "path": "anon_dst/#2", "expected": "y" },
+
+        { "op": "append", "path": "dup_src", "name": "a", "value": 100 },
+        { "op": "append", "path": "dup_src", "name": "a", "value": 200 },
+        { "op": "append", "path": "dup_src", "name": "b", "value": 300 },
+        { "op": "append", "path": "dup_src", "name": "c", "value": 400 },
+        { "op": "reorder_list", "path": "dup_src", "order": ["a#1", "a#0", "b", "c"], "expect_changed": true },
+        { "op": "expect_get", "path": "dup_src/a#0", "expected": 200 },
+        { "op": "expect_get", "path": "dup_src/a#1", "expected": 100 },
+        { "op": "append", "path": "dup_dst", "name": "a", "value": 1 },
+        { "op": "append", "path": "dup_dst", "name": "a", "value": 2 },
+        { "op": "append", "path": "dup_dst", "name": "b", "value": 3 },
+        { "op": "append", "path": "dup_dst", "name": "c", "value": 4 },
+        { "op": "copy", "from": "dup_src", "to": "dup_dst", "flags": "COPY_STRICT" },
+        { "op": "expect_get", "path": "dup_dst/a#0", "expected": 200 },
+        { "op": "expect_get", "path": "dup_dst/a#1", "expected": 100 },
+        { "op": "expect_get", "path": "dup_dst/b", "expected": 300 },
+        { "op": "expect_get", "path": "dup_dst/c", "expected": 400 }
+      ]
     }
   ]
 }

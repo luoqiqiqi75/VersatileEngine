@@ -46,6 +46,8 @@ import type {
   ExportResponse,
   GetResponse,
   PathResponse,
+  ReorderSpec,
+  ReorderResponse,
   VarValue,
   VeErrorReply,
   VeReply,
@@ -491,6 +493,14 @@ export class VeBinTcpClient {
 
   async erase(path: string): Promise<PathResponse> {
     return this.unwrap(await this.call<PathResponse>('erase', { path }));
+  }
+
+  async reorder(path: string, spec: ReorderSpec): Promise<ReorderResponse> {
+    const params: Record<string, unknown> =
+      'order' in spec
+        ? { path, order: [...spec.order] }
+        : { path, from: spec.from, to: spec.to };
+    return this.unwrap(await this.call<ReorderResponse>('reorder', params));
   }
 
   async trigger(path: string): Promise<PathResponse> {

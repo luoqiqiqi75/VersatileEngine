@@ -126,6 +126,10 @@ export interface ChildrenOptions {
   meta?: boolean;
 }
 
+export type ReorderSpec =
+  | { from: number; to: number }
+  | { order: readonly (number | string)[] };
+
 export interface ConnectOptions {
   httpUrl?: string;
   subscribeRoot?: boolean;
@@ -560,6 +564,24 @@ export class NodeClient {
     }
     const resp = await this.#request({ op: "erase", params: { path: p } });
     return resp.code === 0;
+  }
+
+  async reorder(remotePath: string, spec: ReorderSpec): Promise<boolean> {
+    const p = normPath(remotePath);
+    const params: Record<string, unknown> =
+      "order" in spec
+        ? { path: p, order: [...spec.order] }
+        : { path: p, from: spec.from, to: spec.to };
+    batch(() => {
+      const target = p ? this.#mountNode().find(p) : this.#mountNode();
+      if (!target) return;
+      if ("order" in spec) target.reorder(spec.order);
+      else target.reorder(spec.from, spec.to);
+    }, this.#origin);
+    const resp = await this.#request({ op: "reorder", params });
+    if (resp.code !== 0) return false;
+    const data = resp.data as { changed?: unknown } | undefined;
+    return Boolean(data?.changed ?? true);
   }
 
   async trigger(remotePath: string = ""): Promise<boolean> {

@@ -62,6 +62,7 @@ _BUILTIN_OP_DESCS: Dict[str, str] = {
     "meta": "Read node value type and child count",
     "children": "List child keys with optional pagination, values, and meta",
     "erase": "Remove a node and its subtree",
+    "reorder": "Reorder direct children of a node in-place (single DATA_REORDERED signal)",
     "trigger": "Manually fire DATA_CHANGED on an existing node",
     "subscribe": "Subscribe to exact-path DATA_CHANGED notifications",
     "unsubscribe": "Unsubscribe from exact-path DATA_CHANGED notifications",
@@ -294,6 +295,42 @@ class SyncHub:
             if not root.erase(path):
                 return {"code": -3, "message": f"not found: {path}"}
             return {"code": 0, "data": {"path": path}}
+
+        if op == "reorder":
+            target = root if not path else root.find(path)
+            if target is None:
+                return {"code": -3, "message": f"not found: {path}"}
+            has_from = "from" in params and params["from"] is not None
+            has_to = "to" in params and params["to"] is not None
+            if has_from or has_to:
+                if not (has_from and has_to):
+                    return {"code": -2, "message": "both from and to required"}
+                raw_from = params["from"]
+                raw_to = params["to"]
+                if (
+                    not isinstance(raw_from, int)
+                    or isinstance(raw_from, bool)
+                    or not isinstance(raw_to, int)
+                    or isinstance(raw_to, bool)
+                ):
+                    return {"code": -2, "message": "from and to must be integers"}
+                sz = target.count()
+                frm = raw_from + sz if raw_from < 0 else raw_from
+                dst = raw_to + sz if raw_to < 0 else raw_to
+                if sz == 0 or frm < 0 or frm >= sz or dst < 0 or dst >= sz:
+                    return {"code": -2, "message": "index out of range"}
+                changed = target.reorder(frm, dst)
+            elif "order" in params:
+                raw_order = params["order"]
+                if not isinstance(raw_order, list) or len(raw_order) == 0:
+                    return {"code": -2, "message": "order must be a non-empty array"}
+                for entry in raw_order:
+                    if isinstance(entry, bool) or not isinstance(entry, (int, str)):
+                        return {"code": -2, "message": "order items must be keys or indices"}
+                changed = target.reorder(raw_order)
+            else:
+                return {"code": -2, "message": "from/to or order required"}
+            return {"code": 0, "data": {"path": target.path(root), "changed": changed}}
 
         if op == "trigger":
             node = root if not path else root.find(path)

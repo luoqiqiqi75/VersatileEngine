@@ -97,7 +97,7 @@ will not use it as they build it, no one else will maintain it later.
 
 Mutable dynamic state and static read-only datasets have opposite performance trade-offs:
 
-- `Data` optimizes for dynamic mutation, stable node identity, fine-grained signals (`DATA_CHANGED`, `DATA_ADDED`, `DATA_REMOVED`), and opt-in bubbling (`watchAll(on, depth)`).
+- `Data` optimizes for dynamic mutation, stable node identity, fine-grained signals (`DATA_CHANGED`, `DATA_ADDED`, `DATA_REMOVED`, `DATA_REORDERED`), and opt-in bubbling (`watchAll(on, depth)`).
 - `Asset` optimizes for immutable, high-density read-only trees (knowledge bases, model catalogs, static configs): flat `VEBN` binary layout, zero signal/lock overhead, direct `mmap` in C++, and zero-copy typed views in JS/Python.
 
 Both inherit `Node<DerivedT>` so navigation (`find`, `at`, `cd`, `ls`, `parent`) is identical, while ownership and mutability remain strictly separated.
@@ -219,6 +219,7 @@ Current direct node signals:
 - `DATA_CHANGED`
 - `DATA_ADDED`
 - `DATA_REMOVED`
+- `DATA_REORDERED`
 - `DATA_ACTIVATED`
 
 `DATA_ACTIVATED` is the subtree-level signal.

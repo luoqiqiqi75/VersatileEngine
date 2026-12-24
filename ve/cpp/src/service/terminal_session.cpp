@@ -659,6 +659,53 @@ static Result mv(Data* ctx, Data* in, Data* out)
     return Result::ok();
 }
 
+static Result reorder(Data* ctx, Data*, Data* out)
+{
+    auto* s = sess(ctx);
+    auto c = C::from(ctx);
+    auto args = argvFromContext(ctx);
+    auto f = parseFlags(args);
+    auto pathStr = f.get("path", 'p');
+    Data* target = pathStr.empty() ? s->current : resolveNode(s->root, s->current, pathStr);
+    if (!target) return Result::fail("not found: " + pathStr);
+
+    const bool hasFrom = f.has("from", 'f');
+    const bool hasTo   = f.has("to", 't');
+    if (hasFrom || hasTo) {
+        if (!hasFrom || !hasTo) return Result::fail("usage: reorder [-p PATH] -f FROM -t TO | reorder [-p PATH] <key|idx>...");
+        auto fromStr = f.get("from", 'f');
+        auto toStr   = f.get("to", 't');
+        if (!isInt(fromStr) || !isInt(toStr)) return Result::fail("from and to must be integers");
+        const int sz = target->count();
+        int from = std::stoi(fromStr);
+        int to   = std::stoi(toStr);
+        if (from < 0) from += sz;
+        if (to < 0) to += sz;
+        if (sz == 0 || from < 0 || from >= sz || to < 0 || to >= sz) return Result::fail("index out of range");
+        bool changed = target->reorder(from, to);
+        setTextOut(out, changed ? ("reordered " + c.cyan + "/" + target->path(s->root) + c.reset + "\n") : "unchanged\n");
+        return Result::ok();
+    }
+
+    if (f.posCount() == 0) {
+        return Result::fail("usage: reorder [-p PATH] -f FROM -t TO | reorder [-p PATH] <key|idx>...");
+    }
+
+    Data::Datas picked;
+    picked.reserve(static_cast<size_t>(f.posCount()));
+    for (int i = 0; i < f.posCount(); ++i) {
+        const std::string& tok = f.pos(i);
+        if (isInt(tok)) {
+            if (auto* ch = target->child(std::stoi(tok))) picked.push_back(ch);
+        } else {
+            if (auto* ch = static_cast<const Data*>(target)->atKey(tok)) picked.push_back(ch);
+        }
+    }
+    bool changed = target->reorder(picked);
+    setTextOut(out, changed ? ("reordered " + c.cyan + "/" + target->path(s->root) + c.reset + "\n") : "unchanged\n");
+    return Result::ok();
+}
+
 static Result cp(Data* ctx, Data* in, Data* out)
 {
     auto* s = sess(ctx);
@@ -1043,7 +1090,7 @@ static Result help(Data* ctx, Data* in, Data* out)
 // Registration
 // ============================================================================
 
-void registerReplCommands(Factory& f)
+VE_API void registerReplCommands(Factory& f)
 {
     f.reg("cd",       Var::callable(Proc(repl::cd)));
     f.reg("pwd",      Var::callable(Proc(repl::pwd)));
@@ -1060,6 +1107,7 @@ void registerReplCommands(Factory& f)
     f.reg("mk",       Var::callable(Proc(repl::mk)));
     f.reg("rm",       Var::callable(Proc(repl::rm)));
     f.reg("mv",       Var::callable(Proc(repl::mv)));
+    f.reg("reorder",  Var::callable(Proc(repl::reorder)));
     f.reg("cp",       Var::callable(Proc(repl::cp)));
     f.reg("schema",   Var::callable(Proc(repl::schema)));
     f.reg("take",     Var::callable(Proc(repl::take)));

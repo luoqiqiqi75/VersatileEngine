@@ -9,6 +9,8 @@ import type {
   GetResponse,
   HealthResponse,
   PathResponse,
+  ReorderSpec,
+  ReorderResponse,
   VarValue,
   VeErrorReply,
   VeReply,
@@ -239,6 +241,18 @@ export class VeHttpClient {
 
   async erase(path: string, options?: VeHttpRequestOptions): Promise<PathResponse> {
     return this.unwrap(await this.call<PathResponse>('erase', { path }, options));
+  }
+
+  async reorder(
+    path: string,
+    spec: ReorderSpec,
+    options?: VeHttpRequestOptions,
+  ): Promise<ReorderResponse> {
+    const params: Record<string, unknown> =
+      'order' in spec
+        ? { path, order: [...spec.order] }
+        : { path, from: spec.from, to: spec.to };
+    return this.unwrap(await this.call<ReorderResponse>('reorder', params, options));
   }
 
   async trigger(path: string, options?: VeHttpRequestOptions): Promise<PathResponse> {

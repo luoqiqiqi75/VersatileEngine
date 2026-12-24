@@ -10,6 +10,7 @@ import {
   COPY_STRICT,
   COPY_UPDATE,
   DATA_ADDED,
+  DATA_REORDERED,
   Data,
   Result,
   a,
@@ -86,9 +87,34 @@ for (const tc of spec.cases) {
           d(step.path).onChanged((ev) => events.get(step.tag).push(ev));
           break;
         }
+        case "listen_added": {
+          events.set(step.tag, []);
+          d(step.path).onAdded((ev) => events.get(step.tag).push(ev));
+          break;
+        }
+        case "listen_removed": {
+          events.set(step.tag, []);
+          d(step.path).onRemoved((ev) => events.get(step.tag).push(ev));
+          break;
+        }
+        case "listen_reordered": {
+          events.set(step.tag, []);
+          d(step.path).onReordered((ev) => events.get(step.tag).push(ev));
+          break;
+        }
         case "listen_activated": {
           events.set(step.tag, []);
           d(step.path).onActivated((ev) => events.get(step.tag).push(ev));
+          break;
+        }
+        case "reorder_move": {
+          const changed = d(step.path, false).reorder(step.from, step.to);
+          assert.equal(changed, step.expect_changed);
+          break;
+        }
+        case "reorder_list": {
+          const changed = d(step.path, false).reorder(step.order);
+          assert.equal(changed, step.expect_changed);
           break;
         }
         case "watch":
@@ -481,4 +507,12 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   queueMicrotask(() => listNode.append("x").set(1));
   const addEv = await pAdded;
   assert.equal(addEv.key, "x");
+
+  listNode.append("y").set(2);
+  const pReordered = listNode.once(DATA_REORDERED);
+  queueMicrotask(() => listNode.reorder(0, 1));
+  const reEv = await pReordered;
+  assert.equal(reEv.signal, DATA_REORDERED);
+  assert.equal(reEv.op, "reorder");
+  assert.deepEqual(listNode.ls(), ["y", "x"]);
 });

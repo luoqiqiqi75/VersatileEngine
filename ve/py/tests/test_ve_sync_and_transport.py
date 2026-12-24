@@ -415,5 +415,59 @@ def test_ve_system_tree_alignment_encapsulation_and_awaitable_once() -> None:
         add_ev = await fut_add
         assert add_ev.key == "item1"
 
+        from ve import DATA_REORDERED
+
+        items.append("item2").set(8)
+        fut_reord = items.once(DATA_REORDERED)
+        asyncio.get_running_loop().call_soon(lambda: items.reorder(0, 1))
+        reord_ev = await fut_reord
+        assert reord_ev.signal == DATA_REORDERED
+        assert reord_ev.op == "reorder"
+        assert items.ls() == ["item2", "item1"]
+
     asyncio.run(_exercise_once())
     asset.unmount_all()
+
+
+def test_sync_hub_reorder_op() -> None:
+    import asyncio
+    from ve import DATA_ADDED, DATA_REMOVED, DATA_REORDERED, Data
+    from ve.sync import SyncHub
+
+    root = Data("")
+    lst = root.at("list")
+    lst.append("a").set(1)
+    lst.append("a").set(2)
+    lst.append("b").set(3)
+    lst.append("c").set(4)
+
+    counts = {"add": 0, "rem": 0, "reord": 0}
+    lst.on_added(lambda _: counts.__setitem__("add", counts["add"] + 1))
+    lst.on_removed(lambda _: counts.__setitem__("rem", counts["rem"] + 1))
+    lst.on_reordered(lambda _: counts.__setitem__("reord", counts["reord"] + 1))
+
+    hub = SyncHub(root_getter=lambda: root)
+
+    async def _run() -> None:
+        r1 = await hub.handle_message(None, {"op": "reorder", "params": {"path": "list", "order": ["a#1", "a#0", "b", "c"]}})
+        assert r1 == {"code": 0, "data": {"path": "list", "changed": True}}
+        assert lst.get("a#0") == 2 and lst.get("a#1") == 1
+        assert counts == {"add": 0, "rem": 0, "reord": 1}
+
+        r2 = await hub.handle_message(None, {"op": "reorder", "params": {"path": "list", "from": 0, "to": -1}})
+        assert r2 == {"code": 0, "data": {"path": "list", "changed": True}}
+        assert lst.ls() == ["a#0", "b", "c", "a#1"]
+        assert lst.get("a#1") == 2
+        assert counts == {"add": 0, "rem": 0, "reord": 2}
+
+        r_noop = await hub.handle_message(None, {"op": "reorder", "params": {"path": "list", "from": 1, "to": 1}})
+        assert r_noop == {"code": 0, "data": {"path": "list", "changed": False}}
+        assert counts["reord"] == 2
+
+        r_oob = await hub.handle_message(None, {"op": "reorder", "params": {"path": "list", "from": 0, "to": 99}})
+        assert r_oob["code"] == -2
+
+        r_missing = await hub.handle_message(None, {"op": "reorder", "params": {"path": "nope", "from": 0, "to": 1}})
+        assert r_missing["code"] == -3
+
+    asyncio.run(_run())

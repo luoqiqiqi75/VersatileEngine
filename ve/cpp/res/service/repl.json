@@ -184,6 +184,23 @@
     }
   },
 
+  "reorder": {
+    "instruction": {
+      "description": "Reorder direct children of a node in-place (emits DATA_REORDERED).",
+      "category": "mutate",
+      "usage": "reorder [-p PATH] -f FROM -t TO | reorder [-p PATH] <key|idx>...",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string",  "short": "p", "description": "parent node path (default: current)" },
+          "from": { "type": "integer", "short": "f", "description": "source child index" },
+          "to":   { "type": "integer", "short": "t", "description": "target final child index" }
+        },
+        "required": []
+      }
+    }
+  },
+
   "cp": {
     "instruction": {
       "description": "Copy a subtree into another node.",

@@ -26,6 +26,7 @@ export const KEY_SEP = "#";
 export const DATA_CHANGED = 0xffff0010;
 export const DATA_ADDED = 0xffff0011;
 export const DATA_REMOVED = 0xffff0012;
+export const DATA_REORDERED = 0xffff0013;
 export const DATA_ACTIVATED = 0xffff001f;
 
 export const COPY_INSERT = 0x01;
@@ -812,6 +813,77 @@ export class Data {
     return this.remove(target);
   }
 
+  /**
+   * Reorder direct children in-place (emits a single DATA_REORDERED signal).
+   * - `reorder(from, to)`: move child at `from` to final index `to` (negative indices supported).
+   * - `reorder(order)`: array of indices, keys (`name`, `name#N`, `#N`), or child `Data` nodes
+   *   (full or partial prefix; remaining children keep their relative order).
+   */
+  reorder(from: number, to: number): boolean;
+  reorder(order: readonly (number | string | Data)[], keySep?: string): boolean;
+  reorder(...args: [number, number] | [readonly (number | string | Data)[], string?]): boolean {
+    const children = this.#children;
+    if (!children || children.length <= 1) return false;
+    const sz = children.length;
+
+    if (typeof args[0] === "number") {
+      const [rawFrom, rawTo] = args as [number, number];
+      if (typeof rawTo !== "number" || !Number.isInteger(rawFrom) || !Number.isInteger(rawTo)) {
+        return false;
+      }
+      const from = rawFrom < 0 ? rawFrom + sz : rawFrom;
+      const to = rawTo < 0 ? rawTo + sz : rawTo;
+      if (from < 0 || from >= sz || to < 0 || to >= sz || from === to) return false;
+      const [item] = children.splice(from, 1);
+      children.splice(to, 0, item);
+      this.#indexDirty = true;
+      if (this.#shouldEmit(DATA_REORDERED)) {
+        this.#emitChange(DATA_REORDERED, "reorder", {});
+      }
+      return true;
+    }
+
+    const [order, keySep = KEY_SEP] = args as [readonly (number | string | Data)[], string?];
+    if (!Array.isArray(order) || order.length === 0) return false;
+    const used = new Uint8Array(sz);
+    const next: Data[] = [];
+    for (const entry of order) {
+      let idx = -1;
+      if (typeof entry === "number") {
+        if (!Number.isInteger(entry)) continue;
+        idx = entry < 0 ? entry + sz : entry;
+      } else if (typeof entry === "string") {
+        if (!entry) continue;
+        const ch = this.#findKey(entry, keySep);
+        if (ch) idx = this.indexOf(ch);
+      } else if (entry instanceof Data) {
+        idx = this.indexOf(entry);
+      }
+      if (idx >= 0 && idx < sz && !used[idx]) {
+        used[idx] = 1;
+        next.push(children[idx]);
+      }
+    }
+    if (next.length === 0) return false;
+    for (let i = 0; i < sz; i++) {
+      if (!used[i]) next.push(children[i]);
+    }
+    let changed = false;
+    for (let i = 0; i < sz; i++) {
+      if (next[i] !== children[i]) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return false;
+    this.#children = next;
+    this.#indexDirty = true;
+    if (this.#shouldEmit(DATA_REORDERED)) {
+      this.#emitChange(DATA_REORDERED, "reorder", {});
+    }
+    return true;
+  }
+
   clear(): void {
     const children = this.#children;
     if (!children || children.length === 0) return;
@@ -1111,6 +1183,10 @@ export class Data {
 
   onRemoved(fn: Listener): Unsub {
     return this.on(DATA_REMOVED, fn);
+  }
+
+  onReordered(fn: Listener): Unsub {
+    return this.on(DATA_REORDERED, fn);
   }
 
   onActivated(fn: Listener): Unsub {

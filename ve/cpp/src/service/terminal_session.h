@@ -16,7 +16,7 @@ class Data;
 
 namespace service {
 
-void registerReplCommands(Factory& f);
+VE_API void registerReplCommands(Factory& f);
 
 class VE_API TerminalSession : public Session
 {

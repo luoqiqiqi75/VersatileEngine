@@ -58,6 +58,11 @@ struct QuickData::Private
                 emit qobj->removed(key);
             }
         };
+        bridge.onReordered = [this]() {
+            if (qobj) {
+                emit qobj->reordered();
+            }
+        };
     }
 };
 

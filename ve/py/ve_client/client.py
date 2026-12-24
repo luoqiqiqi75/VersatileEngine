@@ -115,6 +115,25 @@ class VeClient:
         """Remove node at path."""
         return self._transport.rm(path)
 
+    def reorder(
+        self,
+        path: str,
+        *,
+        order: Optional[List[Any]] = None,
+        from_index: Optional[int] = None,
+        to_index: Optional[int] = None,
+    ) -> Dict:
+        """Reorder direct children at path via order=[...] or from_index/to_index."""
+        params: Dict[str, Any] = {"path": path.lstrip("/")}
+        if order is not None:
+            params["order"] = list(order)
+        elif from_index is not None and to_index is not None:
+            params["from"] = from_index
+            params["to"] = to_index
+        else:
+            raise ValueError("specify either order=[...] or both from_index and to_index")
+        return self._transport.op("reorder", **params)
+
     def list(self, path: str = "/") -> List[Dict]:
         """List children at path."""
         return self._transport.list(path)

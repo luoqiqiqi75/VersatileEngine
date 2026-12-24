@@ -139,6 +139,80 @@ static Result erase(Data* ctx, Data* params, Data* data)
     return Result::ok();
 }
 
+static Result reorder(Data* ctx, Data* params, Data* data)
+{
+    Data* r = root(ctx);
+    std::string path = normalizePath(params->get("path").toString());
+    Data* target = path.empty() ? r : r->find(path);
+    if (!target) return Result::fail(ERR_NOT_FOUND, "not found: " + path);
+
+    const bool hasFrom = params->find("from") != nullptr;
+    const bool hasTo   = params->find("to") != nullptr;
+    Data* orderNode    = params->find("order");
+
+    bool changed = false;
+    if (hasFrom || hasTo) {
+        if (!hasFrom || !hasTo) return Result::fail(ERR_INVALID, "both from and to required");
+        const Var fv = params->get("from");
+        const Var tv = params->get("to");
+        if (!fv.isInt() || !tv.isInt()) return Result::fail(ERR_INVALID, "from and to must be integers");
+        const int sz = target->count();
+        int from = fv.toInt();
+        int to   = tv.toInt();
+        if (from < 0) from += sz;
+        if (to < 0) to += sz;
+        if (sz == 0 || from < 0 || from >= sz || to < 0 || to >= sz) {
+            return Result::fail(ERR_INVALID, "index out of range");
+        }
+        changed = target->reorder(from, to);
+    } else if (orderNode) {
+        Data::Datas picked;
+        if (!orderNode->empty()) {
+            if (!orderNode->child(0)->name().empty()) {
+                return Result::fail(ERR_INVALID, "order must be an array");
+            }
+            picked.reserve(static_cast<size_t>(orderNode->count()));
+            for (auto* item : *orderNode) {
+                const Var v = item->get();
+                if (v.isInt()) {
+                    if (auto* c = target->child(v.toInt())) picked.push_back(c);
+                } else if (v.isString()) {
+                    const std::string k = v.toString();
+                    if (!k.empty()) {
+                        if (auto* c = static_cast<const Data*>(target)->atKey(k)) picked.push_back(c);
+                    }
+                } else {
+                    return Result::fail(ERR_INVALID, "order items must be keys or indices");
+                }
+            }
+        } else if (orderNode->get().isList() && !orderNode->get().toList().empty()) {
+            const auto& list = orderNode->get().toList();
+            picked.reserve(list.size());
+            for (const auto& v : list) {
+                if (v.isInt()) {
+                    if (auto* c = target->child(v.toInt())) picked.push_back(c);
+                } else if (v.isString()) {
+                    const std::string k = v.toString();
+                    if (!k.empty()) {
+                        if (auto* c = static_cast<const Data*>(target)->atKey(k)) picked.push_back(c);
+                    }
+                } else {
+                    return Result::fail(ERR_INVALID, "order items must be keys or indices");
+                }
+            }
+        } else {
+            return Result::fail(ERR_INVALID, "order must be a non-empty array");
+        }
+        changed = target->reorder(picked);
+    } else {
+        return Result::fail(ERR_INVALID, "from/to or order required");
+    }
+
+    data->set("path", target->path(r));
+    data->set("changed", changed);
+    return Result::ok();
+}
+
 static Result trigger(Data* ctx, Data* params, Data*)
 {
     Data* r = root(ctx);
@@ -247,6 +321,7 @@ VE_API void registerNodeCommands(Factory& op_f)
     R("meta",        op::meta);
     R("children",    op::children);
     R("erase",       op::erase);
+    R("reorder",     op::reorder);
     R("trigger",     op::trigger);
     R("subscribe",   op::subscribe);
     R("unsubscribe", op::unsubscribe);

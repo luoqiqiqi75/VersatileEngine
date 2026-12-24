@@ -138,7 +138,7 @@ function RobotPanel() {
 Available hooks in `ve/react`:
 - `useData<T>(target)` — returns `[value, setValue]` subscribed to `DATA_CHANGED` on that exact node
 - `useValue<T>(target)` — read-only value hook for `DATA_CHANGED`
-- `useChildren(target)` — returns direct `Data[]` children, updating only on `DATA_ADDED` / `DATA_REMOVED` / reorder
+- `useChildren(target)` — returns direct `{ key, data }[]` children, updating only on `DATA_ADDED` / `DATA_REMOVED` / `DATA_REORDERED`
 - `useWatch(target, depth = 0)` — subscribes to a node (`depth = 0`, default) or subtree (`depth != 0`, enables `watchAll(true, depth)`)
 - `useAsset<T>(path)` — reads an immutable `Asset` value and updates if the mount table changes
 

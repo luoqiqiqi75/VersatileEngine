@@ -193,6 +193,7 @@ Common operations (all arguments go in `params`):
 | `meta` | `path` | Data `type` and child `count`, no value |
 | `children` | `path`, `offset?`, `limit?`, `value?`, `meta?` | Direct children keys in insertion order |
 | `erase` | `path` | Remove node |
+| `reorder` | `path?`, `from` + `to` or `order` | Reorder direct children in-place (single `DATA_REORDERED` signal) |
 | `trigger` | `path` | Fire `DATA_CHANGED` without changing value |
 | `commands` | none | List registered commands |
 | `subscribe` | `path`, `depth?`, `once?`, `immediate?` | Stateful transports only |

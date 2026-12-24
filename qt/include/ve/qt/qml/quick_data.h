@@ -42,6 +42,7 @@ signals:
     void changed(const QVariant& value);
     void added(const QString& rname);
     void removed(const QString& rname);
+    void reordered();
 
 public slots:
     void trigger();

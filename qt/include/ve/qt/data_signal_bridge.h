@@ -17,13 +17,15 @@ class Data;
 class VE_API DataSignalBridge
 {
 public:
-    using ChangedFn = std::function<void(const QVariant& newVal, const QVariant& oldVal)>;
-    using ChildFn   = std::function<void(const QString& key, int overlap)>;
+    using ChangedFn   = std::function<void(const QVariant& newVal, const QVariant& oldVal)>;
+    using ChildFn     = std::function<void(const QString& key, int overlap)>;
+    using ReorderedFn = std::function<void()>;
 
     explicit DataSignalBridge(QObject* target,
                               ChangedFn onChanged = {},
                               ChildFn onAdded = {},
-                              ChildFn onRemoved = {});
+                              ChildFn onRemoved = {},
+                              ReorderedFn onReordered = {});
     ~DataSignalBridge();
 
     void attach(Data* data);
@@ -31,9 +33,10 @@ public:
 
     Data* data() const;
 
-    ChangedFn onChanged;
-    ChildFn   onAdded;
-    ChildFn   onRemoved;
+    ChangedFn   onChanged;
+    ChildFn     onAdded;
+    ChildFn     onRemoved;
+    ReorderedFn onReordered;
 
 private:
     struct Impl;

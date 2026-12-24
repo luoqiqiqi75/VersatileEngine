@@ -288,6 +288,13 @@ var VEService = function(wsUrl) {
             .then(this._unwrapReply);
     };
 
+    // spec: { from, to } or { order: [...] }
+    this.reorder = function(path, spec) {
+        var params = Object.assign({}, spec || {}, { path: this._normalizePath(path) });
+        return this.send({ op: "reorder", params: params })
+            .then(this._unwrapReply);
+    };
+
     this.trigger = function(path) {
         return this.send({ op: "trigger", params: { path: this._normalizePath(path) } })
             .then(this._unwrapReply);

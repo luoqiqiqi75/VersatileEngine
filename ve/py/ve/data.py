@@ -26,6 +26,7 @@ from typing import (
     Tuple,
     TYPE_CHECKING,
     Union,
+    overload,
 )
 
 from .tree_util import format_tree_dump, format_value_preview, search_node_tree
@@ -39,6 +40,7 @@ KEY_SEP = "#"
 DATA_CHANGED = 0xFFFF0010
 DATA_ADDED = 0xFFFF0011
 DATA_REMOVED = 0xFFFF0012
+DATA_REORDERED = 0xFFFF0013
 DATA_ACTIVATED = 0xFFFF001F
 
 
@@ -846,6 +848,99 @@ class Data:
             return self.erase(target)
         return self.remove(target)
 
+    @overload
+    def reorder(self, from_index: int, to_index: int) -> bool: ...
+
+    @overload
+    def reorder(
+        self,
+        order: Sequence[Union[int, str, "Data"]],
+        *,
+        key_sep: str = KEY_SEP,
+    ) -> bool: ...
+
+    def reorder(
+        self,
+        *args: Any,
+        order: Optional[Sequence[Union[int, str, "Data"]]] = None,
+        from_index: Optional[int] = None,
+        to_index: Optional[int] = None,
+        key_sep: str = KEY_SEP,
+    ) -> bool:
+        """Reorder direct children in-place (emits a single DATA_REORDERED signal).
+
+        Supports:
+          - ``reorder(from_index, to_index)``: move one child to final index ``to_index``
+            (negative indices count from the end).
+          - ``reorder(order)``: sequence of indices, keys (``name``, ``name#N``, ``#N``),
+            or direct child ``Data`` nodes (full or partial prefix; untouched children
+            keep their original relative order).
+        """
+        children = self._children
+        if not children or len(children) <= 1:
+            return False
+        sz = len(children)
+
+        if args:
+            if len(args) == 2 and from_index is None and to_index is None and order is None:
+                from_index, to_index = args
+            elif len(args) == 1 and order is None and from_index is None and to_index is None:
+                order = args[0]
+            else:
+                return False
+
+        if from_index is not None or to_index is not None:
+            if (
+                order is not None
+                or not isinstance(from_index, int)
+                or isinstance(from_index, bool)
+                or not isinstance(to_index, int)
+                or isinstance(to_index, bool)
+            ):
+                return False
+            frm = from_index + sz if from_index < 0 else from_index
+            dst = to_index + sz if to_index < 0 else to_index
+            if frm < 0 or frm >= sz or dst < 0 or dst >= sz or frm == dst:
+                return False
+            item = children.pop(frm)
+            children.insert(dst, item)
+            self._index_dirty = True
+            if self._should_emit(DATA_REORDERED):
+                self._emit_change(DATA_REORDERED, "reorder")
+            return True
+
+        if order is None or isinstance(order, (str, bytes)) or not order:
+            return False
+        used = [False] * sz
+        nxt: List[Data] = []
+        for entry in order:
+            idx = -1
+            if isinstance(entry, int) and not isinstance(entry, bool):
+                idx = entry + sz if entry < 0 else entry
+            elif isinstance(entry, str):
+                if not entry:
+                    continue
+                ch = self._find_key(entry, key_sep)
+                if ch is not None:
+                    idx = self.index_of(ch)
+            elif isinstance(entry, Data):
+                idx = self.index_of(entry)
+            if 0 <= idx < sz and not used[idx]:
+                used[idx] = True
+                nxt.append(children[idx])
+        if not nxt:
+            return False
+        for i in range(sz):
+            if not used[i]:
+                nxt.append(children[i])
+        if all(nxt[i] is children[i] for i in range(sz)):
+            return False
+        self._children = nxt
+        self._index_dirty = True
+        if self._should_emit(DATA_REORDERED):
+            self._emit_change(DATA_REORDERED, "reorder")
+        return True
+
     def clear(self) -> None:
         if not self._children:
             return
@@ -1109,6 +1204,9 @@ class Data:
 
     def on_removed(self, fn: Callable[..., Any]) -> Callable[[], None]:
         return self.on(DATA_REMOVED, fn)
+
+    def on_reordered(self, fn: Callable[..., Any]) -> Callable[[], None]:
+        return self.on(DATA_REORDERED, fn)
 
     def on_activated(self, fn: Callable[..., Any]) -> Callable[[], None]:
         return self.on(DATA_ACTIVATED, fn)

@@ -5,6 +5,8 @@
 #include "../src/service/terminal_session.h"
 
 #include <ve/core/command.h>
+#include <ve/core/factory.h>
+#include <ve/core/res.h>
 #include <ve/core/schema.h>
 
 #include <memory>
@@ -12,6 +14,12 @@
 #include <thread>
 
 using namespace ve;
+
+VE_SETUP(terminal_repl) {
+    auto& f = factory::at("service/repl");
+    schema::JsonS::toData(f.data(), std::string(res::read("ve/service/repl.json")));
+    service::registerReplCommands(f);
+}
 
 namespace {
 
@@ -214,4 +222,36 @@ VE_TEST(terminal_async_prefix_keeps_named_command_params)
     VE_ASSERT(correct.load());
     command_d->remove("loop");
     worker.stop();
+}
+
+VE_TEST(terminal_reorder_builtin_single_signal)
+{
+    Data root("root");
+    Data* list = root.at("list");
+    list->append("a")->set(1);
+    list->append("a")->set(2);
+    list->append("b")->set(3);
+    list->append("c")->set(4);
+
+    int added = 0, removed = 0, reordered = 0;
+    list->connect<Data::DATA_ADDED>(list, [&](const std::string&, int) { ++added; });
+    list->connect<Data::DATA_REMOVED>(list, [&](const std::string&, int) { ++removed; });
+    list->onReordered(list, [&]() { ++reordered; });
+
+    service::TerminalSession::Options options;
+    options.prompt_color = false;
+    service::TerminalSession session(&root, options);
+
+    VE_ASSERT(session.execute("reorder -p list a#1 a#0 b c").find("reordered") != std::string::npos);
+    VE_ASSERT_EQ(list->get("a#0").toInt(), 2);
+    VE_ASSERT_EQ(list->get("a#1").toInt(), 1);
+    VE_ASSERT_EQ(added, 0);
+    VE_ASSERT_EQ(removed, 0);
+    VE_ASSERT_EQ(reordered, 1);
+
+    VE_ASSERT(session.execute("cd list").empty() || true);
+    VE_ASSERT(session.execute("reorder -f 0 -t 3").find("reordered") != std::string::npos);
+    VE_ASSERT(list->ls() == Strings({"a#0", "b", "c", "a#1"}));
+    VE_ASSERT_EQ(list->get("a#1").toInt(), 2);
+    VE_ASSERT_EQ(reordered, 2);
 }

@@ -17,6 +17,8 @@ export type {
   VeReply,
   GetResponse,
   PathResponse,
+  ReorderSpec,
+  ReorderResponse,
   MetaResponse,
   ChildrenOptions,
   ChildEntry,

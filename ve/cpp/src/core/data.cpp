@@ -2,6 +2,7 @@
 #include "ve/core/data.h"
 #include "ve/core/log.h"
 
+#include <algorithm>
 #include <shared_mutex>
 
 namespace ve {
@@ -75,6 +76,62 @@ struct Data::Private
             for (auto& [_, ivec] : indices)
                 for (auto& idx : ivec)
                     if (idx >= from) idx += delta;
+        }
+
+        void rebuildIndices()
+        {
+            for (auto& [_, ivec] : indices) {
+                ivec.clear();
+            }
+            const int sz = datas.sizeAsInt();
+            for (int i = 0; i < sz; ++i) {
+                const auto& nm = datas[i]->name();
+                if (!nm.empty()) indices[nm].push_back(i);
+            }
+        }
+
+        int resolveKeyIndex(std::string_view key, char key_sep) const
+        {
+            std::string_view nm;
+            int idx = 0;
+            if (!Data::parseKey(key, nm, idx, key_sep)) return -1;
+            const int sz = datas.sizeAsInt();
+            if (nm.empty()) {
+                if (idx < 0) idx += sz;
+                return (idx >= 0 && idx < sz) ? idx : -1;
+            }
+            if (idx < 0) return -1;
+            const auto* iv = indices.ptr(std::string(nm));
+            if (!iv || idx >= iv->sizeAsInt()) return -1;
+            return (*iv)[idx];
+        }
+
+        bool applyOrder(const Ints& picked)
+        {
+            const int sz = datas.sizeAsInt();
+            if (sz <= 1 || picked.empty()) return false;
+
+            Vector<uint8_t> used(static_cast<size_t>(sz), 0);
+            Datas next;
+            next.reserve(static_cast<size_t>(sz));
+            for (int idx : picked) {
+                if (idx < 0) idx += sz;
+                if (idx < 0 || idx >= sz || used[idx]) continue;
+                used[idx] = 1;
+                next.push_back(datas[idx]);
+            }
+            if (next.empty()) return false;
+            for (int i = 0; i < sz; ++i) {
+                if (!used[i]) next.push_back(datas[i]);
+            }
+            bool changed = false;
+            for (int i = 0; i < sz; ++i) {
+                if (next[i] != datas[i]) { changed = true; break; }
+            }
+            if (!changed) return false;
+            datas = std::move(next);
+            rebuildIndices();
+            return true;
         }
     };
 
@@ -464,6 +521,87 @@ bool Data::remove(const std::string& name)
         removed = true;
     }
     return removed;
+}
+
+bool Data::reorder(int from, int to)
+{
+    {
+        Private::UniqueLock lk(_p->children_mtx);
+        if (!_p->children) return false;
+        auto& ch = *_p->children;
+        const int sz = ch.datas.sizeAsInt();
+        if (sz <= 1) return false;
+        if (from < 0) from += sz;
+        if (to < 0) to += sz;
+        if (from < 0 || from >= sz || to < 0 || to >= sz || from == to) return false;
+
+        auto& v = ch.datas;
+        if (from < to) {
+            std::rotate(v.begin() + from, v.begin() + from + 1, v.begin() + to + 1);
+        } else {
+            std::rotate(v.begin() + to, v.begin() + from, v.begin() + from + 1);
+        }
+        ch.rebuildIndices();
+    }
+
+    trigger<DATA_REORDERED>();
+    if (isWatching()) activate(DATA_REORDERED, this);
+    return true;
+}
+
+bool Data::reorder(const Ints& indices)
+{
+    {
+        Private::UniqueLock lk(_p->children_mtx);
+        if (!_p->children || !_p->children->applyOrder(indices)) return false;
+    }
+
+    trigger<DATA_REORDERED>();
+    if (isWatching()) activate(DATA_REORDERED, this);
+    return true;
+}
+
+bool Data::reorder(const Strings& keys, char key_sep)
+{
+    {
+        Private::UniqueLock lk(_p->children_mtx);
+        if (!_p->children || keys.empty()) return false;
+        auto& ch = *_p->children;
+        if (ch.datas.sizeAsInt() <= 1) return false;
+        Ints picked;
+        picked.reserve(keys.size());
+        for (const auto& k : keys) {
+            const int idx = ch.resolveKeyIndex(k, key_sep);
+            if (idx >= 0) picked.push_back(idx);
+        }
+        if (!ch.applyOrder(picked)) return false;
+    }
+
+    trigger<DATA_REORDERED>();
+    if (isWatching()) activate(DATA_REORDERED, this);
+    return true;
+}
+
+bool Data::reorder(const Datas& children)
+{
+    {
+        Private::UniqueLock lk(_p->children_mtx);
+        if (!_p->children || children.empty()) return false;
+        auto& ch = *_p->children;
+        if (ch.datas.sizeAsInt() <= 1) return false;
+        Ints picked;
+        picked.reserve(children.size());
+        for (const auto* c : children) {
+            if (!c) continue;
+            const int idx = ch.indexOf(c, -1);
+            if (idx >= 0) picked.push_back(idx);
+        }
+        if (!ch.applyOrder(picked)) return false;
+    }
+
+    trigger<DATA_REORDERED>();
+    if (isWatching()) activate(DATA_REORDERED, this);
+    return true;
 }
 
 void Data::clear(bool auto_delete)

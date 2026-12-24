@@ -412,3 +412,43 @@ VE_TEST(data_signal_disconnect_stops_delivery) {
     root.append("b");
     VE_ASSERT_EQ(fired, 1);  // disconnected, no more signals
 }
+
+// ============================================================================
+// DATA_REORDERED — single signal only (no DATA_ADDED / DATA_REMOVED)
+// ============================================================================
+
+VE_TEST(data_signal_reorder_fires_single_signal_and_bubbles) {
+    Data root("root");
+    Data* list = root.append("list");
+    list->append("a")->set(1);
+    list->append("b")->set(2);
+    list->append("c")->set(3);
+
+    int added = 0, removed = 0, reordered = 0, activated = 0;
+    list->connect<Data::DATA_ADDED>(list, [&](const std::string&, int) { ++added; });
+    list->connect<Data::DATA_REMOVED>(list, [&](const std::string&, int) { ++removed; });
+    list->onReordered(list, [&]() { ++reordered; });
+
+    root.watchAll(true);
+    root.connect(Data::DATA_ACTIVATED, &root, [&](int64_t sig, void* src) {
+        if (sig == Data::DATA_REORDERED && src == list) ++activated;
+    });
+
+    VE_ASSERT(list->reorder(0, 2));
+    VE_ASSERT_EQ(added, 0);
+    VE_ASSERT_EQ(removed, 0);
+    VE_ASSERT_EQ(reordered, 1);
+    VE_ASSERT_EQ(activated, 1);
+
+    // No-op reorder emits nothing
+    VE_ASSERT(!list->reorder(1, 1));
+    VE_ASSERT(!list->reorder(Strings{"b", "c", "a"}));
+    VE_ASSERT_EQ(reordered, 1);
+    VE_ASSERT_EQ(activated, 1);
+
+    // Silent suppresses signal and bubbling
+    list->silent(true);
+    VE_ASSERT(list->reorder(2, 0));
+    VE_ASSERT_EQ(reordered, 1);
+    VE_ASSERT_EQ(activated, 1);
+}
