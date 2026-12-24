@@ -61,7 +61,6 @@ add_subdirectory(ve/cpp/program)
 # ==========================================================================
 option(VE_BUILD_QT  "Build qt/  -> libveqt  (needs Qt5 or Qt6)"                    ON)
 option(VE_BUILD_DDS "Build ros/ -> libvedds  (needs FastDDS: fastrtps + fastcdr)"   ON)
-option(VE_BUILD_RTT "Build rtt/ -> libvertt  (pure C++ IMOL xcore)"                ON)
 
 if(VE_BUILD_QT)
     add_subdirectory(qt)
@@ -69,10 +68,6 @@ endif()
 
 if(VE_BUILD_DDS)
     add_subdirectory(ros)
-endif()
-
-if(VE_BUILD_RTT)
-    add_subdirectory(rtt)
 endif()
 
 # ==========================================================================

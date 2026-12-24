@@ -35,15 +35,15 @@ Detailed design lineage is in [docs/HISTORY.md](docs/HISTORY.md).
   - `Asset` (`ve::a` / `a()`): immutable, zero-reactive-overhead read-only tree shards backed by the unified cross-language `VEBN` `.bin` format (direct mmap in C++, optional GZIP compression and FNV-1a checksum).
   - `Command` (`ve::command` / `cmd`): introspectable command CRUD, dispatch, batching, and async execution.
 - **Tri-language native parity**: pure C++17 (`ve/cpp`), pure Python (`ve/py`, zero C++ bind required), and pure TypeScript/JS (`ve/js` + `ve/react`) share identical tree semantics (`name#N`, `#N`, value + children coexistence, 2×2 `at`/`find`/`set`/`get`, `cd`) and interoperate seamlessly over Envelope v2.1 and `Node*Server` / `NodeClient`.
-- **Glue layer, not forced rewrite**: adapters translate Qt, ROS/DDS, RTT, FastAPI, or React into the node tree instead of imposing a monolithic business framework.
+- **Glue layer, not forced rewrite**: adapters translate Qt, ROS/DDS, FastAPI, or React into the node tree instead of imposing a monolithic business framework.
 - **Runtime-first debugging**: production processes can be inspected live with terminal REPL commands, `/d` `/a` `/cmd` HTTP routes, or WebSocket subscriptions without custom debug endpoints.
 
 ## Architecture
 
 ```
 +-----------------------------------------------------------------------+
-|  Adapters & Frontends                        qt/  ros/  rtt/  React   |
-|  Qt & QML | DDS & ROS | RTT & xcore | FastAPI | Browser & ve/react    |
+|  Adapters & Frontends                        qt/  ros/  FastAPI React |
+|  Qt & QML | DDS & ROS | FastAPI | Browser & ve/react                  |
 +-----------------------------------------------------------------------+
 |  Node Service & Client Layer          Node*Server  <->  NodeClient    |
 |  HTTP (/d /a /cmd /data /asset /command /ve) | WS | TCP | UDP | Bin   |
@@ -127,7 +127,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 
 # Build & run core tests only (no Qt / DDS required)
-cmake -B build_test -DVE_BUILD_TEST=ON -DVE_BUILD_QT=OFF -DVE_BUILD_DDS=OFF -DVE_BUILD_RTT=OFF
+cmake -B build_test -DVE_BUILD_TEST=ON -DVE_BUILD_QT=OFF -DVE_BUILD_DDS=OFF
 cmake --build build_test --target ve_test --config Debug
 ./build_test/bin/Debug/ve_test     # Windows
 ./build_test/ve_test               # Linux
@@ -141,7 +141,6 @@ cmake --build build_test --target ve_test --config Debug
 | `VE_BUILD_EXAMPLE` | ON | Build example module DLLs (ve_example, etc.) |
 | `VE_BUILD_QT` | ON | Build `qt/` -> `libveqt` (needs Qt5/Qt6) |
 | `VE_BUILD_DDS` | ON | Build `ros/` -> `libvedds` (needs FastDDS) |
-| `VE_BUILD_RTT` | ON | Build `rtt/` -> `libvertt` (pure C++) |
 | `VE_INSTALL` | OFF | Install VE library, headers and CMake config |
 | `VE_SANITIZE_THREAD` | OFF | Build libve and tests with ThreadSanitizer (GCC/Clang only); skips `test_data_bench.cpp`. If TSan aborts with "unexpected memory mapping", run under `setarch $(uname -m) -R` |
 
@@ -342,7 +341,6 @@ VersatileEngine/
 ├── example/                    End-to-end showcase & client examples (nn_visualizer, py)
 ├── qt/                         Qt/QML adapter (libveqt, optional)
 ├── ros/                        DDS/ROS adapter (libvedds, optional)
-├── rtt/                        RTT adapter (libvertt, pure C++)
 ├── cmake/                      Build utilities
 └── docs/                       Documentation
 ```

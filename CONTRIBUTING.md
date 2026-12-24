@@ -50,7 +50,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --config Debug
 
 # Build & run core tests only (no Qt / DDS needed)
-cmake -B build_test -DVE_BUILD_TEST=ON -DVE_BUILD_QT=OFF -DVE_BUILD_DDS=OFF -DVE_BUILD_RTT=OFF
+cmake -B build_test -DVE_BUILD_TEST=ON -DVE_BUILD_QT=OFF -DVE_BUILD_DDS=OFF
 cmake --build build_test --target ve_test --config Debug
 ```
 
@@ -64,7 +64,6 @@ cmake --build build_test --target ve_test --config Debug
 - `example/` - End-to-end showcase applications and client examples
 - `qt/` - VE + Qt/QML adapter (`libveqt`, optional)
 - `ros/` - VE + ROS/DDS adapter (`libveros`, optional)
-- `rtt/` - VE + RTT/xcore adapter (`libvertt`, pure C++)
 - `cmake/` - CMake utility scripts
 - `docs/` - Documentation
 

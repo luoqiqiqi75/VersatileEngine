@@ -10,9 +10,7 @@
 #   ve_dep_pugixml   — pugixml（ve/cpp/deps/pugixml，静态库，链接 pugixml::pugixml）
 #   ve_dep_msgpack   — msgpack-c 6.1.1 (serialization, header-only)
 #
-# 外部依赖由各子项目按需调用 ve_find_package() 声明:
-#   rtt/           -> nlohmann_json::nlohmann_json
-#
+# 外部依赖由各子项目按需调用 ve_find_package() 声明。
 # ve_find_package 查找顺序: 本地路径 → find_package → FetchContent
 # 本地路径在 cmake/_local.cmake 中配置 (gitignored)；simdjson 不在此列，仅用 ve/cpp/deps/simdjson
 #

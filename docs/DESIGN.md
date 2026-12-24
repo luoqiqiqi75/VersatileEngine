@@ -5,7 +5,7 @@
 VersatileEngine is a layered runtime built around unified `ve::Node` trees (`ve::Data` for mutable reactive state and `ve::Asset` for immutable read-only binary shards) and `ve::Command` across C++ (`ve/cpp`), Python (`ve/py`), and JavaScript/TypeScript (`ve/js`).
 The node tree is the system state model, the observation surface, and the control surface.
 
-The core does not try to replace Qt, ROS, DDS, RTT, or web tooling.
+The core does not try to replace Qt, ROS, DDS, or web tooling.
 It gives those systems one stable place to exchange state.
 
 ## Design Principles
@@ -40,7 +40,7 @@ If a feature can be implemented as an adapter instead of a core dependency, pref
 - `ve/py/` and `ve/js/` implement the exact same `Data` / `Asset` / `Command` / `Schema` semantics idiomatically in pure Python and pure TypeScript (no mandatory C++/WASM binding for Python or Web projects).
 - All three runtimes speak the same Envelope v2.1 protocol, symmetric HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`), and unified `VEBN` `.bin` format.
 
-Qt, DDS, ROS, RTT, FastAPI, and React integrations belong to adapter or service layers.
+Qt, DDS, ROS, FastAPI, and React integrations belong to adapter or service layers.
 
 ### 4. Runtime-first observability
 
@@ -89,7 +89,7 @@ around it. Layers that go through this cycle carry those scars for a long
 time, and downstream code tends not to invest in maintaining them, because
 they were never really "theirs".
 
-Every module in this repo — service, terminal, ROS, RTT, adapters — is
+Every module in this repo — service, terminal, ROS, adapters — is
 expected to be a first-class user of core APIs. If the framework's own authors
 will not use it as they build it, no one else will maintain it later.
 
@@ -160,7 +160,6 @@ Examples:
 
 - `qt/` for Qt, QWidget, QML, and IMOL interop
 - `ros/` for DDS and ROS integration
-- `rtt/` for retained xcore and RTT-oriented pieces
 - `ve/js/` for web-facing clients and tools
 
 Adapter code may depend on foreign frameworks.
