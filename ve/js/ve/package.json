@@ -1,6 +1,6 @@
 {
   "name": "ve",
-  "version": "3.1.0-alpha.1",
+  "version": "3.1.0",
   "description": "Pure TypeScript VersatileEngine — Data / Asset / Command layering and cross-process sync",
   "type": "module",
   "main": "./dist/index.js",
