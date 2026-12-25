@@ -16,7 +16,7 @@ export interface HealthResponse {
   uptime_s: number;
 }
 
-// Envelope v2.1 reply: {id?, code, data?, message?}
+// Envelope v2.2 reply: {id?, code, data?, message?}
 export interface VeOkReply<T = VarValue> {
   code: number;
   id?: number;
@@ -54,7 +54,7 @@ export interface ChildrenResponse {
   children: ChildEntry[] | null;  // null when the range is empty
 }
 
-export interface ExportResponse {
+export interface PullResponse {
   tree: VarValue;
 }
 

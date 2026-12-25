@@ -106,7 +106,7 @@ Port `12000`. Routes follow a strict **short vs. long** symmetry across C++, Pyt
   - `GET /command`, `GET /command/<name>` — list or describe commands
   - `POST /command/<name>` — execute command (`?async=1` returns HTTP `202` with `{"code":0,"accepted":true}`)
 - **Envelope & health**:
-  - `POST /ve` — unified Envelope v2.1 entry point
+  - `POST /ve` — unified Envelope v2.2 entry point
   - `GET /health` — minimal fields `{"status":"ok","uptime_s":42}` (extra fields tolerated)
 
 ### `GET /health`
@@ -157,7 +157,7 @@ curl -X POST "http://localhost:12000/command/save?async=1" \
 
 `/ve` is the VE native protocol endpoint.
 
-Envelope v2.1: requests use the top-level keys `op` (std operation), `cmd` (user
+Envelope v2.2: requests use the top-level keys `op` (std operation), `cmd` (user
 command), or `batch` (array), with all operation arguments nested under `params`.
 `id` stays at the top level and is echoed back.
 
@@ -165,7 +165,7 @@ Request:
 
 ```json
 {
-  "op": "export",
+  "op": "pull",
   "id": 1,
   "params": { "path": "ve/server/node/http", "depth": 1 }
 }
@@ -188,8 +188,8 @@ Common operations (all arguments go in `params`):
 |----|------------|-------------|
 | `get` | `path` | Read one node value |
 | `set` | `path`, `value` | Set raw node value |
-| `export` | `path`, `depth?`, `format?` | Export subtree or format text (`depth`: negative full, `0` value only, `N` levels) |
-| `import` | `path`, `tree`, `flags?` | Import subtree (`flags` `9` merge / `11` replace) |
+| `pull` | `path`, `depth?`, `format?` | Pull subtree or format text (`depth`: negative full, `0` value only, `N` levels) |
+| `push` | `path`, `tree`, `flags?` | Push subtree (`flags` `9` merge / `11` replace) |
 | `meta` | `path` | Data `type` and child `count`, no value |
 | `children` | `path`, `offset?`, `limit?`, `value?`, `meta?` | Direct children keys in insertion order |
 | `erase` | `path` | Remove node |
@@ -199,7 +199,7 @@ Common operations (all arguments go in `params`):
 | `subscribe` | `path`, `depth?`, `once?`, `immediate?` | Stateful transports only |
 | `unsubscribe` | `path` | Stateful transports only |
 
-`import.flags` uses `Data::CopyFlag` bits: insert `1`, remove `2`, update `4`,
+`push.flags` uses `Data::CopyFlag` bits: insert `1`, remove `2`, update `4`,
 replace `8`. When present, it takes precedence over the legacy boolean options
 `insert`, `replace`, `remove`, and `update`. Without `flags`, those options default
 to `true`, `true`, `false`, and `false`, respectively (mask `9`). An explicit `0`
@@ -224,7 +224,7 @@ the end) and `limit` (default `-1` = all) select a range. Each entry is
 → {"code":0,"data":{"children":[{"key":"item#0","value":1,"type":"Int","count":0}, ...]}}
 ```
 
-`export` with `format` returns `data.format` and `data.text` from the schema
+`pull` with `format` returns `data.format` and `data.text` from the schema
 registry (`json`, `xml`, `md`, `dump`, plugin formats; not `bin`). `params` is
 passed as the format's export options, so `depth`, `indent`, ... apply.
 `depth` means the same in every format: nodes at the boundary keep their own
@@ -232,7 +232,7 @@ value and drop children (`json` included; `meta` tells whether more exists). `tr
 siblings; read them with `children` (native keys) or `format:"dump"`.
 
 ```json
-{"op":"export","params":{"path":"docs","format":"md","depth":2}}
+{"op":"pull","params":{"path":"docs","format":"md","depth":2}}
 ```
 
 Examples:
@@ -268,7 +268,7 @@ Port `12100`. WebSocket transport for the same VE envelope.
 Requests:
 
 ```json
-{"op":"export","id":1,"params":{"path":"ve/server","depth":-1}}
+{"op":"pull","id":1,"params":{"path":"ve/server","depth":-1}}
 {"cmd":"save","id":2,"params":{"format":"json","path":"/config"}}
 {"op":"subscribe","id":3,"params":{"path":"ve/server/node/http/runtime/port","depth":0}}
 ```
@@ -276,7 +276,7 @@ Requests:
 **Subscribe parameters:**
 - `depth` (default `-1`): push depth on change — `-1` full subtree (Var dict), `0` value only, `N` recurse N levels
 - `once` (default `false`): push once, then auto-unsubscribe
-- `immediate` (default `false`): return the current state in the subscribe reply's `data` (same shape as `export`), instead of waiting for the first change
+- `immediate` (default `false`): return the current state in the subscribe reply's `data` (same shape as `pull`), instead of waiting for the first change
 
 Subscriptions are exact-path: a descendant change does not fire a parent's
 subscription. To notify on a subtree, `trigger` the parent after updating children.
@@ -284,7 +284,7 @@ subscription. To notify on a subtree, `trigger` the parent after updating childr
 Immediate replies:
 
 ```json
-{"id":1,"code":0,"data":{...}}                            // export result
+{"id":1,"code":0,"data":{...}}                            // pull result
 {"id":2,"code":0}                                         // async accepted (Result::accept), no further reply
 {"id":3,"code":0}                                         // subscribe confirmed (data present only if immediate=true)
 {"id":9,"code":-3,"message":"node not found: bad/path"}   // failure
@@ -569,7 +569,7 @@ Lifecycle:
 
 ## Unified `NodeClient` (JavaScript & Python) and `VeClient`
 
-Both `ve/js/ve` and `ve/py/ve` ship a unified **`NodeClient`** (`ve.connect(...)`) that speaks Envelope v2.1 over WebSocket and the `/d` `/a` `/cmd` `/data` `/asset` `/command` HTTP routes for `Data` + `Asset` + `Command`:
+Both `ve/js/ve` and `ve/py/ve` ship a unified **`NodeClient`** (`ve.connect(...)`) that speaks Envelope v2.2 over WebSocket and the `/d` `/a` `/cmd` `/data` `/asset` `/command` HTTP routes for `Data` + `Asset` + `Command`:
 
 ```ts
 // JavaScript / TypeScript (ve/js/ve)
@@ -684,7 +684,7 @@ curl -X POST http://localhost:12000/ve \
 ```
 
 Use `schema <format> [path] [-d depth]` to print serialized data, or
-`schema <format> [path] -i <data>` for inline imports. `-d` sets the
+`schema <format> [path] -i <data>` (`--input`) for inline input. `-d` sets the
 format's `depth`; negative (default) exports the full tree.
 
 ### Markdown Schema (MdS)
@@ -735,7 +735,7 @@ search "Feature" /docs/http-plan
 
 # 3. Get specific section
 curl -X POST http://localhost:12000/ve \
-  -d '{"op":"export","id":1,"params":{"path":"docs/http-plan/.../Feature 1","depth":1}}'
+  -d '{"op":"pull","id":1,"params":{"path":"docs/http-plan/.../Feature 1","depth":1}}'
 
 # 4. List document structure
 curl -X POST http://localhost:12000/ve \

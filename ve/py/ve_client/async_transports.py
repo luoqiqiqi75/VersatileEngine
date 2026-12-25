@@ -1,6 +1,6 @@
 """Async transport implementations for VeClient.
 
-Envelope v2.1 — same wire format as the sync transports (see transports.py).
+Envelope v2.2 — same wire format as the sync transports (see transports.py).
 """
 
 from abc import ABC, abstractmethod
@@ -51,7 +51,7 @@ class AsyncTransport(ABC):
     async def op(self, op: str, **params) -> Any:
         """Raw op call — generic envelope passthrough.
 
-        Sends a v2.1 envelope `{op: name, params: {...}}` and returns the
+        Sends a v2.2 envelope `{op: name, params: {...}}` and returns the
         reply's `data` payload (or raises on failure).
         """
         pass
@@ -97,7 +97,7 @@ class AsyncHttpRestTransport(AsyncTransport):
     async def get(self, path: str, depth: int = -1) -> Any:
         """Export node subtree or value (default depth=-1 returns full tree)."""
         try:
-            reply = await self._op("export", path=_normalize_path(path), depth=depth)
+            reply = await self._op("pull", path=_normalize_path(path), depth=depth)
             if not _ok(reply):
                 if reply.get("code") == CODE_NOT_FOUND:
                     return None
@@ -113,7 +113,7 @@ class AsyncHttpRestTransport(AsyncTransport):
 
     async def set(self, path: str, tree: Any) -> bool:
         """Import a subtree at path (merge)."""
-        reply = await self._op("import", path=_normalize_path(path), tree=tree)
+        reply = await self._op("push", path=_normalize_path(path), tree=tree)
         return _ok(reply)
 
     async def val(self, path: str, value: Any = _UNSET) -> Any:

@@ -165,6 +165,7 @@ Useful operations:
 - `cd(path)` for filesystem-style navigation supporting leading `/`, `.`, and `..`
 - `parent(level)` for 1-based ancestor navigation (`parent()` / `parent(1)` = immediate parent, `parent(0)` = self)
 - `append(name, overlap)` / `insert(children, index)` for single or batch child creation
+- `count(name)` / `children(name)` for child lookup (`""` returns all children in C++; in JS/Python omit arguments for all children, while `""` filters anonymous children)
 - `watchAll(on, depth)` for opt-in subtree `DATA_ACTIVATED` bubbling
 - `copy(other, flags, depth)` for subtree synchronization (`COPY_DEFAULT`, `COPY_STRICT`, `COPY_UPDATE`)
 - `clear(auto_delete)` for structural reset

@@ -1,4 +1,4 @@
-"""Framework-agnostic VE Envelope v2.1 engine (aligned with C++ ``ve/cpp/src/service/node_commands.cpp``).
+"""Framework-agnostic VE Envelope v2.2 engine (aligned with C++ ``ve/cpp/src/service/node_commands.cpp``).
 
 Zero web-framework dependencies: transport adapters (FastAPI, Starlette, aiohttp,
 websockets, etc.) only implement the tiny PeerConnection protocol.
@@ -57,8 +57,8 @@ def _var_type_name(v: Any) -> str:
 _BUILTIN_OP_DESCS: Dict[str, str] = {
     "get": "Read a single node's value",
     "set": "Create/write a node's value",
-    "export": "Export subtree as JSON tree or formatted text (json/xml/md)",
-    "import": "Import subtree with copy flags",
+    "pull": "Pull subtree as JSON tree or formatted text (json/xml/md)",
+    "push": "Push subtree with copy flags",
     "meta": "Read node value type and child count",
     "children": "List child keys with optional pagination, values, and meta",
     "erase": "Remove a node and its subtree",
@@ -83,7 +83,7 @@ class _PeerSession:
 
 
 class SyncHub:
-    """Server-side VE Envelope v2.1 hub aligned with C++ ``NodeWsServer`` / ``NodeHttpServer``."""
+    """Server-side VE Envelope v2.2 hub aligned with C++ ``NodeWsServer`` / ``NodeHttpServer``."""
 
     def __init__(
         self,
@@ -169,7 +169,7 @@ class SyncHub:
         return reply
 
     async def handle_message(self, peer_id: Optional[str], msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Process one VE Envelope v2.1 message (works identically for WS and HTTP POST /ve)."""
+        """Process one VE Envelope v2.2 message (works identically for WS and HTTP POST /ve)."""
         if not isinstance(msg, dict):
             return {"code": -2, "message": "invalid envelope"}
 
@@ -231,7 +231,7 @@ class SyncHub:
                 node.set(val)
             return {"code": 0, "data": {"path": node.path(root)}}
 
-        if op == "export":
+        if op == "pull":
             node = root if not path else root.find(path)
             if node is None:
                 return {"code": -3, "message": f"not found: {path}"}
@@ -246,7 +246,7 @@ class SyncHub:
                 return {"code": 0, "data": {"format": fmt, "text": text}}
             return {"code": 0, "data": {"tree": node.to_native(depth, auto_ignore=True)}}
 
-        if op == "import":
+        if op == "push":
             if "tree" not in params:
                 return {"code": -2, "message": "tree required"}
             flags = (

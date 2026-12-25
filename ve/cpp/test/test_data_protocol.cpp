@@ -296,7 +296,7 @@ VE_TEST(data_dispatch_children_same_name_window) {
 VE_TEST(data_dispatch_read_options_do_not_create_missing_paths) {
     Data root;
     service::Session session(&root, &root);
-    for (const char* op : {"meta", "children", "export"}) {
+    for (const char* op : {"meta", "children", "pull"}) {
         Pipeline pipe;
         pipe.contextData()->set("op", op);
         pipe.contextData()->at("params")->set("path", "missing/#5");
@@ -344,7 +344,7 @@ VE_TEST(data_dispatch_subscribe_unsupported_without_send) {
     VE_ASSERT(pipe.contextData()->get("code").toInt(0) < 0);
 }
 
-VE_TEST(data_dispatch_export_full) {
+VE_TEST(data_dispatch_pull_full) {
     Data root("root");
     root.set("a/x", 1);
     root.set("a/y", 2);
@@ -352,7 +352,7 @@ VE_TEST(data_dispatch_export_full) {
     service::Session session(&root, &root);
 
     Pipeline pipe;
-    pipe.contextData()->set("op", "export");
+    pipe.contextData()->set("op", "pull");
     pipe.contextData()->at("params")->set("path", "a");
     runEnvelope(&session, pipe);
     VE_ASSERT_EQ(pipe.contextData()->get("code").toInt(-1), 0);
@@ -363,14 +363,14 @@ VE_TEST(data_dispatch_export_full) {
     VE_ASSERT_EQ(tree->get("deep/z").toInt(), 3);
 }
 
-VE_TEST(data_dispatch_export_depth) {
+VE_TEST(data_dispatch_pull_depth) {
     Data root("root");
     root.set("a/x", 1);
     root.set("a/deep/z", 3);
     service::Session session(&root, &root);
 
     Pipeline pipe;
-    pipe.contextData()->set("op", "export");
+    pipe.contextData()->set("op", "pull");
     pipe.contextData()->at("params")->set("path", "a");
     pipe.contextData()->at("params")->set("depth", int64_t(1));
     runEnvelope(&session, pipe);
@@ -378,19 +378,18 @@ VE_TEST(data_dispatch_export_depth) {
     Data* tree = pipe.contextData()->find("data/tree");
     VE_ASSERT(tree != nullptr);
     VE_ASSERT_EQ(tree->get("x").toInt(), 1);
-    // depth=1: "deep" child exists but "deep/z" not exported
     VE_ASSERT(tree->find("deep") != nullptr);
     VE_ASSERT(tree->find("deep/z") == nullptr);
 }
 
-VE_TEST(data_dispatch_export_native_text) {
+VE_TEST(data_dispatch_pull_native_text) {
     Data root;
     Data* doc = root.append("doc");
     doc->append("item")->set("first");
     doc->child(0)->append("nested")->set(42);
     service::Session session(&root, &root);
     Pipeline pipe;
-    pipe.contextData()->set("op", "export");
+    pipe.contextData()->set("op", "pull");
     Data* params = pipe.contextData()->at("params");
     params->set("path", "doc");
     params->set("format", "xml");
@@ -404,24 +403,24 @@ VE_TEST(data_dispatch_export_native_text) {
     VE_ASSERT(pipe.contextData()->find("data/tree") == nullptr);
 }
 
-VE_TEST(data_dispatch_export_unknown_and_binary_text_format) {
+VE_TEST(data_dispatch_pull_unknown_and_binary_text_format) {
     Data root;
     service::Session session(&root, &root);
     for (const char* format : {"missing", "bin"}) {
         Pipeline pipe;
-        pipe.contextData()->set("op", "export");
+        pipe.contextData()->set("op", "pull");
         pipe.contextData()->at("params")->set("format", format);
         runEnvelope(&session, pipe);
         VE_ASSERT(pipe.contextData()->get("code").toInt() < 0);
     }
 }
 
-VE_TEST(data_dispatch_import) {
+VE_TEST(data_dispatch_push) {
     Data root("root");
     service::Session session(&root, &root);
 
     Pipeline pipe;
-    pipe.contextData()->set("op", "import");
+    pipe.contextData()->set("op", "push");
     pipe.contextData()->at("params")->set("path", "b");
     pipe.contextData()->at("params")->at("tree")->set("x", 10);
     pipe.contextData()->at("params")->at("tree")->set("y", 20);
@@ -431,7 +430,7 @@ VE_TEST(data_dispatch_import) {
     VE_ASSERT_EQ(root.get("b/y").toInt(), 20);
 }
 
-VE_TEST(data_dispatch_import_flags) {
+VE_TEST(data_dispatch_push_flags) {
     for (int flags = 0; flags < 16; ++flags) {
         Data root("root");
         root.set("b/existing", 1);
@@ -443,7 +442,7 @@ VE_TEST(data_dispatch_import_flags) {
         service::Session session(&root, &root);
 
         Pipeline pipe;
-        pipe.contextData()->set("op", "import");
+        pipe.contextData()->set("op", "push");
         Data* params = pipe.contextData()->at("params");
         params->set("path", "b");
         params->set("flags", flags);
@@ -465,14 +464,14 @@ VE_TEST(data_dispatch_import_flags) {
     }
 }
 
-VE_TEST(data_dispatch_import_boolean_options) {
+VE_TEST(data_dispatch_push_boolean_options) {
     Data root("root");
     root.set("b/existing", 1);
     root.set("b/stale", 2);
     service::Session session(&root, &root);
 
     Pipeline pipe;
-    pipe.contextData()->set("op", "import");
+    pipe.contextData()->set("op", "push");
     Data* params = pipe.contextData()->at("params");
     params->set("path", "b");
     params->set("insert", false);

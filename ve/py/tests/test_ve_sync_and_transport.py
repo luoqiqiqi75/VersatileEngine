@@ -155,7 +155,7 @@ def test_fastapi_http_and_ws_adapter() -> None:
 
     xml_rep = client.post(
         "/ve",
-        json={"op": "export", "id": 4, "params": {"path": "robot/items", "format": "xml"}},
+        json={"op": "pull", "id": 4, "params": {"path": "robot/items", "format": "xml"}},
     ).json()
     assert xml_rep["code"] == 0
     assert xml_rep["data"]["format"] == "xml"
@@ -163,7 +163,7 @@ def test_fastapi_http_and_ws_adapter() -> None:
 
     bin_err = client.post(
         "/ve",
-        json={"op": "export", "id": 5, "params": {"path": "robot", "format": "bin"}},
+        json={"op": "pull", "id": 5, "params": {"path": "robot", "format": "bin"}},
     ).json()
     assert bin_err["code"] < 0
 
@@ -209,7 +209,7 @@ def test_fastapi_http_and_ws_adapter() -> None:
     assert client.delete("/asset/hw/gripper").status_code == 200
     assert client.get("/a/hw/gripper").status_code == 404
 
-    # WebSocket Envelope v2.1: exact-path subscribe (Option A) + data.changed + async two-stage reply
+    # WebSocket Envelope v2.2: exact-path subscribe (Option A) + data.changed + async two-stage reply
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"op": "subscribe", "id": 10, "params": {"path": "robot/joints/#0/pos", "immediate": True}})
         sub_reply = ws.receive_json()
@@ -471,5 +471,111 @@ def test_sync_hub_reorder_op() -> None:
 
         r_missing = await hub.handle_message(None, {"op": "reorder", "params": {"path": "nope", "from": 0, "to": 1}})
         assert r_missing["code"] == -3
+
+    asyncio.run(_run())
+
+
+def test_python_node_client_typed_returns_and_get_default() -> None:
+    import asyncio
+    import json
+    from ve import Asset, CommandRegistry, Data, NodeClient
+    from ve.sync import SyncHub
+
+    # 1. Positional default on Data.get / Asset.get (preserving falsy values)
+    local_root = Data("")
+    local_root.at("cfg/zero").set(0)
+    local_root.at("cfg/flag").set(False)
+    local_root.at("cfg/empty").set("")
+    assert local_root.get("cfg/zero", 99) == 0
+    assert local_root.get("cfg/flag", True) is False
+    assert local_root.get("cfg/empty", "fallback") == ""
+    assert local_root.get("cfg/missing", 42) == 42
+    assert local_root.at("cfg/unset").get("", "unset") == "unset"
+
+    shard = Asset.from_native({"a": 0, "b": False}, "s")
+    assert shard.get("a", 99) == 0
+    assert shard.get("b", True) is False
+    assert shard.get("missing", "def") == "def"
+
+    # 2. NodeClient typed return values + export_tree/import_tree + connected/on_state_change
+    server_root = Data("")
+    server_root.at("robot/mode").set("idle")
+    server_root.at("robot/items").append("a").set(1)
+    server_root.at("robot/items").append("b").set(2)
+    server_cmd = CommandRegistry(root_getter=lambda: server_root)
+    hub = SyncHub(root_getter=lambda: server_root, registry=server_cmd)
+
+    class _FakeWs:
+        def __init__(self) -> None:
+            self._q: asyncio.Queue[str] = asyncio.Queue()
+            self._closed = False
+
+        async def send(self, text: str) -> None:
+            msg = json.loads(text)
+            reply = await hub.handle_message(None, msg)
+            if reply is not None:
+                await self._q.put(json.dumps(reply))
+
+        async def close(self) -> None:
+            self._closed = True
+            await self._q.put("")
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            item = await self._q.get()
+            if self._closed or item == "":
+                raise StopAsyncIteration
+            return item
+
+    client_root = Data("")
+    client_cmd = CommandRegistry(root_getter=lambda: client_root)
+
+    async def _run() -> None:
+        client = NodeClient(
+            "ws://fake/ws",
+            reconnect=False,
+            root_getter=lambda: client_root,
+            registry=client_cmd,
+        )
+        states = []
+        unsub = client.on_state_change(states.append)
+
+        async def _fake_open(_url: str):
+            return _FakeWs()
+
+        client._open_socket = _fake_open  # type: ignore[method-assign]
+        assert client.connected is False
+        await client.connect()
+        assert client.connected is True
+        assert states == [True]
+
+        tree = await client.pull("robot")
+        assert tree["mode"] == "idle"
+
+        assert await client.set("robot/mode", "auto") is None
+        assert await client.get("robot/mode") == "auto"
+        assert await client.get("robot/missing", "fallback") == "fallback"
+
+        meta = await client.meta("robot/items")
+        assert meta == {"type": "Null", "count": 2}
+        assert await client.meta("robot/does_not_exist") is None
+
+        assert await client.reorder("robot/items", from_index=0, to_index=1) is True
+        assert await client.reorder("robot/items", from_index=0, to_index=0) is False
+        assert server_root.at("robot/items").ls() == ["b", "a"]
+
+        assert await client.push("robot/extra", {"x": 7}) is None
+        assert server_root.get("robot/extra/x") == 7
+
+        assert await client.trigger("robot/mode") is True
+        assert await client.erase("robot/extra") is True
+        assert await client.erase("robot/extra") is False
+
+        await client.close()
+        assert client.connected is False
+        assert states == [True, False]
+        unsub()
 
     asyncio.run(_run())

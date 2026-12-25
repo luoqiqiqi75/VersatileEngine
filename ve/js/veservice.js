@@ -255,17 +255,17 @@ var VEService = function(wsUrl) {
             .then(this._unwrapReply);
     };
 
-    this.export = function(path, depth) {
+    this.pull = function(path, depth) {
         if (depth === undefined) { depth = -1; }
-        return this.send({ op: "export", params: { path: this._normalizePath(path), depth: depth } })
+        return this.send({ op: "pull", params: { path: this._normalizePath(path), depth: depth } })
             .then(this._unwrapReply)
             .then(function(data) { return data ? data.tree : undefined; });
     };
 
-    this.import = function(path, tree, flags) {
+    this.push = function(path, tree, flags) {
         var params = { path: this._normalizePath(path), tree: tree };
         if (flags !== undefined) { params.flags = flags; }
-        return this.send({ op: "import", params: params })
+        return this.send({ op: "push", params: params })
             .then(this._unwrapReply);
     };
 

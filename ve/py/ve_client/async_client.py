@@ -137,7 +137,7 @@ class AsyncVeClient:
         return await self._transport.cmds()
 
     async def op(self, op: str, **params) -> Any:
-        """Raw op call — send any v2.1 envelope op directly.
+        """Raw op call — send any v2.2 envelope op directly.
 
         Lets new server ops be reached without a dedicated wrapper.
         Example: `await client.op("describe", name="ros.topic.list")`.

@@ -1,6 +1,6 @@
 """Transport implementations for VeClient.
 
-Envelope v2.1: requests use top-level `op` / `cmd` / `batch` with arguments
+Envelope v2.2: requests use top-level `op` / `cmd` / `batch` with arguments
 nested under `params`; replies are `{id, code, data?, message?}` where
 `code >= 0` is success and `code < 0` is failure.
 """
@@ -36,7 +36,7 @@ def _normalize_path(path: str) -> str:
 
 
 def _command_params(args: Optional[Dict]) -> Dict[str, Any]:
-    """Build the v2.1 `params` object for a user command.
+    """Build the v2.2 `params` object for a user command.
 
     Accepts a dict of named params, or a positional list/scalar wrapped under
     `args`. Named params are copied without filtering: fields such as `id` and
@@ -95,7 +95,7 @@ class Transport(ABC):
     def op(self, op: str, **params) -> Any:
         """Raw op call — generic envelope passthrough.
 
-        Sends a v2.1 envelope `{op: name, params: {...}}` and returns the
+        Sends a v2.2 envelope `{op: name, params: {...}}` and returns the
         reply's `data` payload (or raises on failure). Use this to reach any
         op the server registers without a dedicated client wrapper.
         """
@@ -156,7 +156,7 @@ class HttpRestTransport(Transport):
     def get(self, path: str, depth: int = -1) -> Any:
         """Export node subtree or value (default depth=-1 returns full tree)."""
         try:
-            reply = self._op("export", path=_normalize_path(path), depth=depth)
+            reply = self._op("pull", path=_normalize_path(path), depth=depth)
             if not _ok(reply):
                 if reply.get("code") == CODE_NOT_FOUND:
                     return None
@@ -172,7 +172,7 @@ class HttpRestTransport(Transport):
 
     def set(self, path: str, tree: Any) -> bool:
         """Import a subtree at path (merge)."""
-        reply = self._op("import", path=_normalize_path(path), tree=tree)
+        reply = self._op("push", path=_normalize_path(path), tree=tree)
         return _ok(reply)
 
     def val(self, path: str, value: Any = _UNSET) -> Any:
@@ -420,8 +420,8 @@ class TcpJsonTransport(Transport):
         return self._send({"op": op, "params": params})
 
     def get(self, path: str, depth: int = -1) -> Any:
-        """Export node subtree or value (default depth=-1 returns full tree)."""
-        resp = self._op("export", path=_normalize_path(path), depth=depth)
+        """Pull node subtree or value (default depth=-1 returns full tree)."""
+        resp = self._op("pull", path=_normalize_path(path), depth=depth)
         if not _ok(resp):
             return None
         data = resp.get("data", {})
@@ -430,8 +430,8 @@ class TcpJsonTransport(Transport):
         return data
 
     def set(self, path: str, tree: Any) -> bool:
-        """Import a subtree at path (merge)."""
-        resp = self._op("import", path=_normalize_path(path), tree=tree)
+        """Push a subtree at path (merge)."""
+        resp = self._op("push", path=_normalize_path(path), tree=tree)
         return _ok(resp)
 
     def val(self, path: str, value: Any = _UNSET) -> Any:
@@ -462,7 +462,7 @@ class TcpJsonTransport(Transport):
         return data.get("children", []) if isinstance(data, dict) else []
 
     def tree(self, path: str) -> Dict:
-        resp = self._op("export", path=_normalize_path(path), depth=-1)
+        resp = self._op("pull", path=_normalize_path(path), depth=-1)
         if not _ok(resp):
             return {}
         data = resp.get("data", {})
@@ -739,8 +739,8 @@ class MsgPackTransport(Transport):
         return (flag & _FLAG_MASK) == _FLAG_ERROR or not _ok(resp)
 
     def get(self, path: str, depth: int = -1) -> Any:
-        """Export node subtree or value (default depth=-1 returns full tree)."""
-        flag, resp = self._op("export", path=_normalize_path(path), depth=depth)
+        """Pull node subtree or value (default depth=-1 returns full tree)."""
+        flag, resp = self._op("pull", path=_normalize_path(path), depth=depth)
         if self._failed(flag, resp):
             return None
         data = resp.get("data", {})
@@ -749,8 +749,8 @@ class MsgPackTransport(Transport):
         return data
 
     def set(self, path: str, tree: Any) -> bool:
-        """Import a subtree at path (merge)."""
-        flag, resp = self._op("import", path=_normalize_path(path), tree=tree)
+        """Push a subtree at path (merge)."""
+        flag, resp = self._op("push", path=_normalize_path(path), tree=tree)
         return not self._failed(flag, resp)
 
     def val(self, path: str, value: Any = _UNSET) -> Any:
@@ -784,7 +784,7 @@ class MsgPackTransport(Transport):
         return []
 
     def tree(self, path: str) -> Dict:
-        flag, resp = self._op("export", path=_normalize_path(path), depth=-1)
+        flag, resp = self._op("pull", path=_normalize_path(path), depth=-1)
         if self._failed(flag, resp):
             return {}
         data = resp.get("data", {})

@@ -1,9 +1,9 @@
 /**
  * Real cross-process E2E proof: Python FastAPI/WS VE backend <-> Pure JS VE client
- * speaking 100% standard C++ Envelope v2.1 (zero custom wire/delta/reverse-RPC extensions).
+ * speaking 100% standard C++ Envelope v2.2 (zero custom wire/delta/reverse-RPC extensions).
  *
  * Verifies:
- *  1. 5,500+ nested Data nodes export cleanly via standard `op: "export"`
+ *  1. 5,500+ nested Data nodes pull cleanly via standard `op: "pull"`
  *  2. Exact-path `op: "subscribe"` (Option A, no default watchAll!):
  *     - tiny `data.changed` frames (~60 B/event) only for subscribed leaves
  *     - ONLY mutated subscribed leaf listeners fire (0 unrelated nodes, 0 parent list re-renders)
@@ -89,7 +89,7 @@ function startPythonServer(port, devices = 500) {
   });
 }
 
-test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.1", async () => {
+test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.2", async () => {
   data.reset();
   asset.unmountAll();
   cmd.clear();
@@ -104,11 +104,11 @@ test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.1", async () 
     assert.equal(health.status, "ok");
     assert.equal(typeof health.uptime_s, "number");
 
-    // 1. Connect (default subscribeRoot = false, no default watchAll!) + standard `export`
+    // 1. Connect (default subscribeRoot = false, no default watchAll!) + standard `pull`
     const t0 = performance.now();
     link = await ve.connect(`ws://127.0.0.1:${port}/ws`, { reconnect: false });
     assert.ok(link instanceof NodeClient);
-    await link.export("");
+    await link.pull("");
     const syncMs = performance.now() - t0;
     const initBytes = link.stats.bytesReceived;
 
@@ -227,7 +227,7 @@ test("E2E Python backend <-> JS frontend over pure C++ Envelope v2.1", async () 
     assert.equal(srvVe.node.ws.runtime.peers, 1);
 
     console.log(
-      `\n[VE Py<->JS Envelope v2.1 Proof]\n` +
+      `\n[VE Py<->JS Envelope v2.2 Proof]\n` +
         `  Server: ${banner}\n` +
         `  Initial export (5,500+ nodes): ${syncMs.toFixed(1)} ms (${(initBytes / 1024).toFixed(1)} KB)\n` +
         `  Exact-path push (20 ticks): ${burstMs.toFixed(1)} ms, ${(pushBytes / 1024).toFixed(2)} KB total\n` +

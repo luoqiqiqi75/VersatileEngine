@@ -2,7 +2,7 @@
 
 This directory contains the native TypeScript/JavaScript VE runtime (`ve` + `ve/react`) as well as standalone transport clients (`@ve/sdk`, `veservice.js`) and MCP tooling (`ve-mcp`).
 
-**All JS/TS packages speak the exact same VE Envelope v2.1 protocol, symmetric HTTP routes, and unified `VEBN` `.bin` format as `ve/cpp` and `ve/py`.**
+**All JS/TS packages speak the exact same VE Envelope v2.2 protocol, symmetric HTTP routes, and unified `VEBN` `.bin` format as `ve/cpp` and `ve/py`.**
 
 ---
 
@@ -157,7 +157,7 @@ Available hooks in `ve/react`:
   - `GET|PUT|POST|DELETE /asset/<mount>` (`GET` downloads `VEBN` `.bin`, `PUT`/`POST` uploads `.bin` or JSON shard, `DELETE` unmounts)
   - `GET /command/<name>`, `POST /command/<name>` (`?async=1` returns HTTP `202` `{"code":0,"accepted":true}`)
 - **Native Envelope & Health**:
-  - `POST /ve` — Envelope v2.1 (`op` / `cmd` / `batch`)
+  - `POST /ve` — Envelope v2.2 (`op` / `cmd` / `batch`)
   - `GET /health` — `{"status":"ok","uptime_s":...}`
 
 Examples:

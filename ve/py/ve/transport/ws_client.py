@@ -1,7 +1,7 @@
-"""Unified VE NodeClient speaking Envelope v2.1 + Node HTTP routes (/d, /a, /cmd, /data, /asset, /command).
+"""Unified VE NodeClient speaking Envelope v2.2 + Node HTTP routes (/d, /a, /cmd, /data, /asset, /command).
 
 Supports Data, Asset, and Command under a single client concept:
-  - Config lives at ``ve/client/node/<linkKey>/config/{url,http_url,mount_path,subscribe_root,timeout_ms}``
+  - Config lives at ``ve/client/node/<linkKey>/config/{url,http_url,mount_path,subscribe_root,subscribe_paths,reconnect,reconnect_ms,timeout_ms}``
   - Runtime state lives at ``ve/client/node/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,events_received}``
 """
 
@@ -66,6 +66,10 @@ class NodeClient:
         mount_path: str = "",
         *,
         http_url: Optional[str] = None,
+        subscribe_root: Optional[bool] = None,
+        subscribe_paths: Optional[Sequence[Union[str, Dict[str, Any]]]] = None,
+        reconnect: Optional[bool] = None,
+        reconnect_ms: Optional[int] = None,
         timeout_ms: Optional[int] = None,
         root_getter: Callable[[], Data] = global_data.root,
         assets: AssetMountTable = global_asset,
@@ -80,12 +84,18 @@ class NodeClient:
         self._origin = f"link:{link_key}:{id(self)}"
         self._ws: Any = None
         self._recv_task: Optional[asyncio.Task[None]] = None
+        self._reconnect_task: Optional[asyncio.Task[None]] = None
         self._next_id = 1
         self._pending: Dict[
             int,
             tuple[asyncio.Future[Dict[str, Any]], bool, Optional[Callable[[], None]]],
         ] = {}
-        self._subscriptions: Dict[str, int] = {}
+        self._subscriptions: Dict[str, tuple[int, bool]] = {}
+        self._initial_targets: Optional[List[Union[str, Dict[str, Any]]]] = (
+            list(subscribe_paths) if subscribe_paths is not None else None
+        )
+        self._connected = False
+        self._state_listeners: List[Callable[[bool], None]] = []
         self._closed = False
         self._bytes_sent = 0
         self._bytes_received = 0
@@ -93,13 +103,27 @@ class NodeClient:
         self._events_received = 0
 
         cfg = self._config_node()
-        self.url = str(url or cfg.get("url", default=""))
+        self.url = str(url or cfg.get("url", ""))
         self.http_url = str(http_url or cfg.get("http_url") or _derive_http_url(self.url)).rstrip("/")
-        eff_timeout = int(cfg.get("timeout_ms", default=15000) if timeout_ms is None else timeout_ms) or 15000
+        eff_sub_root = bool(cfg.get("subscribe_root", False) if subscribe_root is None else subscribe_root)
+        pre_sub_paths = cfg.find("subscribe_paths").to_native() if cfg.find("subscribe_paths") is not None else None
+        sub_path_strings: Optional[List[str]] = None
+        if subscribe_paths is not None:
+            sub_path_strings = [t if isinstance(t, str) else str(t.get("path", "")) for t in subscribe_paths]
+        elif isinstance(pre_sub_paths, list):
+            sub_path_strings = [str(p) for p in pre_sub_paths]
+        eff_reconnect = bool(cfg.get("reconnect", True) if reconnect is None else reconnect)
+        eff_reconnect_ms = int(cfg.get("reconnect_ms", 1000) if reconnect_ms is None else reconnect_ms) or 1000
+        eff_timeout = int(cfg.get("timeout_ms", 15000) if timeout_ms is None else timeout_ms) or 15000
         with batch():
             cfg.update("url", self.url)
             cfg.update("http_url", self.http_url)
             cfg.update("mount_path", self.mount_path)
+            cfg.update("subscribe_root", eff_sub_root)
+            if sub_path_strings is not None:
+                cfg.at("subscribe_paths").from_native(sub_path_strings, COPY_STRICT)
+            cfg.update("reconnect", eff_reconnect)
+            cfg.update("reconnect_ms", eff_reconnect_ms)
             cfg.update("timeout_ms", eff_timeout)
             rt = self._runtime_node()
             rt.update("connected", False)
@@ -109,6 +133,27 @@ class NodeClient:
             rt.update("messages_received", 0)
             rt.update("events_received", 0)
 
+    @property
+    def connected(self) -> bool:
+        return self._connected
+
+    def on_state_change(self, fn: Callable[[bool], None]) -> Callable[[], None]:
+        self._state_listeners.append(fn)
+
+        def unsub() -> None:
+            if fn in self._state_listeners:
+                self._state_listeners.remove(fn)
+
+        return unsub
+
+    def _set_connected(self, value: bool) -> None:
+        changed = self._connected != value
+        self._connected = value
+        self._runtime_node().update("connected", value)
+        if changed:
+            for fn in list(self._state_listeners):
+                fn(value)
+
     def _config_node(self) -> Data:
         return self._root_getter().at(f"{self._link_path}/config")
 
@@ -116,7 +161,22 @@ class NodeClient:
         return self._root_getter().at(f"{self._link_path}/runtime")
 
     def _timeout_seconds(self) -> float:
-        return (float(self._config_node().get("timeout_ms", default=15000)) or 15000.0) / 1000.0
+        return (float(self._config_node().get("timeout_ms", 15000)) or 15000.0) / 1000.0
+
+    def _reconnect_enabled(self) -> bool:
+        return bool(self._config_node().get("reconnect", True))
+
+    def _reconnect_seconds(self) -> float:
+        return (float(self._config_node().get("reconnect_ms", 1000)) or 1000.0) / 1000.0
+
+    def _resolve_initial_targets(self) -> Optional[List[Union[str, Dict[str, Any]]]]:
+        if self._initial_targets:
+            return list(self._initial_targets)
+        node = self._config_node().find("subscribe_paths")
+        if node is None:
+            return None
+        val = node.to_native()
+        return [str(x) for x in val] if isinstance(val, list) and val else None
 
     def _http_base(self) -> str:
         live = str(self._config_node().get("http_url") or self.http_url or _derive_http_url(self.url)).rstrip("/")
@@ -140,35 +200,62 @@ class NodeClient:
             tmp.from_native(payload)
             _sync_snapshot_preserving_local_ve(target, tmp, is_global_root)
 
-    async def connect(self, subscribe_root: Optional[bool] = None) -> "NodeClient":
+    async def _open_socket(self, live_url: str) -> Any:
         import websockets
 
+        return await websockets.connect(live_url)
+
+    async def connect(self, subscribe_root: Optional[bool] = None) -> "NodeClient":
+        self._closed = False
         cfg = self._config_node()
         live_url = str(cfg.get("url") or self.url)
-        eff_sub_root = bool(cfg.get("subscribe_root", default=False) if subscribe_root is None else subscribe_root)
+        eff_sub_root = bool(cfg.get("subscribe_root", False) if subscribe_root is None else subscribe_root)
         cfg.update("subscribe_root", eff_sub_root)
 
         try:
-            self._ws = await websockets.connect(live_url)
+            self._ws = await self._open_socket(live_url)
         except Exception as exc:
             self._runtime_node().update("last_error", str(exc))
             raise
 
-        with batch():
-            rt = self._runtime_node()
-            rt.update("connected", True)
-            rt.update("last_error", "")
+        self._runtime_node().update("last_error", "")
+        self._set_connected(True)
 
         self._recv_task = asyncio.create_task(self._recv_loop())
         self._cmd._set_remote_fallback(self._origin, self._call_remote_cmd)
         await self.commands()
 
-        if eff_sub_root:
-            await self.subscribe("", depth=-1, immediate=True)
+        if self._subscriptions:
+            for p, (depth, once) in list(self._subscriptions.items()):
+                if not once:
+                    await self.subscribe(p, depth=depth, immediate=True)
+        else:
+            targets = self._resolve_initial_targets()
+            if targets:
+                for t in targets:
+                    if isinstance(t, str):
+                        await self.subscribe(t, immediate=True)
+                    else:
+                        await self.subscribe(
+                            str(t.get("path", "")),
+                            depth=int(t.get("depth", -1)),
+                            immediate=bool(t.get("immediate", True)),
+                            once=bool(t.get("once", False)),
+                        )
+            elif eff_sub_root:
+                await self.subscribe("", depth=-1, immediate=True)
         return self
 
     async def close(self) -> None:
         self._closed = True
+        if self._reconnect_task is not None:
+            self._reconnect_task.cancel()
+            try:
+                await self._reconnect_task
+            except BaseException:
+                pass
+            self._reconnect_task = None
+        self._subscriptions.clear()
         self._cmd._clear_remote_origin(self._origin)
         for fut, _wait, _cb in list(self._pending.values()):
             if not fut.done():
@@ -184,7 +271,7 @@ class NodeClient:
             except BaseException:
                 pass
             self._recv_task = None
-        self._runtime_node().update("connected", False)
+        self._set_connected(False)
 
     # --- Asset operations over NodeHttpServer (/a, /asset) ---
 
@@ -237,19 +324,20 @@ class NodeClient:
         raw = await asyncio.to_thread(self._http_request_sync, "GET", url_path)
         return json.loads(raw.decode("utf-8"))
 
-    # --- Data & Command operations over Envelope v2.1 ---
+    # --- Data & Command operations over Envelope v2.2 ---
 
-    async def get(self, remote_path: str = "") -> Any:
+    async def get(self, remote_path: str = "", default: Any = None) -> Any:
         norm = "/".join(split_path(remote_path))
         resp = await self._request({"op": "get", "params": {"path": norm}})
-        return (resp.get("data") or {}).get("value")
+        val = (resp.get("data") or {}).get("value")
+        return default if val is None else val
 
-    async def set(self, remote_path: str, value: Any) -> Dict[str, Any]:
+    async def set(self, remote_path: str, value: Any) -> None:
         norm = "/".join(split_path(remote_path))
         self._apply_incoming_data(norm, value, depth=0 if not isinstance(value, dict) else -1)
-        return await self._request({"op": "set", "params": {"path": norm, "value": value}})
+        await self._request({"op": "set", "params": {"path": norm, "value": value}})
 
-    async def export(
+    async def pull(
         self,
         remote_path: str = "",
         *,
@@ -260,7 +348,7 @@ class NodeClient:
         params: Dict[str, Any] = {"path": norm, "depth": depth}
         if format:
             params["format"] = format
-        resp = await self._request({"op": "export", "params": params})
+        resp = await self._request({"op": "pull", "params": params})
         data = resp.get("data") or {}
         if format:
             return data
@@ -268,7 +356,7 @@ class NodeClient:
             self._apply_incoming_data(norm, data["tree"], depth=depth)
         return data.get("tree")
 
-    async def import_tree(
+    async def push(
         self,
         remote_path: str,
         tree: Any,
@@ -278,7 +366,7 @@ class NodeClient:
         replace: bool = True,
         remove: bool = False,
         update: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> None:
         norm = "/".join(split_path(remote_path))
         params: Dict[str, Any] = {
             "path": norm,
@@ -291,12 +379,15 @@ class NodeClient:
         if flags is not None:
             params["flags"] = flags
         self._apply_incoming_data(norm, tree)
-        return await self._request({"op": "import", "params": params})
+        await self._request({"op": "push", "params": params})
 
-    async def meta(self, remote_path: str = "") -> Dict[str, Any]:
+    async def meta(self, remote_path: str = "") -> Optional[Dict[str, Any]]:
         norm = "/".join(split_path(remote_path))
         resp = await self._request({"op": "meta", "params": {"path": norm}})
-        return resp.get("data") or {}
+        if resp.get("code", -1) != 0:
+            return None
+        data = resp.get("data")
+        return data if isinstance(data, dict) else None
 
     async def children(
         self,
@@ -323,12 +414,13 @@ class NodeClient:
         items = (resp.get("data") or {}).get("children")
         return items if isinstance(items, list) else []
 
-    async def erase(self, remote_path: str) -> Dict[str, Any]:
+    async def erase(self, remote_path: str) -> bool:
         norm = "/".join(split_path(remote_path))
         if norm:
             with batch(origin=self._origin):
                 self._mount_node().erase(norm)
-        return await self._request({"op": "erase", "params": {"path": norm}})
+        resp = await self._request({"op": "erase", "params": {"path": norm}})
+        return resp.get("code", -1) == 0
 
     async def reorder(
         self,
@@ -337,7 +429,7 @@ class NodeClient:
         order: Optional[Sequence[Union[int, str]]] = None,
         from_index: Optional[int] = None,
         to_index: Optional[int] = None,
-    ) -> Dict[str, Any]:
+    ) -> bool:
         norm = "/".join(split_path(remote_path))
         params: Dict[str, Any] = {"path": norm}
         if order is not None:
@@ -356,11 +448,16 @@ class NodeClient:
                     target.reorder(from_index, to_index)
         else:
             raise ValueError("specify either order=[...] or both from_index and to_index")
-        return await self._request({"op": "reorder", "params": params})
+        resp = await self._request({"op": "reorder", "params": params})
+        if resp.get("code", -1) != 0:
+            return False
+        data = resp.get("data")
+        return bool(data.get("changed", True)) if isinstance(data, dict) else True
 
-    async def trigger(self, remote_path: str = "") -> Dict[str, Any]:
+    async def trigger(self, remote_path: str = "") -> bool:
         norm = "/".join(split_path(remote_path))
-        return await self._request({"op": "trigger", "params": {"path": norm}})
+        resp = await self._request({"op": "trigger", "params": {"path": norm}})
+        return resp.get("code", -1) == 0
 
     async def subscribe(
         self,
@@ -371,7 +468,7 @@ class NodeClient:
         once: bool = False,
     ) -> Any:
         norm = "/".join(split_path(remote_path))
-        self._subscriptions[norm] = depth
+        self._subscriptions[norm] = (depth, once)
         resp = await self._request(
             {
                 "op": "subscribe",
@@ -489,6 +586,20 @@ class NodeClient:
             self._runtime_node().update("last_error", str(exc))
             raise
 
+    async def _reconnect_loop(self) -> None:
+        try:
+            while not self._closed and self._reconnect_enabled():
+                await asyncio.sleep(self._reconnect_seconds())
+                if self._closed or self._connected:
+                    return
+                try:
+                    await self.connect()
+                    return
+                except Exception:
+                    continue
+        except asyncio.CancelledError:
+            raise
+
     async def _recv_loop(self) -> None:
         assert self._ws is not None
         try:
@@ -507,7 +618,16 @@ class NodeClient:
         except Exception as exc:
             self._runtime_node().update("last_error", str(exc))
         finally:
-            self._runtime_node().update("connected", False)
+            self._ws = None
+            for fut, _wait, _cb in list(self._pending.values()):
+                if not fut.done():
+                    fut.set_exception(ConnectionError("Disconnected"))
+            self._pending.clear()
+            self._cmd._clear_remote_origin(self._origin)
+            self._set_connected(False)
+            if not self._closed and self._reconnect_enabled():
+                if self._reconnect_task is None or self._reconnect_task.done():
+                    self._reconnect_task = asyncio.create_task(self._reconnect_loop())
 
     async def _handle_incoming(self, msg: Dict[str, Any]) -> None:
         if "code" in msg and "id" in msg and "cmd" not in msg and "op" not in msg:
@@ -529,7 +649,7 @@ class NodeClient:
             self._events_received += 1
             self._runtime_node().set("events_received", self._events_received)
             p = "/".join(split_path(str(msg.get("path", "") or "")))
-            sub_depth = self._subscriptions.get(p, -1)
+            sub_depth = self._subscriptions.get(p, (-1, False))[0]
             self._apply_incoming_data(p, msg["data"], depth=sub_depth)
 
 
@@ -537,8 +657,26 @@ WsLink = NodeClient
 _links: Dict[str, NodeClient] = {}
 
 
-async def connect(url: str = "", subscribe_root: Optional[bool] = None, *, http_url: Optional[str] = None) -> NodeClient:
-    return await mount("", url, subscribe_root=subscribe_root, http_url=http_url)
+async def connect(
+    url: str = "",
+    subscribe_root: Optional[bool] = None,
+    *,
+    http_url: Optional[str] = None,
+    subscribe_paths: Optional[Sequence[Union[str, Dict[str, Any]]]] = None,
+    reconnect: Optional[bool] = None,
+    reconnect_ms: Optional[int] = None,
+    timeout_ms: Optional[int] = None,
+) -> NodeClient:
+    return await mount(
+        "",
+        url,
+        subscribe_root=subscribe_root,
+        http_url=http_url,
+        subscribe_paths=subscribe_paths,
+        reconnect=reconnect,
+        reconnect_ms=reconnect_ms,
+        timeout_ms=timeout_ms,
+    )
 
 
 async def mount(
@@ -547,11 +685,24 @@ async def mount(
     subscribe_root: Optional[bool] = None,
     *,
     http_url: Optional[str] = None,
+    subscribe_paths: Optional[Sequence[Union[str, Dict[str, Any]]]] = None,
+    reconnect: Optional[bool] = None,
+    reconnect_ms: Optional[int] = None,
+    timeout_ms: Optional[int] = None,
 ) -> NodeClient:
     norm = "/".join(split_path(mount_path))
     if norm in _links:
         await _links[norm].close()
-    link = NodeClient(url, norm, http_url=http_url)
+    link = NodeClient(
+        url,
+        norm,
+        http_url=http_url,
+        subscribe_root=subscribe_root,
+        subscribe_paths=subscribe_paths,
+        reconnect=reconnect,
+        reconnect_ms=reconnect_ms,
+        timeout_ms=timeout_ms,
+    )
     await link.connect(subscribe_root=subscribe_root)
     _links[norm] = link
     return link

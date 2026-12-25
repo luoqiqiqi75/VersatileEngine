@@ -55,7 +55,7 @@ static Result set(Data* ctx, Data* params, Data* data)
     return Result::ok();
 }
 
-static Result import_(Data* ctx, Data* params, Data* data)
+static Result push(Data* ctx, Data* params, Data* data)
 {
     Data* r = root(ctx);
     Data* tree = params->find("tree");
@@ -71,7 +71,7 @@ static Result import_(Data* ctx, Data* params, Data* data)
     return Result::ok();
 }
 
-static Result export_(Data* ctx, Data* params, Data* data)
+static Result pull(Data* ctx, Data* params, Data* data)
 {
     Data* r = root(ctx);
     std::string path = normalizePath(params->get("path").toString());
@@ -316,8 +316,8 @@ VE_API void registerNodeCommands(Factory& op_f)
 
     R("get",         op::get);
     R("set",         op::set);
-    R("export",      op::export_);
-    R("import",      op::import_);
+    R("pull",        op::pull);
+    R("push",        op::push);
     R("meta",        op::meta);
     R("children",    op::children);
     R("erase",       op::erase);

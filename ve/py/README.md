@@ -11,7 +11,7 @@ This directory provides two complementary Python packages:
 
 ## 1. `ve` — Native Python VE Runtime (`ve/py/ve`)
 
-Pure Python implementation of VersatileEngine's `Node` (`Data` + `Asset`), `Command`, `Schema`, and Envelope v2.1 service/client layers — zero C++ bindings required, 100% wire- and binary-compatible with `ve/cpp` and `ve/js`.
+Pure Python implementation of VersatileEngine's `Node` (`Data` + `Asset`), `Command`, `Schema`, and Envelope v2.2 service/client layers — zero C++ bindings required, 100% wire- and binary-compatible with `ve/cpp` and `ve/js`.
 
 ### Run Tests
 
@@ -66,7 +66,7 @@ assert res.is_ok and res.data == {"mode": "manual"}
 
 ### Server: FastAPI `NodeHttpServer` + `NodeWsServer` (`create_app` / `attach_to` / `serve`)
 
-Exposes WebSocket (`/ws`, Envelope v2.1) and unified HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`, `/health`), publishing runtime telemetry under `ve/server/node/{http,ws}`:
+Exposes WebSocket (`/ws`, Envelope v2.2) and unified HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`, `/health`), publishing runtime telemetry under `ve/server/node/{http,ws}`:
 
 ```python
 import asyncio
@@ -136,21 +136,21 @@ async with AsyncVeClient("http://127.0.0.1:12000") as aclient:
     res = await aclient.command("search", {"pattern": "port", "top": 5})
 ```
 
-### `VeClient` Protocol Mapping (Envelope v2.1)
+### `VeClient` Protocol Mapping (Envelope v2.2)
 
-| `VeClient` / `AsyncVeClient` Method           | Underlying Envelope v2.1 / HTTP Operation | Description                                         |
+| `VeClient` / `AsyncVeClient` Method           | Underlying Envelope v2.2 / HTTP Operation | Description                                         |
 | --------------------------------------------- | ----------------------------------------- | --------------------------------------------------- |
-| `get(path, depth=-1)`                         | `op: "export"`                            | Export subtree dict (or leaf value)                 |
-| `set(path, tree)`                             | `op: "import"`                            | Merge subtree at `path`                             |
+| `get(path, depth=-1)`                         | `op: "pull"`                              | Pull subtree dict (or leaf value)                   |
+| `set(path, tree)`                             | `op: "push"`                              | Merge subtree at `path`                             |
 | `val(path)` / `val(path, value)`              | `op: "get"` / `op: "set"`                 | Read or write a single node value                   |
 | `list(path)`                                  | `op: "children"`                          | List direct child entries (`[{key}, ...]`)          |
-| `tree(path)`                                  | `GET /d/<path>` (HTTP) / `op: "export"`   | Read subtree as dict                                |
+| `tree(path)`                                  | `GET /d/<path>` (HTTP) / `op: "pull"`     | Read subtree as dict                                |
 | `rm(path)`                                    | `op: "erase"`                             | Remove node at `path`                               |
 | `reorder(path, *, order=..., from_index=..., to_index=...)` | `op: "reorder"`             | Reorder direct children in-place                    |
 | `trigger(path)`                               | `op: "trigger"`                           | Emit `DATA_CHANGED` on `path`                       |
 | `command(name, args)`                         | `cmd: name, params: args`                 | Run a registered command                            |
 | `cmds()` / `describe(name)`                   | `op: "commands"` / `op: "describe"`       | List commands or fetch instruction schema           |
-| `op(name, **params)`                          | `op: name, params: {...}`                 | Generic Envelope v2.1 `op` passthrough              |
+| `op(name, **params)`                          | `op: name, params: {...}`                 | Generic Envelope v2.2 `op` passthrough              |
 | `batch(items)`                                | `batch: [...]`                            | Execute flat batch of `op` / `cmd` items            |
 | `subscribe(path, cb, depth, once, immediate)` | `op: "subscribe"` (TCP JSON & MsgPack)    | Exact-path `data.changed` push subscription         |
 | `unsubscribe(path)`                           | `op: "unsubscribe"`                       | Remove subscriptions for `path`                     |

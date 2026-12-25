@@ -5,7 +5,7 @@ import type {
   CommandListResponse,
   CommandRunResponse,
   CommandDescription,
-  ExportResponse,
+  PullResponse,
   GetResponse,
   HealthResponse,
   PathResponse,
@@ -209,12 +209,12 @@ export class VeHttpClient {
 
   // ===== Tree operations =====
 
-  async export(path = '', depth = -1, options?: VeHttpRequestOptions): Promise<VarValue> {
-    const data = this.unwrap(await this.call<ExportResponse>('export', { path, depth }, options));
+  async pull(path = '', depth = -1, options?: VeHttpRequestOptions): Promise<VarValue> {
+    const data = this.unwrap(await this.call<PullResponse>('pull', { path, depth }, options));
     return data.tree;
   }
 
-  async import(
+  async push(
     path: string,
     tree: VarValue,
     flags?: number,
@@ -222,7 +222,7 @@ export class VeHttpClient {
   ): Promise<PathResponse> {
     const params: Record<string, unknown> = { path, tree };
     if (flags !== undefined) params.flags = flags;
-    return this.unwrap(await this.call<PathResponse>('import', params, options));
+    return this.unwrap(await this.call<PathResponse>('push', params, options));
   }
 
   // ===== Structure operations =====
@@ -285,11 +285,11 @@ export class VeHttpClient {
 
   // ===== NodeHttpServer REST convenience endpoints (/d, /a, /cmd, /data, /asset, /command) =====
 
-  async exportRest(path = '', options?: VeHttpRequestOptions): Promise<string> {
+  async pullRest(path = '', options?: VeHttpRequestOptions): Promise<string> {
     return this.requestText(this.prefixUrl('/d', path), undefined, options);
   }
 
-  async importRest(path: string, json: string, options?: VeHttpRequestOptions): Promise<void> {
+  async pushRest(path: string, json: string, options?: VeHttpRequestOptions): Promise<void> {
     await this.requestText(
       this.prefixUrl('/data', path),
       {
@@ -301,7 +301,7 @@ export class VeHttpClient {
     );
   }
 
-  async exportAssetRest(path = '', options?: VeHttpRequestOptions): Promise<string> {
+  async pullAssetRest(path = '', options?: VeHttpRequestOptions): Promise<string> {
     return this.requestText(this.prefixUrl('/a', path), undefined, options);
   }
 

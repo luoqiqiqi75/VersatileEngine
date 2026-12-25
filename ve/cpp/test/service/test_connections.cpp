@@ -305,7 +305,7 @@ void checkTransport(const char* name, uint16_t port, Gate& gate)
             reader.expect("item#1");
             reader.send(R"({"op":"meta","params":{"path":"read_probe"}})");
             reader.expect("\"count\": 3");
-            reader.send(R"({"op":"export","params":{"path":"read_probe","format":"xml","depth":1}})");
+            reader.send(R"({"op":"pull","params":{"path":"read_probe","format":"xml","depth":1}})");
         }
         reader.expect("<item>second</item>");
     }

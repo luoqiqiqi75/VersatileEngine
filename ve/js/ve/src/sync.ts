@@ -1,7 +1,7 @@
 /**
  * Unified VE NodeClient for Browser & Node.js (Data + Asset + Command).
  *
- * Speaks standard C++ Envelope v2.1 + NodeHttpServer routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`),
+ * Speaks standard C++ Envelope v2.2 + NodeHttpServer routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`),
  * interoperating directly with both C++ `NodeWsServer` / `NodeHttpServer` and Python `SyncHub`:
  *   - Client parameters live at `ve/client/node/<linkKey>/config/{url,http_url,mount_path,subscribe_root,subscribe_paths,reconnect,reconnect_ms,timeout_ms}`.
  *   - Live telemetry & state live at `ve/client/node/<linkKey>/runtime/{connected,last_error,bytes_sent,bytes_received,messages_received,events_received}`.
@@ -111,7 +111,7 @@ export interface AsyncCallOptions {
   onAccepted?: () => void;
 }
 
-export interface ImportOptions {
+export interface PushOptions {
   flags?: number;
   insert?: boolean;
   replace?: boolean;
@@ -476,13 +476,14 @@ export class NodeClient {
     return (await resp.json()) as T;
   }
 
-  // --- Standard VE Envelope v2.1 Data & Command Operations ---
+  // --- Standard VE Envelope v2.2 Data & Command Operations ---
 
-  async get<T = unknown>(remotePath: string = ""): Promise<T> {
+  async get<T = unknown>(remotePath: string = "", defaultValue?: T): Promise<T> {
     const p = normPath(remotePath);
     const resp = await this.#request({ op: "get", params: { path: p } });
     const data = resp.data as Record<string, unknown> | undefined;
-    return (data?.value ?? null) as T;
+    const val = data?.value;
+    return (val === null || val === undefined ? (defaultValue === undefined ? null : defaultValue) : val) as T;
   }
 
   async set(remotePath: string, value: unknown): Promise<void> {
@@ -496,7 +497,7 @@ export class NodeClient {
     await this.#request({ op: "set", params: { path: p, value } });
   }
 
-  async export(
+  async pull(
     remotePath: string = "",
     options: { depth?: number; format?: string } = {}
   ): Promise<unknown> {
@@ -504,7 +505,7 @@ export class NodeClient {
     const depth = options.depth ?? -1;
     const params: Record<string, unknown> = { path: p, depth };
     if (options.format) params.format = options.format;
-    const resp = await this.#request({ op: "export", params });
+    const resp = await this.#request({ op: "pull", params });
     const data = resp.data as Record<string, unknown> | undefined;
     if (options.format) return data;
     if (data && "tree" in data) {
@@ -514,7 +515,7 @@ export class NodeClient {
     return null;
   }
 
-  async import(remotePath: string, tree: unknown, options: ImportOptions = {}): Promise<void> {
+  async push(remotePath: string, tree: unknown, options: PushOptions = {}): Promise<void> {
     const p = normPath(remotePath);
     const params: Record<string, unknown> = {
       path: p,
@@ -526,7 +527,7 @@ export class NodeClient {
     };
     if (options.flags !== undefined) params.flags = options.flags;
     this.#applyIncomingData(p, tree, -1);
-    await this.#request({ op: "import", params });
+    await this.#request({ op: "push", params });
   }
 
   async meta(remotePath: string = ""): Promise<{ type: string; count: number } | null> {

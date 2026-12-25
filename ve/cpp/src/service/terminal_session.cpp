@@ -746,24 +746,24 @@ static Result schema(Data* ctx, Data* in, Data* out)
     auto* t = pathStr.empty() ? s->current : resolveNode(s->root, s->current, pathStr);
     if (!t) return Result::fail("not found: " + pathStr);
 
-    bool isImport = f.has("import", 'i');
+    bool isInput = f.has("input", 'i');
     auto file = f.get("file", 'f');
-    auto importContent = f.get("import", 'i');
+    auto inputContent = f.get("input", 'i');
 
-    if (isImport) {
+    if (isInput) {
         std::string content;
         if (!file.empty()) {
             std::ifstream ifs(file, std::ios::binary);
             if (!ifs.is_open()) return Result::fail("cannot read: " + file);
             content.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-        } else if (!importContent.empty()) {
-            content = importContent;
+        } else if (!inputContent.empty()) {
+            content = inputContent;
         } else {
             return Result::fail("usage: schema " + format + " -i <content> | -i -f <file>");
         }
         bool ok = schema::schemaToData(format, t, content);
-        if (ok) setTextOut(out, file.empty() ? "imported\n" : "imported from " + file + "\n");
-        else return Result::fail("import failed: " + format);
+        if (ok) setTextOut(out, file.empty() ? "loaded\n" : "loaded from " + file + "\n");
+        else return Result::fail("parse failed: " + format);
         return Result::ok();
     }
 

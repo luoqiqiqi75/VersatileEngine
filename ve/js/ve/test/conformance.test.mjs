@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
+import ve, {
   Asset,
   COPY_DEFAULT,
   COPY_STRICT,
@@ -369,6 +369,9 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   assert.equal(subAsset.cd("../..")?.cd("c")?.get(), 30);
   assert.equal(subAsset.cd("/a")?.get(), 10);
   assert.equal(navShard.isAncestorOf(subAsset), true);
+  assert.equal(navShard.get("a", 999), 10);
+  assert.equal(navShard.get("missing/path", 999), 999);
+  assert.equal(navShard.get("", "root-def"), "root-def");
   assert.equal("atPath" in navShard, false);
   assert.equal("atKey" in navShard, false);
   assert.equal("findKey" in navShard, false);
@@ -386,6 +389,17 @@ test("C++ ve/... system tree alignment, Node<Asset>/Data parity, encapsulation &
   assert.equal(dotDotChild.name(), "..");
   assert.equal(d("sensor").find(".."), dotDotChild);
   d("sensor").rm(dotDotChild);
+
+  // `get(path, defaultValue)` preserves falsy values (0, false, "") and falls back on missing/null
+  d("sensor/zero").set(0);
+  d("sensor/flag").set(false);
+  d("sensor/empty").set("");
+  assert.equal(d("sensor").get("zero", 99), 0);
+  assert.equal(d("sensor").get("flag", true), false);
+  assert.equal(d("sensor").get("empty", "fallback"), "");
+  assert.equal(d("sensor").get("missing", 42), 42);
+  assert.equal(d("sensor/temp").get("", "unset"), "unset");
+  assert.equal(ve.get("sensor/missing", "top-def"), "top-def");
 
   assert.equal("atPath" in node, false);
   assert.equal("atKey" in node, false);

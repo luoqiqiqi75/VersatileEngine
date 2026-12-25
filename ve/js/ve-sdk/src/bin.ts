@@ -43,7 +43,7 @@ import type {
   MetaResponse,
   CommandListResponse,
   CommandRunResponse,
-  ExportResponse,
+  PullResponse,
   GetResponse,
   PathResponse,
   ReorderSpec,
@@ -473,14 +473,14 @@ export class VeBinTcpClient {
     return this.unwrap(await this.call<PathResponse>('set', { path, value }));
   }
 
-  async export(path: string, depth = -1): Promise<VarValue> {
-    return this.unwrap(await this.call<ExportResponse>('export', { path, depth })).tree;
+  async pull(path: string, depth = -1): Promise<VarValue> {
+    return this.unwrap(await this.call<PullResponse>('pull', { path, depth })).tree;
   }
 
-  async import(path: string, tree: VarValue, flags?: number): Promise<PathResponse> {
+  async push(path: string, tree: VarValue, flags?: number): Promise<PathResponse> {
     const params: Record<string, unknown> = { path, tree };
     if (flags !== undefined) params.flags = flags;
-    return this.unwrap(await this.call<PathResponse>('import', params));
+    return this.unwrap(await this.call<PathResponse>('push', params));
   }
 
   async meta(path: string): Promise<MetaResponse> {

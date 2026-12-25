@@ -233,7 +233,7 @@ search "Feature" /docs/plan
 
 # Get specific section
 curl -X POST http://localhost:12000/ve \
-  -d '{"op":"export","id":1,"params":{"path":"docs/plan/Section/Subsection","depth":1}}'
+  -d '{"op":"pull","id":1,"params":{"path":"docs/plan/Section/Subsection","depth":1}}'
 ```
 
 **Mapping**:

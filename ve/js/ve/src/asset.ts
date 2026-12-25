@@ -516,13 +516,15 @@ export class Asset {
     return this.#findKey(target) !== null;
   }
 
-  get<T = unknown>(path?: string | number, overlap: number = 0): T {
-    if (path === undefined) return this.#value as T;
-    let ch: Asset | null;
-    if (typeof path === "number") ch = this.child(path);
-    else if (overlap !== 0) ch = this.child(path, overlap);
-    else ch = this.find(path);
-    return (ch ? ch.#value : null) as T;
+  get<T = unknown>(): T;
+  get<T = unknown>(path: string | number, defaultValue?: T): T;
+  get<T = unknown>(path?: string | number, defaultValue?: T): T {
+    const fallback = (defaultValue === undefined ? null : defaultValue) as T;
+    if (path === undefined) {
+      return (this.#value === null || this.#value === undefined ? fallback : this.#value) as T;
+    }
+    const ch = typeof path === "number" ? this.child(path) : this.find(path);
+    return (ch && ch.#value !== null && ch.#value !== undefined ? ch.#value : fallback) as T;
   }
 
   toNative(depth: number = -1, autoIgnore: boolean = true): unknown {

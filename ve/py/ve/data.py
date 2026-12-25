@@ -595,8 +595,9 @@ class Data:
     def get(
         self,
         path: Optional[Union[str, int]] = None,
-        overlap: int = 0,
         default: Any = None,
+        *,
+        overlap: int = 0,
     ) -> Any:
         if path is None:
             return default if self._value is None else self._value

@@ -151,9 +151,9 @@ class VeClient:
         return self._transport.cmds()
 
     def op(self, op: str, **params) -> Any:
-        """Raw op call — send any v2.1 envelope op directly.
+        """Raw op call — send any v2.2 envelope op directly.
 
-        Server-side ops (export/import/get/set/children/erase/trigger/
+        Server-side ops (pull/push/get/set/children/erase/reorder/trigger/
         subscribe/unsubscribe/commands/describe/...) are routed by name; this
         lets new server ops be reached without a dedicated wrapper.
 

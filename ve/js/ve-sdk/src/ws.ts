@@ -4,7 +4,7 @@ import type {
   MetaResponse,
   CommandListResponse,
   CommandRunResponse,
-  ExportResponse,
+  PullResponse,
   GetResponse,
   DataChangedEvent,
   PathResponse,
@@ -124,15 +124,15 @@ export class VeWsClient {
 
   // ===== Tree operations =====
 
-  async export(path = '', depth = -1): Promise<VarValue> {
-    const data = this.unwrap(await this.call<ExportResponse>('export', { path, depth }));
+  async pull(path = '', depth = -1): Promise<VarValue> {
+    const data = this.unwrap(await this.call<PullResponse>('pull', { path, depth }));
     return data.tree;
   }
 
-  async import(path: string, tree: VarValue, flags?: number): Promise<PathResponse> {
+  async push(path: string, tree: VarValue, flags?: number): Promise<PathResponse> {
     const params: Record<string, unknown> = { path, tree };
     if (flags !== undefined) params.flags = flags;
-    return this.unwrap(await this.call<PathResponse>('import', params));
+    return this.unwrap(await this.call<PathResponse>('push', params));
   }
 
   // ===== Structure operations =====

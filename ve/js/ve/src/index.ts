@@ -64,7 +64,7 @@ export {
   type AsyncCallOptions,
   type ChildrenOptions,
   type ConnectOptions,
-  type ImportOptions,
+  type PushOptions,
   type LinkStats,
   type ReorderSpec,
   type SocketAdapter,
@@ -106,7 +106,7 @@ const ve = {
   mount,
   unmount,
   // REPL-style top-level shortcuts
-  get: <T = unknown>(path: string = "") => data.root().get<T>(path),
+  get: <T = unknown>(path: string = "", defaultValue?: T) => data.root().get<T>(path, defaultValue),
   set: (path: string, value: unknown) => data.root().set(path, value),
   mk: (path: string) => data.root().at(path),
   mkPath: (path: string) => data.root().at(path),

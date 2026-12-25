@@ -15,7 +15,7 @@ async function fixture(t, handler) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test('existing calls retain v2.1 envelopes, defaults and falsy values', async (t) => {
+test('existing calls retain v2.2 envelopes, defaults and falsy values', async (t) => {
   const calls = [];
   const base = await fixture(t, async (req, res) => {
     let text = '';
@@ -28,7 +28,7 @@ test('existing calls retain v2.1 envelopes, defaults and falsy values', async (t
         data:
           message.op === 'get'
             ? { value: 0 }
-            : message.op === 'export'
+            : message.op === 'pull'
               ? { tree: false }
               : { children: [] },
       }),
@@ -36,11 +36,11 @@ test('existing calls retain v2.1 envelopes, defaults and falsy values', async (t
   });
   const client = new VeHttpClient(base + '/');
   assert.equal(await client.get('value'), 0);
-  assert.equal(await client.export('value'), false);
+  assert.equal(await client.pull('value'), false);
   assert.deepEqual(await client.children('value'), { children: [] });
   assert.deepEqual(calls, [
     { op: 'get', params: { path: 'value' } },
-    { op: 'export', params: { path: 'value', depth: -1 } },
+    { op: 'pull', params: { path: 'value', depth: -1 } },
     { op: 'children', params: { path: 'value' } },
   ]);
 });
@@ -79,8 +79,8 @@ test('raw replies preserve numeric tokens and UTF-8 across streamed chunks', asy
     res.end();
   });
   const client = new VeHttpClient(base, { maxResponseBytes: bytes.length });
-  assert.equal(await client.sendRaw({ op: 'export', params: { path: 'value', depth: 1 } }), wire);
-  assert.deepEqual(await client.exportRest('value'), wire);
+  assert.equal(await client.sendRaw({ op: 'pull', params: { path: 'value', depth: 1 } }), wire);
+  assert.deepEqual(await client.pullRest('value'), wire);
 });
 
 test('response limits count bytes, cancel the stream and can be overridden per request', async (t) => {
@@ -206,9 +206,9 @@ test('NodeHttpServer short (/d, /a, /cmd) and long (/data, /command) REST routes
     res.end(req.method === 'PUT' ? '' : '{"ok":true}');
   });
   const client = new VeHttpClient(base);
-  assert.equal(await client.exportRest('robot/mode'), '{"ok":true}');
-  await client.importRest('robot/mode', '"auto"');
-  assert.equal(await client.exportAssetRest('catalog/ver'), '{"ok":true}');
+  assert.equal(await client.pullRest('robot/mode'), '{"ok":true}');
+  await client.pushRest('robot/mode', '"auto"');
+  assert.equal(await client.pullAssetRest('catalog/ver'), '{"ok":true}');
   assert.equal(await client.describeCommandRest('search'), '{"ok":true}');
   assert.equal(await client.runCommandRest('robot.move', '{"x":1}'), '{"ok":true}');
   assert.deepEqual(seen, [

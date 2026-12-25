@@ -40,10 +40,10 @@
     }
   },
 
-  "export": {
+  "pull": {
     "instruction": {
-      "description": "Export a subtree as a value tree or native format text.",
-      "usage": "export [path] [depth] [format]",
+      "description": "Pull a subtree as a value tree or native format text.",
+      "usage": "pull [path] [depth] [format]",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -56,7 +56,7 @@
       "output_schema": {
         "type": "object",
         "properties": {
-          "tree": { "description": "the exported subtree when format is omitted" },
+          "tree": { "description": "the pulled subtree when format is omitted" },
           "format": { "type": "string", "description": "the requested text format" },
           "text": { "type": "string", "description": "native format output when format is supplied; values are not shortened" }
         }
@@ -64,10 +64,10 @@
     }
   },
 
-  "import": {
+  "push": {
     "instruction": {
-      "description": "Import a value tree into a node.",
-      "usage": "import <path> <tree>",
+      "description": "Push a value tree into a node.",
+      "usage": "push <path> <tree>",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -84,7 +84,7 @@
       "output_schema": {
         "type": "object",
         "properties": {
-          "path": { "type": "string", "description": "path of the imported-into node" }
+          "path": { "type": "string", "description": "path of the updated node" }
         }
       }
     }

@@ -23,7 +23,7 @@ export type {
   ChildrenOptions,
   ChildEntry,
   ChildrenResponse,
-  ExportResponse,
+  PullResponse,
   TreeNode,
   HealthResponse,
   WsMessage,

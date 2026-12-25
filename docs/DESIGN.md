@@ -38,7 +38,7 @@ If a feature can be implemented as an adapter instead of a core dependency, pref
 
 - `ve/cpp/` is pure C++17, independent from Qt, usable in headless processes, and small enough to embed anywhere.
 - `ve/py/` and `ve/js/` implement the exact same `Data` / `Asset` / `Command` / `Schema` semantics idiomatically in pure Python and pure TypeScript (no mandatory C++/WASM binding for Python or Web projects).
-- All three runtimes speak the same Envelope v2.1 protocol, symmetric HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`), and unified `VEBN` `.bin` format.
+- All three runtimes speak the same Envelope v2.2 protocol, symmetric HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`), and unified `VEBN` `.bin` format.
 
 Qt, DDS, ROS, FastAPI, and React integrations belong to adapter or service layers.
 

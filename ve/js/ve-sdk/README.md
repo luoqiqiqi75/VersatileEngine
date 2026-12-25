@@ -1,6 +1,6 @@
 # @ve/sdk HTTP client
 
-The HTTP client uses the existing v2.1 envelope: `{ op, params }` or `{ cmd, params }`, with `{ code, data, message? }` replies. This client does not add native operations to a server.
+The HTTP client uses the existing v2.2 envelope: `{ op, params }` or `{ cmd, params }`, with `{ code, data, message? }` replies. This client does not add native operations to a server.
 
 ```ts
 import { VeHttpClient } from '@ve/sdk';
@@ -83,12 +83,12 @@ Cancellation preserves the caller's reason. A deadline rejects with `TimeoutErro
 ## Raw JSON and numeric precision
 
 ```ts
-const wire = await ve.sendRaw({ op: 'export', params: { path: 'config', depth: 2 } });
+const wire = await ve.sendRaw({ op: 'pull', params: { path: 'config', depth: 2 } });
 ```
 
 `sendRaw` returns the complete response envelope as text without JSON parsing or stringifying. It preserves int64 and decimal tokens exactly. HTTP errors still reject, while a negative VE code remains in the returned envelope for the caller to inspect.
 
-`send`, `call`, and typed convenience methods use ordinary JSON.parse and therefore JavaScript Number. They do not preserve integers above the safe range. Use the raw channel and an appropriate precision-preserving consumer when those values matter. `exportRest` also returns text, using the existing REST path semantics.
+`send`, `call`, and typed convenience methods use ordinary JSON.parse and therefore JavaScript Number. They do not preserve integers above the safe range. Use the raw channel and an appropriate precision-preserving consumer when those values matter. `pullRest` also returns text, using the existing REST path semantics.
 
 ## Capability discovery
 

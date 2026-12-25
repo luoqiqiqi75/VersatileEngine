@@ -177,7 +177,7 @@ That is the shape that survived repeated use in robotics, HMI, medical, and web-
 
 ## Recent Changes (2026)
 
-- **Tri-language VE 3.0 (`ve/cpp`, `ve/py`, `ve/js`)**: Extended the `Data` / `Asset` / `Command` / `Schema` model natively to pure Python and pure TypeScript/JavaScript (`ve/react`) over Envelope v2.1, symmetric HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`), and unified `Node*Server` / `NodeClient`.
+- **Tri-language VE 3.0 (`ve/cpp`, `ve/py`, `ve/js`)**: Extended the `Data` / `Asset` / `Command` / `Schema` model natively to pure Python and pure TypeScript/JavaScript (`ve/react`) over Envelope v2.2, symmetric HTTP routes (`/d`, `/a`, `/cmd`, `/data`, `/asset`, `/command`, `/ve`), and unified `Node*Server` / `NodeClient`.
 - **Immutable `Asset` and unified `VEBN` `.bin` format**: Introduced `ve::Asset` (`Node<Asset>`) for zero-reactive-overhead read-only binary shards (`mmap` in C++, auto-detected GZIP compression, optional FNV-1a checksum), unifying `schema("bin")` and `Asset` across all three languages.
 - **Node copy + XML / Markdown support**: Optimized `Data::copy()` with duplicate-name matching (`item#0`, `item#1`) and full signals. Added `XmlS` (attributes as `@attr` children, HTML fallback) and `MdS` (headings as hierarchy) across C++, Python, and JS.
 - **Var schema**: Added `schema::VarS` in C++ (and `from_native`/`to_native`, `fromNative`/`toNative` in Python/JS) for direct conversion between `Data` trees and native containers.
